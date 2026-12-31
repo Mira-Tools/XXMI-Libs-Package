@@ -23,6 +23,7 @@
 #include "Mira/Match.h"
 #include "Mira/EngineHooks.h"
 #include "Mira/StageHost.h"
+#include "Mira/MediaScript.h"
 #include <chrono>
 
 #include "vector"
@@ -2292,6 +2293,11 @@ static CustomResource* ParseResourceSection(const wchar_t* section_name, const w
 	if (GetIniStringAndLog(section_name, L"misc_flags", 0, setting, MAX_PATH)) {
 		custom_resource->override_misc_flags = parse_enum_option_string<const wchar_t*, ResourceMiscFlags, wchar_t*>
 			(ResourceMiscFlagNames, setting, NULL);
+	}
+
+	if (custom_resource->override_type == CustomResourceType::AUDIO) {
+		Mira::ParseMediaResource(section_name, custom_resource);
+		return custom_resource;
 	}
 
 	ParseResourceInitialData(custom_resource, section_name);

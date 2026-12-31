@@ -205,6 +205,12 @@
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
     </ClCompile>
+    <ClCompile Include="Mira\Audio.cpp" />
+    <ClCompile Include="Mira\AudioDecode.cpp" />
+    <ClCompile Include="Mira\AudioMixer.cpp" />
+    <ClCompile Include="Mira\AudioOutput.cpp" />
+    <ClCompile Include="Mira\MediaFoundation.cpp" />
+    <ClCompile Include="Mira\MediaScript.cpp" />
     <ClInclude Include="Mira\Stage.h;Mira\StageD3D11.h;Mira\StageHost.h;Mira\motion\*.h;Mira\rig\*.h;Mira\stage\*.h" />
   </ItemGroup>
   <ItemGroup>
@@ -330,6 +336,12 @@
     <ClInclude Include="Mira\TextureMatches.h" />
     <ClInclude Include="Mira\TextureSignature.h" />
     <ClInclude Include="Mira\LampShader.h" />
+    <ClInclude Include="Mira\Audio.h" />
+    <ClInclude Include="Mira\AudioDecode.h" />
+    <ClInclude Include="Mira\AudioMixer.h" />
+    <ClInclude Include="Mira\AudioOutput.h" />
+    <ClInclude Include="Mira\MediaFoundation.h" />
+    <ClInclude Include="Mira\MediaScript.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="DirectX11.rc" />

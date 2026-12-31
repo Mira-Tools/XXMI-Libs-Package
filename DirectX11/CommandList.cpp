@@ -24,6 +24,7 @@
 #include "Mira/Scripts.h"
 #include "Mira/Match.h"
 #include "Mira/EngineHooks.h"
+#include "Mira/MediaScript.h"
 
 #include <D3DCompiler.h>
 
@@ -1494,6 +1495,11 @@ bool ParseCommandListGeneralCommands(const wchar_t *section,
 
 	if (!wcscmp(key, L"store")) {
 		return ParseStoreCommand(section, key, val, explicit_command_list, pre_command_list, post_command_list, ini_namespace);
+	}
+
+	if (!wcsncmp(key, L"sound_", 6)) {
+		CommandListCommand *command = Mira::ParseSoundCommand(section, key, *val, ini_namespace, pre_command_list->scope);
+		return command && AddCommandToList(command, explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
 	}
 
 	if (!wcsncmp(key, L"commandlist", 11))
@@ -7184,6 +7190,10 @@ void CustomResource::Substantiate(ID3D11Device *mOrigDevice1,
 		return;
 	substantiated = true;
 
+	// A sound, which has nothing to bind:
+	if (media)
+		return;
+
 	// If this custom resource has already been set through other means we
 	// won't overwrite it:
 	if (resource || view)
@@ -7839,6 +7849,8 @@ void CustomResource::CopyMetadataFrom(const CustomResource& src)
 
 	initial_data = src.initial_data;
 	initial_data_size = src.initial_data_size;
+
+	media = src.media ? src.media->Clone(name) : nullptr;
 }
 
 // Returns 1 for definite dsv formats

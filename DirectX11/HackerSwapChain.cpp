@@ -15,6 +15,7 @@
 #include "Mira/Scripts.h"
 #include "Mira/Match.h"
 #include "Mira/Display.h"
+#include "Mira/MediaScript.h"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera.h"
 #include "dll_log.hpp"
@@ -306,6 +307,9 @@ void HackerSwapChain::RunFrameActions()
 			ReloadConfig(mHackerDevice);
 		}
 	}
+
+	if (Mira::media_in_use)
+		Mira::MediaFrame();
 
 	// Draw the on-screen overlay text with hunting and informational
 	// messages, before final Present. We now do this after the shader and

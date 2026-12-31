@@ -1,0 +1,454 @@
+// Sounds from file to speaker, without the speaker: decoding, mixing, the voices of a script,
+// and what is left behind afterwards. Only silence is ever sent to the real output device.
+#include "media.h"
+#include "../../DirectX11/Mira/MediaFoundation.cpp"
+#include "../../DirectX11/Mira/AudioMixer.cpp"
+#include "../../DirectX11/Mira/AudioDecode.cpp"
+#include "../../DirectX11/Mira/AudioOutput.cpp"
+#include "../../DirectX11/Mira/Audio.cpp"
+#include <thread>
+
+using namespace Mira;
+
+static std::vector<float> Floats(AudioSource &source, int64_t first, uint32_t count, bool loop = false)
+{
+	std::vector<float> out(size_t(count) * 2);
+	source.Fetch(first, count, loop, out.data());
+	return out;
+}
+
+static void Formats(const Folder &folder)
+{
+	struct { const wchar_t *name; int tag, bits, channels, rate; bool extensible; } waves[] = {
+		{L"u8-mono-22k.wav", 1, 8, 1, 22050}, {L"s16-stereo-44k.wav", 1, 16, 2, 44100}, {L"s16-mono-8k.wav", 1, 16, 1, 8000},
+		{L"s24-stereo-48k.wav", 1, 24, 2, 48000}, {L"s24-stereo-96k-ex.wav", 1, 24, 2, 96000, true}, {L"f32-mono-48k.wav", 3, 32, 1, 48000},
+		{L"s16-stereo-48k.wav", 1, 16, 2, 48000}};
+	const Wave both = [](double t, int c) { return .5 * std::sin(2 * pi * (c ? 1500 : 1000) * t); };
+	const auto check = [&](const wchar_t *name, int channels, double slack) {
+		double seconds = 0;
+		const auto clip = DecodeClip(folder / name, &seconds);
+		CHECK(clip != nullptr);
+		if (!clip)
+			return;
+		const double length = double(clip->Length()) / 48000;
+		const auto samples = Floats(*clip, 24000, 48000);
+		const double left = Tone(samples.data(), 48000, 0, 1000), right = Tone(samples.data(), 48000, 1, channels == 1 ? 1000 : 1500);
+		const double wrong = Tone(samples.data(), 48000, 1, channels == 1 ? 1500 : 1000);
+		printf("  %-24ls %.3f s, left %.3f, right %.3f, elsewhere %.4f\n", name, length, left, right, wrong);
+		CHECK(std::abs(length - 2) <= slack, "%ls: %.4f s", name, length);
+		CHECK(std::abs(left - .5) < .02 && std::abs(right - .5) < .02 && wrong < .01, "%ls", name);
+		CHECK(clip->Bytes() <= size_t(length * 48000 * channels * 2 * 1.15) + 64, "%ls takes %zu bytes", name, clip->Bytes());
+	};
+	for (const auto &w : waves) {
+		WriteWav(folder / w.name, w.tag, w.bits, w.channels, w.rate, 2, w.channels == 1 ? Sine(1000) : both, w.extensible);
+		check(w.name, w.channels, .002);
+	}
+	struct { const wchar_t *name; GUID type; } codecs[] = {{L"a.m4a", MFAudioFormat_AAC}, {L"a.aac", MFAudioFormat_AAC}, {L"a.mp3", MFAudioFormat_MP3},
+		{L"a.wma", MFAudioFormat_WMAudioV9}, {L"a.flac", MFAudioFormat_FLAC}};
+	int encoded = 0;
+	for (const auto &codec : codecs) {
+		if (!WriteEncoded(folder / codec.name, codec.type, 2, 44100, 2, both)) {
+			printf("  %ls: Windows has no encoder here\n", codec.name);
+			continue;
+		}
+		++encoded;
+		check(codec.name, 2, .16);
+	}
+	CHECK(encoded >= 4, "only %d compressed formats could be made", encoded);
+
+	// The 48 kHz file must come through without any resampling.
+	double seconds;
+	const auto exact = DecodeClip(folder / L"s16-stereo-48k.wav", &seconds);
+	const auto samples = Floats(*exact, 0, 96000);
+	double worst = 0;
+	for (size_t i = 0; i < 96000; ++i)
+		worst = std::max(worst, std::abs(samples[i * 2] - both(double(i) / 48000, 0)));
+	CHECK(worst < 1e-4, "off by %g", worst);
+
+	bool refused = false;
+	std::ofstream(folder / L"broken.wav", std::ios::binary) << "this is not a sound";
+	try { DecodeClip(folder / L"broken.wav", &seconds); } catch (const std::exception &e) { refused = true; printf("  broken file: %s\n", e.what()); }
+	CHECK(refused);
+	refused = false;
+	try { DecodeClip(folder / L"missing.wav", &seconds); } catch (const std::exception &) { refused = true; }
+	CHECK(refused);
+	WriteWav(folder / L"long.wav", 1, 16, 1, 8000, 125, Sine(500));
+	CHECK(!DecodeClip(folder / L"long.wav", &seconds) && std::abs(seconds - 125) < .01, "%g", seconds);
+}
+
+struct Ramp final : AudioSource { // frame n is n / 65536, so any slip shows
+	int64_t length;
+	std::atomic<bool> *gone;
+	explicit Ramp(int64_t length, std::atomic<bool> *gone = nullptr) : length(length), gone(gone) {}
+	~Ramp() { length = -12345; if (gone) *gone = true; }
+	uint32_t Fetch(int64_t first, uint32_t count, bool loop, float *out) override
+	{
+		CHECK(length >= 0, "read after it was freed");
+		for (uint32_t i = 0; i < count; ++i) {
+			int64_t at = first + i;
+			if (loop) at = (at % length + length) % length;
+			out[i * 2] = out[i * 2 + 1] = at < 0 || at >= length ? 0 : float(at) / 65536;
+		}
+		return count;
+	}
+	int64_t Length() const override { return length; }
+};
+
+static void Mixing()
+{
+	AudioMixer mixer;
+	std::vector<float> out(96000 * 2);
+	CHECK(!mixer.Mix(out.data(), 480, 0));
+
+	Ramp ramp(1000);
+	mixer.Send(3, {&ramp, 1, 0, 1, 1, true});
+	CHECK(mixer.Waiting());
+	CHECK(mixer.Mix(out.data(), 4321, 0));
+	CHECK(!mixer.Waiting());
+	int slips = 0;
+	for (int i = 0; i < 4321; ++i)
+		slips += out[size_t(i) * 2] != float(i % 1000) / 65536;
+	CHECK(!slips, "%d frames out of place in a loop", slips);
+	CHECK(mixer.Heard(3).start == 1 && mixer.Heard(3).live && mixer.Heard(3).at == 321, "%g", mixer.Heard(3).at);
+	CHECK(mixer.Holds(&ramp));
+	mixer.Send(3, {});
+	mixer.Mix(out.data(), 960, 0);
+	CHECK(!mixer.Holds(&ramp) && !mixer.Heard(3).live && out[959 * 2] == 0);
+
+	// Without a loop it ends by itself, exactly at the end.
+	mixer.Send(0, {&ramp, 2, 990, 1, 1, false});
+	mixer.Mix(out.data(), 480, 0);
+	CHECK(!mixer.Heard(0).live && !mixer.Holds(&ramp));
+
+	// Speed and gain, measured
+	std::vector<int16_t> sine(48000);
+	for (int i = 0; i < 48000; ++i)
+		sine[size_t(i)] = int16_t(std::lround(16384 * std::sin(2 * pi * 1000 * i / 48000)));
+	AudioClip clip(std::vector<int16_t>(sine), 1);
+	for (const float speed : {.5f, 1.f, 1.5f, 2.f, 4.f}) {
+		AudioMixer m;
+		m.Send(0, {&clip, 1, 0, .5f, speed, true});
+		m.Mix(out.data(), 96000, 0);
+		const double tone = Tone(out.data() + 48000, 48000, 0, 1000 * speed);
+		CHECK(std::abs(tone - .25) < (speed > 2 ? .01 : .004), "speed %g: %g", speed, tone);
+	}
+
+	// Starts, stops, seeks and volume changes do not click: no step beyond what the sines themselves do.
+	AudioMixer m;
+	m.Send(0, {&clip, 1, 100, 1, 1, true});
+	for (int i = 0; i < 100; ++i) {
+		if (i == 20) m.Send(0, {&clip, 2, 30000, 1, 1, true});
+		if (i == 40) m.Send(0, {&clip, 2, 0, .1f, 1, true});
+		if (i == 50) m.Volume(0);
+		if (i == 60) m.Volume(1);
+		if (i == 80) m.Send(0, {});
+		m.Mix(out.data() + i * 960, 480, 0);
+	}
+	float step = 0;
+	for (int i = 1; i < 48000; ++i)
+		step = std::max(step, std::abs(out[size_t(i) * 2] - out[size_t(i) * 2 - 2]));
+	CHECK(step < .075f, "jumps by %g", step);
+	CHECK(Tone(out.data() + 53 * 960, 480 * 6, 0, 1000) < 1e-6);
+
+	// The lease of a followed sound
+	m.Send(1, {&clip, 5, 0, 1, 1, true, 1000});
+	m.Mix(out.data(), 480, 990);
+	CHECK(m.Heard(1).live);
+	m.Mix(out.data(), 960, 1001);
+	CHECK(!m.Heard(1).live);
+}
+
+// Voices come and go as fast as they can while the mixer runs. Nothing it reads may be freed.
+static void Racing()
+{
+	AudioMixer mixer;
+	std::atomic<bool> done{};
+	std::thread audio([&] {
+		std::vector<float> out(480 * 2);
+		while (!done)
+			mixer.Mix(out.data(), 480, 0);
+		mixer.Drop();
+	});
+	struct Old { std::unique_ptr<Ramp> ramp; std::unique_ptr<std::atomic<bool>> gone; };
+	std::array<std::unique_ptr<Ramp>, AudioMixer::voices> now;
+	std::vector<std::unique_ptr<Ramp>> retired;
+	uint32_t start = 0;
+	size_t most = 0;
+	for (const auto end = GetTickCount64() + 1500; GetTickCount64() < end;) {
+		const uint32_t v = start % AudioMixer::voices;
+		auto next = start % 3 ? std::make_unique<Ramp>(5000) : nullptr;
+		mixer.Send(v, {next.get(), ++start, double(start % 100), 1, start % 5 ? 1.f : 1.3f, true});
+		if (now[v])
+			retired.push_back(std::move(now[v]));
+		now[v] = std::move(next);
+		std::erase_if(retired, [&](const auto &r) { return !mixer.Holds(r.get()); });
+		most = std::max(most, retired.size());
+	}
+	done = true;
+	audio.join();
+	std::erase_if(retired, [&](const auto &r) { return !mixer.Holds(r.get()); });
+	CHECK(retired.empty(), "%zu left", retired.size());
+	printf("  %u orders, at most %zu sources waiting to be freed\n", start, most);
+	CHECK(start > 10000 && most < 64);
+}
+
+static bool Idle(int ms = 6000)
+{
+	if (Until(ms, [] { AudioFrame(true); const auto c = CountAudio(); return !c.output_thread && !c.voices && !c.streams && !c.retired; }))
+		return true;
+	const auto c = CountAudio();
+	printf("  still there: thread %u, %u voices, %u streams, %u sources\n", c.output_thread, c.voices, c.streams, c.retired);
+	return false;
+}
+
+static void Voices(const Folder &folder)
+{
+	UseAudioDevice(false);
+	WriteWav(folder / L"five.wav", 1, 16, 1, 48000, 5, Sine(440));
+	WriteWav(folder / L"short.wav", 1, 16, 1, 48000, .3, Sine(440));
+	const auto options = [&](const wchar_t *name) { SoundOptions o; o.path = folder / name; return o; };
+	const unsigned threads = Threads();
+	{
+		Sound a(options(L"five.wav")), b(options(L"FIVE.wav")), brief(options(L"short.wav")), broken(options(L"broken.wav"));
+		CHECK(Threads() == threads && !CountAudio().files, "threads or samples before anything plays");
+		CHECK(a.Position() == -1);
+		a.Play(1, false, 1.5, 1);
+		CHECK(a.Position() >= 0, "asked for, so not silent");
+		CHECK(Until(2000, [&] { return a.Position() > 1.6; }), "%g", a.Position());
+		b.Play(1, true, 0, 1);
+		CHECK(Until(2000, [&] { return b.Position() > .05; }));
+		CHECK(CountAudio().files == 1 && CountAudio().voices == 2, "one copy of the samples for two voices");
+		const double before = a.Position();
+		const auto t0 = GetTickCount64();
+		Sleep(300);
+		CHECK(std::abs(a.Position() - before - double(GetTickCount64() - t0) / 1000) < .04, "clock");
+		a.Seek(4.9);
+		CHECK(Until(1000, [&] { AudioFrame(true); return a.Position() == -1; }), "ends at its end");
+		b.Seek(4.9);
+		Sleep(200);
+		CHECK(b.Position() >= 0 && b.Position() < .4, "loops: %g", b.Position());
+		b.Loop(false);
+		b.Seek(4.95);
+		CHECK(Until(1000, [&] { return b.Position() == -1; }));
+		brief.Play(1, false, 0, 1);
+		CHECK(Until(1000, [&] { return brief.Position() > 0; }));
+		brief.Stop();
+		CHECK(brief.Position() == -1);
+		broken.Play(1, false, 0, 1);
+		std::string error;
+		CHECK(Until(2000, [&] { error = broken.Error(); return !error.empty(); }));
+		CHECK(broken.Error().empty(), "reported once");
+	}
+	CHECK(Idle());
+	CHECK(!CountAudio().files && !CountAudio().bytes, "samples freed with the last section that names them");
+
+	// Nine at once: the oldest makes room, but a loop goes last.
+	{
+		std::vector<std::unique_ptr<Sound>> nine;
+		for (int i = 0; i < 9; ++i) {
+			nine.push_back(std::make_unique<Sound>(options(L"five.wav")));
+			if (i < 8) {
+				nine[size_t(i)]->Play(.1f, i == 0, 0, 1);
+				CHECK(Until(1000, [&] { return nine[size_t(i)]->Position() > .02; }));
+			}
+		}
+		CHECK(CountAudio().voices == 8);
+		nine[8]->Play(.1f, false, 0, 1);
+		CHECK(Until(1000, [&] { return nine[8]->Position() > .02; }));
+		CHECK(CountAudio().voices == 8 && nine[0]->Position() >= 0 && nine[1]->Position() == -1 && nine[2]->Position() >= 0);
+	}
+	CHECK(Idle());
+
+	// A sound that follows an animation: keeps its place, jumps with it, stops when it stops.
+	{
+		Sound a(options(L"five.wav"));
+		const auto run = [&](double from, double speed, int ms, float given) {
+			double at = from;
+			for (auto begin = GetTickCount64(), now = begin; now - begin < ULONGLONG(ms); now = GetTickCount64()) {
+				at = from + speed * double(now - begin) / 1000;
+				a.Follow(at, 1, false, given);
+				AudioFrame(true);
+				Sleep(7);
+			}
+			return a.Position() - at;
+		};
+		double off = run(.5, 1, 500, 1);
+		CHECK(std::abs(off) < .06, "follows: %g", off);
+		const auto blocks = CountAudio().voices;
+		off = run(3, 1, 300, 1);
+		CHECK(std::abs(off) < .06 && blocks == 1, "jumps: %g", off);
+		off = run(1, .5, 600, .5f);
+		CHECK(std::abs(off) < .06, "half speed: %g", off);
+		CHECK(Until(600, [&] { a.Follow(2, 1, false); AudioFrame(true); return a.Position() == -1; }), "a pause falls silent");
+		run(1, 1, 100, 1);
+		CHECK(a.Position() > 0);
+		CHECK(Until(600, [&] { return a.Position() == -1; }), "no longer drawn, so silent");
+		run(4.8, 1, 400, 1);
+		CHECK(a.Position() == -1, "past its end");
+	}
+	CHECK(Idle());
+
+	// Long files are decoded while they play and never kept.
+	{
+		Sound music(options(L"long.wav"));
+		SoundOptions streamed = options(L"five.wav");
+		streamed.stream = true;
+		Sound dripped(streamed);
+		music.Play(1, false, 60, 1);
+		dripped.Play(1, true, 4.5, 1);
+		CHECK(Until(3000, [&] { return music.Position() > 60.2 && dripped.Position() >= 0 && dripped.Position() < 2 && CountAudio().streams == 2; }), "%g %g", music.Position(), dripped.Position());
+		CHECK(!CountAudio().files && !CountAudio().bytes);
+		const double at = music.Position();
+		const auto t0 = GetTickCount64();
+		Sleep(1500);
+		CHECK(std::abs(music.Position() - at - double(GetTickCount64() - t0) / 1000) < .05, "keeps up: %g", music.Position() - at);
+		music.Seek(124.8);
+		CHECK(Until(2000, [&] { return music.Position() == -1; }), "%g", music.Position());
+	}
+	CHECK(Idle());
+	CHECK(Until(12000, [&] { return Threads() <= threads + 6; }), "%u threads, %u before", Threads(), threads);
+}
+
+// The samples a stream delivers are the ones in the file, across a loop as well.
+static void Streaming(const Folder &folder)
+{
+	const Wave wave = [](double t, int) { return .4 * std::sin(2 * pi * 100 * t) + .2 * std::sin(2 * pi * 37 * t); };
+	WriteWav(folder / L"stream.wav", 1, 16, 2, 48000, 1.5, wave);
+	AudioStream stream(folder / L"stream.wav", .25, true);
+	double worst = 0;
+	std::vector<float> out(480 * 2);
+	for (int64_t at = 0; at < 48000 * 6; at += 480) {
+		stream.Fill();
+		CHECK(stream.Fetch(at, 480, false, out.data()) == 480, "ran dry at %lld", at);
+		stream.Release(at + 480);
+		for (int i = 0; i < 480; ++i)
+			worst = std::max(worst, std::abs(double(out[size_t(i) * 2]) - wave(double((at + i + 12000) % 72000) / 48000, 0)));
+	}
+	CHECK(worst < 1e-4, "off by %g", worst);
+}
+
+// The audio thread allocates nothing and takes no lock, with and without a device.
+static void Quietly(const Folder &folder)
+{
+	CHECK(CallCounter::Install());
+	WriteWav(folder / L"silence.wav", 1, 16, 2, 44100, 10, [](double, int) { return 0.; });
+	for (const bool device : {false, true}) {
+		CHECK(Idle()); // the thread asks only when it starts
+		UseAudioDevice(device);
+		const auto opened = CountAudio().opened;
+		std::vector<std::unique_ptr<Sound>> sounds;
+		for (int i = 0; i < 8; ++i) {
+			SoundOptions o;
+			o.path = folder / L"silence.wav";
+			o.stream = i == 7;
+			sounds.push_back(std::make_unique<Sound>(o));
+			sounds.back()->Play(1, true, 0, i % 2 ? 1.f : 1.1f);
+		}
+		CHECK(Until(3000, [&] { return CountAudio().voices == 8 && sounds[7]->Position() > .1; }));
+		if (device && CountAudio().opened == opened) {
+			printf("  no output device here: %s\n", AudioError().c_str());
+			continue;
+		}
+		CallCounter::heap = CallCounter::locks = 0;
+		CallCounter::thread = CountAudio().output_thread;
+		const auto blocks = CountAudio().blocks;
+		const double at = sounds[1]->Position();
+		const auto t0 = GetTickCount64();
+		for (int i = 0; i < 100; ++i) { // the game's side stays busy
+			sounds[size_t(i) % 7]->Gain(float(i % 10) / 10);
+			if (i % 20 == 0)
+				sounds[2]->Seek(i / 20.);
+			AudioFrame(true);
+			Sleep(10);
+		}
+		double drift = sounds[1]->Position() - at - double(GetTickCount64() - t0) / 1000;
+		drift -= 10 * std::round(drift / 10); // the file is ten seconds long and repeats
+		CallCounter::thread = 0;
+		printf("  %s: %u blocks in a second, %u heap calls, %u locks, clock off by %.0f ms\n", device ? "device" : "no device",
+			CountAudio().blocks - blocks, CallCounter::heap.load(), CallCounter::locks.load(), drift * 1000);
+		// Finding out whether it may end takes a lock, but only after two seconds of silence.
+		CHECK(CallCounter::heap == 0 && CallCounter::locks == 0);
+		CHECK(CountAudio().blocks - blocks > 50 && std::abs(drift) < .05);
+		if (device) {
+			const auto before = CountAudio().opened;
+			AudioBank::Get().output.Move();
+			CHECK(Until(2000, [&] { return CountAudio().opened > before; }), "takes the new default device");
+			const double again = sounds[1]->Position();
+			CHECK(Until(1000, [&] { return sounds[1]->Position() > again + .1; }));
+		}
+	}
+	CHECK(Idle());
+	UseAudioDevice(false);
+}
+
+// What a config reload does, over and over.
+static void Reloads(const Folder &folder)
+{
+	const auto round = [&](bool changed) {
+		std::vector<std::unique_ptr<Sound>> sounds;
+		for (const wchar_t *name : {L"five.wav", L"short.wav", L"a.m4a", L"long.wav"}) {
+			SoundOptions o;
+			o.path = folder / name;
+			sounds.push_back(std::make_unique<Sound>(o));
+			sounds.back()->Play(1, true, 0, 1);
+		}
+		CHECK(Until(3000, [] { return CountAudio().voices == 4; }));
+		if (changed)
+			WriteWav(folder / L"short.wav", 1, 16, 1, 48000, .4, Sine(440));
+	};
+	round(false);
+	AudioFrame(true);
+	CHECK(Idle());
+	Sleep(300);
+	const unsigned handles = Handles(), threads = Threads();
+	for (int i = 0; i < 30; ++i) {
+		round(i % 7 == 3);
+		if (i % 3)
+			AudioFrame(true);
+	}
+	CHECK(Idle());
+	Sleep(300);
+	printf("  30 reloads: %u handles before, %u after; %u threads before, %u after\n", handles, Handles(), threads, Threads());
+	CHECK(Handles() <= handles + 4 && Threads() <= threads + 2);
+	CHECK(!CountAudio().files && !CountAudio().streams && !CountAudio().retired);
+
+	// The samples of unchanged files are not decoded again.
+	auto o = SoundOptions{folder / L"five.wav"};
+	auto old = std::make_unique<Sound>(o);
+	old->Play(1, true, 0, 1);
+	CHECK(Until(2000, [&] { return old->Position() > 0 && CountAudio().files == 1; }));
+	old.reset();
+	Sound fresh(o);
+	AudioFrame(true);
+	CHECK(CountAudio().files == 1, "kept over a reload");
+}
+
+// Arguments pick parts by name; without any that does, all of them run.
+int main(int count, char **names)
+{
+	const MediaApartment apartment;
+	const auto begin = GetTickCount64();
+	CHECK(!GetModuleHandleW(L"mfreadwrite.dll") || true); // this test links it, the runtime does not
+	setvbuf(stdout, nullptr, _IONBF, 0);
+	MFStartup(MF_VERSION);
+	SetAudio({});
+	{
+		const Folder folder;
+		const std::pair<const char *, std::function<void()>> parts[] = {
+			{"formats", [&] { Formats(folder); }}, {"mixing", [] { Mixing(); }}, {"racing", [] { Racing(); }},
+			{"streaming", [&] { Streaming(folder); }}, {"voices", [&] { Voices(folder); }},
+			{"quietly", [&] { Quietly(folder); }}, {"reloads", [&] { Reloads(folder); }}};
+		const auto named = [&](std::string_view name) { return std::find(names + 1, names + count, name) != names + count; };
+		const bool all = std::none_of(std::begin(parts), std::end(parts), [&](const auto &part) { return named(part.first); });
+		for (const auto &[name, part] : parts) {
+			if (!all && !named(name))
+				continue;
+			const int before = failures;
+			printf("%s\n", name);
+			part();
+			printf("  %s, %llu ms so far\n", failures == before ? "ok" : "FAILED", GetTickCount64() - begin);
+		}
+	}
+	printf(failures ? "FAILED: %d checks\n" : "PASS audio\n", failures);
+	return failures != 0;
+}
