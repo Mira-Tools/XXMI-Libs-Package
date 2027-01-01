@@ -20,6 +20,7 @@
 #include "dll_log.hpp"
 #include "com_ptr.hpp"
 #include "com_utils.hpp"
+#include "Mira/StageHost.h"
 
 
 // Needs to be set whenever a DXGI call can end up in 'CDXGISwapChain::EnsureChildDeviceInternal', to avoid hooking internal D3D device creation
@@ -249,6 +250,7 @@ void HackerSwapChain::RunFrameActions()
 	RunCommandList(mHackerDevice, mHackerContext, &G->present_command_list, NULL, false);
 	PublishActivityChannel();
 	Mira::Display::OnPresent(mHackerDevice, mHackerContext, _orig);
+	Mira::StageTick(mHackerDevice, mHackerContext);
 
 	if (G->analyse_frame) {
 		// We don't allow hold to be changed mid-frame due to potential

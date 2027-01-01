@@ -1,0 +1,188 @@
+# Motions
+
+Characters of Wuthering Waves dance to MikuMikuDance motions (VMD). Everything happens where the game draws:
+the bone tables its vertex shaders read are exchanged for others. The game's animations, objects and files are not
+touched, so positions, collisions and everything the server knows stay as they are. Models replaced through scripts
+follow, because the scripts read the exchanged tables.
+
+The module is off without `mira-stage.ini`. Then it starts no thread, and each call it looks at costs one test of a
+flag.
+
+## Use
+
+Put `mira-stage.ini` beside `d3d11.dll`:
+
+```ini
+[stage]
+play=F6
+```
+
+Put performances into the folder `MMD` beside it, one folder each. The layout is the one EFMR and BEM use:
+
+```ini
+; MMD\My dance\set.ini, UTF-8. Every file lies in this folder.
+[set]
+name=Name to show
+motion=motion.vmd
+motion2=a.vmd            ; to motion4, for the others on screen
+camera=camera.vmd        ; without it the camera in motion.vmd, if there is one
+music=music.mp3
+audio_offset=0           ; seconds. Time in the music = time in the motion + offset
+```
+
+Without `set.ini` the names of the files decide. F10 reads the settings and the folder again.
+
+While the stage is on it watches who is drawn and works out the skeleton of each character once, in the background.
+That takes a few seconds in which the character should be on screen, idle or moving. The result is kept in
+`mira-rigs`. A performance started earlier waits for it, up to a minute.
+
+### Settings
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `on` | `off` keeps the file but switches everything off. |
+| `folder` | `MMD` | The folder of the performances, a single name. |
+| `play`, `pause`, `next`, `previous`, `lead` | none | Keys. `play` starts and stops. `lead` hands the first part to the next character on screen. |
+| `loop` | `off` | Start over at the end. |
+| `camera` | `on` | The camera of a performance leads, where a camera module takes it. |
+| `music`, `volume` | `on`, `0.6` | The soundtrack plays through Windows, apart from the game's volume. |
+| `squad` | `off` | A motion for one is danced by up to four characters on screen, each in its own place. |
+| `stop_on_move` | `on` | The dance ends when the character is moved by more than 30 cm. |
+| `cloth` | `live` | `live` keeps the game's simulation, `stable` calms it to a quarter around its slow average, `frozen` stiffens it. |
+| `legs` | `on` | Legs lift the skirt in front of them. |
+| `fade` | `0.4` | Seconds to blend in and out. |
+| `camera_distance`, `camera_height`, `camera_fov` | `1`, `0`, `0` | A factor, metres and degrees on top of the camera. |
+
+Two parts of one work are placed around the first dancer. With `squad` everyone keeps their place.
+
+## Limits
+
+- Only what hangs from the character's own mesh follows. Weapons and other separate objects stay with the game's pose.
+- The game decides which characters exist on screen. Alone that is one.
+- Effects, lights and contact points still follow the game's skeleton.
+- The dance stays above the character's own root. On stairs and slopes the feet do not follow the ground.
+- Bones are single matrices per bone. A character whose limbs the game stretches is shown with constant lengths.
+- Half a turn of the whole body leaves shadows and reflections right, since they read the same tables. Ray traced
+  copies of the mesh, if the game makes any, are skinned elsewhere and keep the old pose.
+
+## How the skeleton is found
+
+A bone table says how each bone moved from the reference pose. It holds no names and no hierarchy. The steps
+(`Mira/rig`):
+
+1. The vertices, weights and indices are read back once. Slots of different sections with the same bits in every frame
+   are one bone. All tables list bones in the order of the skeleton, parents first.
+2. Two connected bones move their common joint alike: `(Rp-Rc) x = tc-tp`. Many poses, and the difference between the
+   reference pose and any pose, give the joint. What they leave open, such as the place along the axis of a hinge, is
+   filled in from the vertices both bones share. The parent is the earlier bone that keeps the joint together and shares
+   the skin.
+3. The mirror plane, legs with feet, arms with fingers, then trunk, neck and head name the bones of the body. Clothes,
+   hair, ornaments and helpers follow one of them. Twist and helper bones get the share they showed.
+4. A motion moves the body bones. The rest keeps its movement against the bone it follows: `M' = M'a Ma^-1 M`.
+
+It refuses when it is not sure, and says why in the log. Refused meshes are looked at up to three times.
+
+| Log | Meaning |
+|---|---|
+| `Stage: rig ... worked out from N frames` | The character can dance. |
+| `Stage: rig ... read from the cache` | The same, from an earlier session. |
+| `refused: too few bones`, `not the size of a person` | A weapon, an animal, a thing. |
+| `refused: the reference pose has no two like halves` | No mirror plane, or most of the mesh is one-sided. |
+| `refused: no pair of legs`, `no pair of arms`, `no head above the shoulders`, `no spine ...`, `no bone between the legs` | Not a human body, or that part is hidden so well that no vertex shows it. |
+| `refused: the feet do not show which way the body faces` | Feet without a front. |
+| `refused: the joint of the ... is not clear yet` | The bones never turned against each other and share no vertex. Move the character and let it be looked at again. |
+| `refused: the hands are not clear yet` | No fingers were found, and the arm goes on beyond what would be the hand. |
+| `refused: uneven ...`, `arms and legs do not belong together` | Something else was taken for limbs. Dancing on it would look broken. |
+| `Stage: playing ... with N dancers` | Started. `bone tracks without a counterpart` are tracks for bones of a special model. |
+| `Stage: ended, ...` | Why it ended. |
+
+A wrong rig can be made anew: delete its file in `mira-rigs`. For each refused mesh that folder gets a text file with
+the reason and the numbers the solver worked with, one bone a line.
+
+## Commands
+
+Requests of a tool have the form of `Mira/Control.h`: the words after `motion` go to `Mira::StageCommand`, which
+returns the fields of the reply or the name of an error. It is safe from any thread. The first ones are those of EFMR.
+
+| Words | Effect |
+|---|---|
+| (none) | The performances and the state. Without a settings file the first request starts reading the folder. |
+| `status` | The state without the list, for a progress bar. |
+| `play <library> <index>` | Starts one. `library` comes from the reply that listed it, and `stale` says that the list has changed since. |
+| `stop`, `pause`, `resume`, `seek <seconds>`, `loop on`, `loop off` | |
+| `option <name> <value>` | One of the settings above until F10, except keys, `folder` and `enabled`. |
+| `cast`, `lead <actor>`, `lead next`, `lead auto` | Who is on screen and what is known about them, and who takes the first part. |
+| `on`, `off` | Switches the module without a file. |
+
+```json
+{"protocol":1,"id":"m","ok":true,"enabled":true,"library":2,"phase":"playing","current":0,"time":12.40,"length":184.33,
+ "loop":false,"dancing":1,"tables":51230,"draws":120450,"swaps":9880,"meshes":14,"rigs":2,"refused":3,"problem":null,
+ "sets":[{"index":0,"id":"My dance","name":"My dance","dancers":1,"camera":true,"music":true}]}
+```
+
+`phase` is `idle`, `loading`, `waiting` (for a character that can dance), `playing` or `paused`. `tables`, `draws` and
+`swaps` count what was seen since the start. Without `tables` the game fills its bones in a way the module does not
+see, which the log says after a minute. Errors are `malformed`, `stale`, `not_found`, `range` and `not_ready`.
+
+Connecting it takes a few lines where the control channel is set up:
+
+```cpp
+Mira::Control::add_feature("motion");
+Mira::Control::add_command("motion", [](const Mira::Control::Call &call) -> std::optional<std::string> {
+	const auto reply = Mira::StageCommand(call.args);
+	auto head = Mira::Control::reply_head(call.id, !reply.error).take(); // an open object
+	if (reply.error) return head + ",\"error\":\"" + reply.error + "\"}";
+	return head + (reply.fields.empty() ? "" : ",") + reply.fields + "}";
+});
+```
+
+## For a camera
+
+`Mira::Stage()->view()` returns a `mira::stage::View` once a frame: the sample of the camera track, the scale of the
+stage in centimetres per MMD unit, and the place and axes of the stage in the world. `mira::stage::to_world` turns it
+into an eye position, three axes and a vertical field of view. Nothing in this module moves the camera. For
+`Mira/Camera.h` that is a `Source`:
+
+```cpp
+struct MotionCamera final : Mira::Camera::Source {
+	bool Sample(const Mira::Camera::WorldPose &, Mira::Camera::WorldPose &out) override {
+		const auto view = Mira::Stage()->view();
+		if (!view.playing || !view.placed) return false;
+		const auto pose = mira::stage::to_metres(mira::stage::to_world(view));
+		out.position = {pose.position.x, pose.position.y, pose.position.z};
+		out.rotation = {pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w};
+		out.fov = pose.fov;
+		return true;
+	}
+};
+```
+
+`SetSource` takes it from the start and `Sample` says when it leads.
+
+The view, like the tables, is for the frame that follows the `tick` that made it, so both show the same moment.
+`playing` is true while the camera track should lead, `placed` once the placement of the first dancer was read. A
+performance of a camera alone is placed around the character who would dance first.
+
+## The music
+
+`stage/soundtrack.h` is everything the stage knows of a player: play a file from a time, pause, seek, stop, volume, and
+what is heard now. `make_soundtrack` in `soundtrack.cpp` names the one in use. The clock of a performance follows what
+is heard, so a player only has to report it with the delay of the device.
+
+## For another graphics API
+
+`Mira/motion`, `Mira/rig` and `Mira/stage` know no graphics API. A layer such as `StageD3D11.cpp` provides, all on the
+thread that draws:
+
+- **Tables.** When the game fills a buffer with 256 x 3 rows: `cast().write(id)` for the memory, then
+  `cast().written(id)`. The id is the buffer, or on Direct3D 12 the address of the constants. It must stay the same
+  until the game writes there again.
+- **Draws.** For an indexed draw with four bones a vertex or more: `cast().draw(...)` with the identities of the
+  position and index buffers, the range of indices, the ids bound to vs-cb3 and vs-cb4 and the id of vs-cb2. The answer
+  holds the rows for each slot and an id that changes with them, so one upload serves every pass. Bind them before
+  scripts read the slots, and bind the game's own again when the answer is empty.
+- **Meshes.** When `answer.fetch` is set, the bytes of the position, skin and index buffers through
+  `cast().geometry(id, read)`. `decode` turns them into a mesh, on the worker.
+- **Places.** When `answer.locate` is set, the first 64 bytes of vs-cb2 through `cast().place(actor, rows)`. A few
+  frames late is fine.
+- **Frames.** `tick(seconds, focused)` before each present, and `reload()` with the scripts.

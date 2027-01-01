@@ -30,8 +30,15 @@
 #include "Mira/Camera11.h"
 #include "com_ptr.hpp"
 #include "com_utils.hpp"
+#include "Mira/StageD3D11.h"
 
 // -----------------------------------------------------------------------------------------------
+
+// Whether this call matters to the stage: a motion plays or may play, and the game draws rather than records.
+static bool OnStage(ID3D11DeviceContext1 *context)
+{
+	return Mira::StageOn() && context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE;
+}
 
 HackerContext* HackerContextFactory(ID3D11Device1 *pDevice1, ID3D11DeviceContext1 *pContext1)
 {
@@ -969,6 +976,12 @@ void HackerContext::BeforeDraw(DrawContext &data)
 		b.is_explicit = false;
 	}
 
+	// Bone tables are exchanged before any script reads them, so replaced models follow a motion like the game's own.
+	if (OnStage(_orig) && data.call_info.IndexCount && mCurrentInputLayout) {
+		Mira::StageDraw(_orig, data.call_info.IndexCount, data.call_info.FirstIndex, (INT)data.call_info.FirstVertex,
+			mCurrentInputLayout->GetElements(), mCurrentInputLayout->GetElementCount(), mCurrentInputLayout->GetLayoutHash());
+	}
+
 	// If we are not hunting shaders, we should skip all of this shader management for a performance bump.
 	if (G->hunting == HUNTING_MODE_ENABLED)
 	{
@@ -1491,6 +1504,9 @@ STDMETHODIMP_(void) HackerContext::VSSetConstantBuffers(THIS_
 	__in_ecount(NumBuffers) ID3D11Buffer *const *ppConstantBuffers)
 {
 	_orig->VSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+
+	if (OnStage(_orig))
+		Mira::StageConstants(StartSlot, NumBuffers, ppConstantBuffers);
 }
 
 bool HackerContext::MapDenyCPURead(
@@ -1775,6 +1791,9 @@ STDMETHODIMP HackerContext::Map(THIS_
 	if (Mira::SkeletonCopies::capturing && SUCCEEDED(hr) && pResource && pMappedResource)
 		Mira::SkeletonCopies::OnMap(_orig, pResource, Subresource, MapType, pMappedResource);
 
+	if (OnStage(_orig) && SUCCEEDED(hr) && pMappedResource && pMappedResource->pData)
+		Mira::StageMapped(pResource, Subresource, MapType, pMappedResource);
+
 	return hr;
 }
 
@@ -1788,6 +1807,9 @@ STDMETHODIMP_(void) HackerContext::Unmap(THIS_
 	if (Mira::SkeletonCopies::capturing)
 		Mira::SkeletonCopies::OnUnmap(_orig, pResource, Subresource);
 	Mira::Camera11::BeforeUnmap(pResource, Subresource);
+
+	if (OnStage(_orig))
+		Mira::StageUnmapping(pResource, Subresource);
 
 	TrackAndDivertUnmap(pResource, Subresource);
 	_orig->Unmap(pResource, Subresource);
@@ -2366,6 +2388,9 @@ STDMETHODIMP_(void) HackerContext::UpdateSubresource(THIS_
 
 	 _orig->UpdateSubresource(pDstResource, DstSubresource, pDstBox, pSrcData, SrcRowPitch,
 		SrcDepthPitch);
+
+	 if (OnStage(_orig))
+		 Mira::StageUpdated(pDstResource, pDstBox, pSrcData);
 
 	 // Handle full subresource upload.
 	 if (pSrcData && !IsEmptyDstBox(pDstBox))
@@ -3168,6 +3193,9 @@ STDMETHODIMP_(void) HackerContext::ClearState(THIS)
 {
 	 _orig->ClearState();
 
+	 if (OnStage(_orig))
+		 Mira::StageConstants(0, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT, nullptr);
+
 	 // ClearState() will unbind StereoParams and IniParams, so we need to
 	 // rebind them now:
 	 Bind3DMigotoResources();
@@ -3767,6 +3795,9 @@ void STDMETHODCALLTYPE HackerContext::VSSetConstantBuffers1(
 	_In_reads_opt_(NumBuffers)  const UINT *pNumConstants)
 {
 	_orig->VSSetConstantBuffers1(StartSlot, NumBuffers, ppConstantBuffers, pFirstConstant, pNumConstants);
+
+	if (OnStage(_orig))
+		Mira::StageConstants(StartSlot, NumBuffers, ppConstantBuffers, pFirstConstant);
 }
 
 

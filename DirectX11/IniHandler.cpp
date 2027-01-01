@@ -22,6 +22,7 @@
 #include "Mira/Scripts.h"
 #include "Mira/Match.h"
 #include "Mira/EngineHooks.h"
+#include "Mira/StageHost.h"
 #include <chrono>
 
 #include "vector"
@@ -5489,6 +5490,8 @@ void ReloadConfig(HackerDevice *device)
 	}
 
 	setlocale(LC_CTYPE, G->gDefaultLocale.c_str());
+
+	Mira::StageReload();
 
 	auto stop = std::chrono::high_resolution_clock::now();
 	std::chrono::duration<float> duration = stop - start;

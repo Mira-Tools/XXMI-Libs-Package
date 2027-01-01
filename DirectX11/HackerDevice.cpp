@@ -27,6 +27,7 @@
 #include "com_utils.hpp"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera11.h"
+#include "Mira/StageD3D11.h"
 
 HackerDevice::HackerDevice(IDXGIAdapter* adapter, IDXGIDevice1* original_dxgi_device, ID3D11Device1* original) :
 	DXGIDevice(adapter, original_dxgi_device),
@@ -2157,6 +2158,9 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateBuffer(const D3D11_BUFFER_DESC *pD
 
 	if (hr == S_OK && ppBuffer && *ppBuffer)
 	{
+		if (Mira::StageOn() && pNewDesc)
+			Mira::StageCreated(*ppBuffer, *pNewDesc, pInitialData);
+
 		EnterCriticalSectionPretty(&G->mResourcesLock);
 			ResourceHandleInfo *handle_info = &G->mResources[*ppBuffer];
 			new ResourceReleaseTracker(*ppBuffer);
