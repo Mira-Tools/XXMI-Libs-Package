@@ -2225,6 +2225,57 @@ static void ParseResourceInitialData(CustomResource *custom_resource, const wcha
 	}
 }
 
+// The files of the folders resources are loaded from, each listed the first time one is looked for in it.
+// Listing a folder takes about as long as asking after two of its files, and a mod has dozens in one or two.
+// A name that is not listed the way it was written, such as one with a ".." in it, is still asked for.
+class ResourceFolders
+{
+	std::unordered_map<wstring, std::unordered_set<wstring>> folders;
+
+	static wstring Lower(std::wstring_view name)
+	{
+		wstring lower(name);
+		std::transform(lower.begin(), lower.end(), lower.begin(), fast_towlower);
+		return lower;
+	}
+
+	static std::unordered_set<wstring> List(const wstring &folder)
+	{
+		std::unordered_set<wstring> names;
+		WIN32_FIND_DATAW data;
+
+		HANDLE find = FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+		if (find != INVALID_HANDLE_VALUE) {
+			do {
+				names.insert(Lower(data.cFileName));
+			} while (FindNextFileW(find, &data));
+			FindClose(find);
+		}
+		return names;
+	}
+
+public:
+	bool Exists(const wchar_t *path)
+	{
+		std::wstring_view whole(path);
+		size_t end = whole.find_last_of(L"\\/");
+
+		if (end != whole.npos) {
+			wstring folder = Lower(whole.substr(0, end));
+			auto i = folders.find(folder);
+			if (i == folders.end())
+				i = folders.emplace(folder, List(folder)).first;
+			if (i->second.contains(Lower(whole.substr(end + 1))))
+				return true;
+		}
+
+		return GetFileAttributes(path) != INVALID_FILE_ATTRIBUTES;
+	}
+
+	void Clear() { folders.clear(); }
+};
+static ResourceFolders resource_folders;
+
 static CustomResource* ParseResourceSection(const wchar_t* section_name, const wchar_t* resource_id_suffix)
 {
 	wchar_t setting[MAX_PATH];
@@ -2261,7 +2312,7 @@ static CustomResource* ParseResourceSection(const wchar_t* section_name, const w
 			wcsrchr(path, L'\\')[1] = 0;
 			wcscat(path, namespace_path.c_str());
 			wcscat(path, setting);
-			if (GetFileAttributes(path) != INVALID_FILE_ATTRIBUTES)
+			if (resource_folders.Exists(path))
 				found = true;
 		}
 		if (!found) {
@@ -5162,6 +5213,7 @@ void LoadConfigFile()
 	// Must be done before any command lists that may refer to them:
 	ParseFilterSections();
 	ParseResourceSections();
+	resource_folders.Clear();
 
 	// Second pass for the Constants command list:
 	G->constants_command_list.clear();
