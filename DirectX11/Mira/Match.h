@@ -22,7 +22,7 @@ namespace Mira::Match {
 // The sections are about to be thrown away, and all of the new ones are there.
 void Unloading();
 void Loaded();
-// The lines of the sections are about to be let go, and [Constants] has run.
+// [Constants] has run, and the lines of the scripts may be let go after this.
 void Keep();
 // A number for the script a section is from.
 uint32_t Script(const std::wstring &path);

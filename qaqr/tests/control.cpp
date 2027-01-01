@@ -3,7 +3,9 @@
 // The cases of the protocol follow EFMR, tests/control.cpp (MIT License,
 // Copyright (c) 2026 QAQ-Revival).
 
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include "../../DirectX11/Mira/Animation.cpp"
 #include "../../DirectX11/Mira/ControlProtocol.cpp"
 #include "../../DirectX11/Mira/ControlPipe.cpp"
@@ -485,6 +487,8 @@ struct Counted : Match::Source {
 	Match::Overview all{5000, true, nullptr, {2, 3}};
 	Match::Overview overview() override { return all; }
 	std::vector<Match::ScriptMatches> scripts() override { return rows; }
+	uint32_t forget() override { return uint32_t(rows.size() + forgotten++); }
+	uint32_t forgotten = 0;
 	std::vector<Match::SectionMatches> sections(uint32_t script) override { return script ? std::vector<Match::SectionMatches>() : lines; }
 };
 
@@ -498,6 +502,8 @@ int matches()
 	CHECK(ask({}) == none && ask({"7", "0"}) == none && fails({"7", "1"}, Error::Range) && fails({"7", "0", "0"}, Error::NotFound));
 	for (const auto &args : std::vector<std::vector<std::string>>{{"7"}, {"7", "-1"}, {"7", "x", "0"}, {"07", "0"}, {"7", "0", "0", "0"}})
 		CHECK(fails(args, Error::Malformed));
+	CHECK(ask({"forget"}) == R"({"protocol":1,"id":"m","ok":true,"generation":7,"undone":0})" && source.forgotten == 1);
+	CHECK(fails({"forget", "0"}, Error::Malformed) && fails({"forgets"}, Error::Malformed) && source.forgotten == 1);
 	CHECK(fails({"6", "0"}, Error::Stale) && fails({"8", "9", "9"}, Error::Stale));
 
 	source.rows = {{"Mods\\a.ini", 8, 3, 0, 5, 2, 1, Match::Doubt::BonesUnusable}, {"", 1, 1, 1, 0, 0, 0}};

@@ -10,6 +10,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <compare>
 #include <cstdint>
 #include <deque>
@@ -78,6 +79,7 @@ std::string_view doubt_name(Doubt doubt);
 struct Settings {
 	bool watch = true; // look for the meshes at all
 	bool remap = true; // and use what was found
+	bool operator==(const Settings &) const = default;
 };
 Settings read_settings(std::string_view text);
 
@@ -166,7 +168,10 @@ public:
 	Rules(Host &host, Filter &filter);
 	~Rules();
 
-	// The sections of a config, on the thread that also calls end_frame().
+	// The sections of a config, on the thread that also calls end_frame(). Both
+	// can follow each other at any time, also while draws are looked at: with the
+	// same sections it starts over, with other settings or an empty record. What
+	// was seen in this run stays known, as it says what is in the game.
 	void load(std::span<const Section> sections, Settings settings, std::string_view game, Record record);
 	void unload();
 
@@ -216,8 +221,7 @@ public:
 	};
 	State state(uint32_t hash, uint32_t script);
 	uint32_t target(uint32_t hash); // the mesh its sections go by now, or zero
-	// The scripts whose needs may be asked for until the next load().
-	std::vector<uint32_t> open_scripts();
+	uint32_t remapped();            // how many hashes have one
 	const Settings &settings() const { return options; }
 	// The record to save, if it changed since it was last taken. Without `all`, only if meshes were remapped or put back.
 	std::optional<Record> take_record(bool all);
@@ -253,7 +257,8 @@ private:
 
 	// Readers go without the lock: the table is replaced as a whole.
 	std::atomic<const SegmentTable*> table{nullptr};
-	std::unique_ptr<SegmentTable> current, retired;
+	std::unique_ptr<SegmentTable> current;
+	std::vector<std::pair<std::chrono::steady_clock::time_point, std::unique_ptr<SegmentTable>>> retired;
 	std::atomic<uint64_t> epoch{0}; // makes up for addresses that another buffer uses later
 	std::array<std::atomic<const void*>, 8> follow_list{};
 

@@ -189,6 +189,13 @@ std::vector<uint32_t> MeshReader::count(const MeshJob &job, const D3D11_MAPPED_S
 	return out;
 }
 
+void MeshReader::clear()
+{
+	std::lock_guard lock(mutex);
+	mesh_jobs.clear();
+	shape_jobs.clear();
+}
+
 void MeshReader::poll(ID3D11DeviceContext1 *context, const Bones &on_bones, const Shape &on_shape)
 {
 	std::lock_guard lock(mutex);

@@ -42,6 +42,8 @@ public:
 	virtual std::vector<ScriptMatches> scripts() = 0;
 	// Always in the same order within a generation.
 	virtual std::vector<SectionMatches> sections(uint32_t script) = 0;
+	// Starts over without anything that was found out before. Returns how many meshes went by a new hash.
+	virtual uint32_t forget() = 0;
 };
 
 std::string matches_reply(const Control::Call &call, Source &source);

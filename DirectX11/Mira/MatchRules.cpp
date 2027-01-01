@@ -21,6 +21,8 @@ constexpr uint32_t Audit = 64;
 constexpr uint32_t Samples = 16;
 // Frames to wait for a mesh whose bones are to be compared before it is another one's turn, and how many turns one gets.
 constexpr uint32_t CheckPatience = 300, CheckTurns = 10;
+// A table stays for the draws that still look at it, which takes them microseconds.
+constexpr std::chrono::seconds Retirement(10);
 
 std::string text(const char *format, auto... args)
 {
@@ -304,11 +306,13 @@ void Rules::load(std::span<const Section> sections, Settings settings, std::stri
 void Rules::unload()
 {
 	std::lock_guard lock(mutex);
-	// A draw on another thread may be past the test, so the last table stays until the next load:
 	filter.waiting = filter.followed = 0;
 	filter.shapes = busy = false;
 	table = nullptr;
-	retired = std::move(current);
+	const auto now = std::chrono::steady_clock::now();
+	std::erase_if(retired, [&](const auto &old) { return now - old.first > Retirement; });
+	if (current)
+		retired.push_back({now, std::move(current)});
 	for (Old &old : olds)
 		if (old.to)
 			host.unmap(old.hash, old.to);
@@ -474,8 +478,7 @@ void Rules::bones(uint32_t hash, std::span<const uint32_t> counts)
 
 void Rules::seen(uint32_t hash)
 {
-	if (!options.watch)
-		return;
+	// Also while nothing is watched, which may begin at any time:
 	std::lock_guard lock(mutex);
 	if (!run_seen.insert(hash).second)
 		return;
@@ -831,20 +834,10 @@ uint32_t Rules::target(uint32_t hash)
 	return i == old_index.end() ? 0 : olds[i->second].to;
 }
 
-std::vector<uint32_t> Rules::open_scripts()
+uint32_t Rules::remapped()
 {
 	std::lock_guard lock(mutex);
-	std::vector<uint32_t> out;
-	if (!options.remap)
-		return out;
-	// Also the ones of meshes that are in the game, until enough of those had their bones compared:
-	const bool all = record.bones.size() < BoneCheck::Most;
-	for (const Old &old : olds)
-		if (all || !old.known)
-			out.insert(out.end(), old.scripts.begin(), old.scripts.end());
-	std::ranges::sort(out);
-	out.erase(std::ranges::unique(out).begin(), out.end());
-	return out;
+	return uint32_t(std::ranges::count_if(olds, [](const Old &old) { return old.to != 0; }));
 }
 
 std::optional<Record> Rules::take_record(bool all)

@@ -59,7 +59,9 @@ A script that says nothing about one of them, such as one that only hides a part
 
 ## `mira-remap.txt`
 
-What was found is written to the runtime's folder and used from the first frame on at the next start. The file is tied to the version of the game's program (file version, link time and size). After an update nothing in it is believed until the same conditions hold again. A damaged file is ignored as a whole. Delete it to start over.
+What was found is written to the runtime's folder and used from the first frame on at the next start. The file is tied to the version of the game's program (file version, link time and size). After an update nothing in it is believed until the same conditions hold again. A damaged file is ignored as a whole.
+
+To start over, use [`matches forget`](control.md#matches) while the game runs, or delete the file while it does not.
 
 ## Log
 
@@ -71,13 +73,14 @@ Match: mesh 1a2b3c4d does not go by 5e6f7a8b any longer: it is in the game itsel
 Match: 3 meshes go by the hashes found in this version of the game before
 Match: 40 of 214 mesh sections matched, 8 by a new hash, 3 in doubt; 310 of 900 texture sections
 Match: bone counts agree for 8 of 8 meshes the scripts know
+Match: 3 meshes are back to their own hashes, and all that was found out is forgotten
 ```
 
-The line before the last comes with each reload, and in a shorter form when the game ends. The last one comes once the eighth mesh was compared, or the third without any that agrees, and otherwise with the next reload or the end of the game if there is news.
+The counts come with each reload, and in a shorter form when the game ends. The bones are told once the eighth mesh was compared, or the third without any that agrees, and otherwise with the next reload or the end of the game if there is news.
 
 ## Limits
 
-* A hash that was in the game with the present version of its program is not looked for again. If the game replaces a mesh without replacing its program, delete `mira-remap.txt`.
+* A hash that was in the game with the present version of its program is not looked for again. If the game replaces a mesh without replacing its program, use `matches forget`.
 * With `track_region_hashes` only the counts are kept, as parts of a buffer have hashes of their own there.
 * Textures keep their hashes. Sections with `match_…` conditions instead of a hash are not counted.
 * `DirectX11/Mira/MatchRules.*` knows neither the engine nor the graphics API. `Match.cpp` is the part for 3DMigoto's sections and works wherever its command lists do; `MatchMesh.cpp` reads the game's buffers through Direct3D 11, and `MatchCommand.cpp` writes the replies of the control channel.

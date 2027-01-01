@@ -6,6 +6,7 @@
 #include <chrono>
 #include <functional>
 #include <random>
+#include <thread>
 
 using namespace Mira::Match;
 
@@ -581,6 +582,51 @@ static void scenes()
 		CHECK(w.reads == 2 && !w.rules.bone_check().compared && w.filter.waiting == 8);
 	});
 
+	run("forget", [](World &w) {
+		// A mesh that moved, and one that was in the game in an earlier run only, whose place another has taken since:
+		const Segments other = parts({9000, 21000, 3000});
+		w.script(1, OLD, BODY);
+		w.script(2, OLD2, other);
+		Record before;
+		before.game = "1.0";
+		before.live = {OLD2};
+		w.load({}, before);
+		w.put({NEW, BODY});
+		w.put({OTHER, other});
+		w.frames(5, {NEW, OTHER});
+		CHECK(w.target(OLD) == NEW && !w.target(OLD2) && w.rules.remapped() == 1);
+		w.load({}, {});
+		CHECK(w.remaps.empty() && !w.rules.remapped() && w.filter.waiting == 2);
+		w.frames(5, {NEW, OTHER});
+		CHECK(w.target(OLD) == NEW && w.target(OLD2) == OTHER && w.rules.remapped() == 2);
+		// What is in the game in this run is no memory:
+		w.put({OLD, BODY});
+		w.frames(2, {OLD, NEW, OTHER});
+		w.load({}, {});
+		w.frames(5, {NEW, OTHER});
+		CHECK(!w.target(OLD) && w.target(OLD2) == OTHER && w.record().live == std::set<uint32_t>{OLD});
+	});
+
+	run("settings that change", [](World &w) {
+		w.script(1, OLD, BODY);
+		w.script(2, OLD2, parts({6000, 9000}));
+		w.load({false, true});
+		w.put({OLD2, parts({6000, 9000})});
+		w.put({NEW, BODY});
+		w.frames(3, {OLD2, NEW}); // nothing is watched, but what is there is known later
+		CHECK(!w.filter.watching() && w.remaps.empty());
+		w.load({true, true});
+		CHECK(w.filter.waiting == 1);
+		w.frames(3, {NEW});
+		CHECK(w.target(OLD) == NEW);
+		const Record r = w.record();
+		w.load({true, false}, r);
+		w.frames(3, {NEW});
+		CHECK(w.remaps.empty() && w.doubt(OLD) == Doubt::Off);
+		w.load({true, true}, r);
+		CHECK(w.target(OLD) == NEW);
+	});
+
 	run("reload", [](World &w) {
 		w.script(1, OLD, BODY);
 		w.load();
@@ -711,6 +757,51 @@ static void any_game()
 	CHECK(!wrong && found > moved / 2);
 }
 
+// Draws on other threads while the rules start over again and again.
+static void restarts()
+{
+	scene = "restarts";
+	World w;
+	for (uint32_t i = 0; i < 200; i++)
+		w.script(i + 1, 0x10000 + i, parts({9000 + 3 * i, 12000, 600}));
+	w.load();
+	std::atomic<bool> stop = false;
+	std::atomic<unsigned> draws = 0, found = 0;
+	std::vector<std::thread> threads;
+	for (int t = 0; t < 3; t++)
+		threads.emplace_back([&, t] {
+			for (uint32_t i = uint32_t(t); !stop; i = (i * 7 + 1) % 300) {
+				const Segments mesh = parts({9000 + 3 * i, 12000, 600});
+				const void *buffer = reinterpret_cast<const void*>(uintptr_t(i + 1) * 256);
+				for (const Segment &s : mesh) {
+					draws++;
+					if (!w.filter.watching() || !(w.filter.passes(s) || w.filter.followed))
+						continue;
+					Rules::Slot *slot = w.rules.find(s);
+					if (!w.rules.followed(buffer) && (!slot || w.rules.asked(*slot, buffer)))
+						continue;
+					if (slot)
+						w.rules.ask(*slot, buffer);
+					if (w.rules.draw({0x20000 + i, s, buffer, total(mesh)}))
+						w.rules.bones(0x20000 + i, {});
+					found++;
+				}
+			}
+		});
+	for (int i = 0; i < 400 || (i < 5000 && (draws < 50000 || found < 5000)); i++) {
+		w.rules.unload();
+		w.rules.load(w.sections, {}, "1.0", {});
+		for (int f = 0; f < 5; f++)
+			w.rules.end_frame();
+	}
+	stop = true;
+	for (auto &t : threads)
+		t.join();
+	CHECK(draws > 1000 && found > 100);
+	w.rules.unload();
+	CHECK(w.remaps.empty());
+}
+
 static void cost()
 {
 	scene = "cost";
@@ -770,6 +861,7 @@ int main()
 	scenes();
 	files();
 	any_game();
+	restarts();
 	cost();
 	if (failures)
 		return printf("%u failures\n", failures), 1;

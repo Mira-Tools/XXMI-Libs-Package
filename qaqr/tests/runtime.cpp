@@ -335,7 +335,7 @@ int operate(const fs::path &root)
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
 	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":9,"));
-	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\"]"));
+	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\"]"));
 
 	// ---- What is there ----
 	REQUIRE(t.read());
@@ -456,6 +456,9 @@ int operate(const fs::path &root)
 	CHECK(t.value(clock + "seen") == paused && has(t.list, "\"name\":\"clock.ini\",\"group\":\"\",\"active\":true,\"paused\":true,\"speed\":4"));
 	tap(VK_F4);
 	CHECK(t.read() && t.generation == before + 2);
+
+	write(root / "mira-remap.txt", "whatever");
+	CHECK(has(t.ask("matches forget"), "\"undone\":0}") && !fs::exists(root / "mira-remap.txt") && refused(t.ask("matches forget 1"), "malformed"));
 
 	// ---- Settings ----
 	write(root / "mira-options.ini", "[mira]\nmenu_only = on\nmods_key = f8\n");

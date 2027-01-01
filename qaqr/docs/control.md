@@ -44,6 +44,7 @@ Every reply has `protocol` (always `1`), `id`, `ok` and, when `ok` is `false`, `
 | `files <generation> <offset>` | Lists the loaded scripts one page at a time. |
 | `matches [<generation> <offset>]` | Counts the sections that match the game, for each script, one page at a time. |
 | `matches <generation> <script> <offset>` | Lists the sections of one script, one page at a time. |
+| `matches forget` | Forgets which meshes were found to have a new hash, and looks anew. |
 | `list` | Lists script keys with their variables, animation tracks and menus. |
 | `key <generation> <key> [back]` | Uses a script key once. |
 | `set <generation> <variable>=<value> ...` | Sets variables of script keys, all of them or none. |
@@ -130,6 +131,8 @@ The numbers at the top are those of all scripts, on every page. Only scripts wit
   {"section":"textureoverridecomponent0","type":"mesh","hash":"1a2b3c4d","current":"5e6f7a8b","doubt":null,"first":12,"last":5040}],
  "next":null}
 ```
+
+`matches forget` puts every section back to its own hash, deletes `mira-remap.txt` and starts over with the scripts as they are. `features` has `matches_forget`. The reply has the `generation`, which stays, and `undone`, the number of meshes that went by a new hash. The same meshes may be found again a few frames later. What is in the game in this run stays known, and soon is in the new file.
 
 `hash` is the one in the script and `current` the one the section goes by now, the same unless it was remapped. `type` is `mesh` or `texture`. `first` and `last` are the frames of the first and the last match in this run, or `null`.
 

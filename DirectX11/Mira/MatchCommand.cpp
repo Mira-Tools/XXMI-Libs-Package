@@ -59,9 +59,13 @@ std::string page(JsonWriter w, std::string_view id, std::string_view name, const
 
 std::string matches_reply(const Call &call, Source &source)
 {
-	// Nothing, <generation> <offset>, or <generation> <script> <offset>:
+	// Nothing, forget, <generation> <offset>, or <generation> <script> <offset>:
 	uint32_t generation = call.generation, script = 0, offset = 0;
 	const auto &args = call.args;
+	if (args.size() == 1 && args.front() == "forget") {
+		const uint32_t undone = source.forget();
+		return reply_head(call.id, true).field("generation", generation).field("undone", undone).close('}').take();
+	}
 	const bool one = args.size() == 3;
 	if (!(args.empty() || ((one || args.size() == 2) && whole(args.front(), generation) && whole(args.back(), offset) && (!one || whole(args[1], script)))))
 		return error_reply(call.id, Error::Malformed);

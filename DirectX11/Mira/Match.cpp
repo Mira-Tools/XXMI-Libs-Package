@@ -22,6 +22,7 @@ namespace {
 
 constexpr float ShapeKeyLoader = 3381.3333f; // the filter_index WWMI gives the game's shader
 constexpr uint32_t SaveInterval = 600;       // frames, for what can wait
+constexpr wchar_t SettingsFile[] = L"mira-match.ini", RecordFile[] = L"mira-remap.txt";
 
 // A section as the config parser keeps it until the scripts are loaded.
 struct Place {
@@ -364,7 +365,7 @@ struct Save {
 	static std::atomic<unsigned> last; // that was written or given up
 	unsigned number;
 	std::wstring path;
-	std::string text;
+	std::string text; // or nothing, to delete it
 
 	static void CALLBACK run(PTP_CALLBACK_INSTANCE, void *context)
 	{
@@ -377,6 +378,8 @@ struct Save {
 	}
 	bool write() const // or leaves the last one as it is
 	{
+		if (text.empty())
+			return DeleteFileW(path.c_str());
 		const std::wstring temporary = path + L".tmp";
 		const HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 		if (file == INVALID_HANDLE_VALUE)
@@ -394,19 +397,22 @@ std::mutex Save::mutex;
 std::atomic<unsigned> Save::last;
 unsigned saves; // begun
 
-void save(bool all)
+void write(std::string text)
 {
-	const std::optional<Record> record = rules.take_record(all);
-	if (!record)
-		return;
-	auto job = std::make_unique<Save>(saves + 1, folder + L"mira-remap.txt", write_record(*record));
+	auto job = std::make_unique<Save>(saves + 1, folder + RecordFile, std::move(text));
 	if (TrySubmitThreadpoolCallback(Save::run, job.get(), nullptr)) {
 		job.release();
 		saves++;
 	}
 }
 
-// The file is read again next, so it has to be there. It takes a few milliseconds of a reload.
+void save(bool all)
+{
+	if (const std::optional<Record> record = rules.take_record(all))
+		write(write_record(*record));
+}
+
+// The file is read again next, or a tool is told that it is gone. It takes a few milliseconds.
 void finish_saving()
 {
 	for (int i = 0; i < 1000 && Save::last != saves; i++)
@@ -454,6 +460,41 @@ std::vector<ScriptMatches> count_scripts()
 	return out;
 }
 
+// Gives the rules the sections that are loaded, and what is known from before.
+void start(const Settings &settings, bool remember)
+{
+	std::vector<Section> sections;
+	// Regions of a buffer have hashes of their own, which are only known for the draws that sections name:
+	disabled = G->track_region_hashes ? "track_region_hashes" : settings.watch ? nullptr : "watch";
+	if (!disabled)
+		for (const auto &[hash, list] : G->mTextureOverrideMap)
+			for (const TextureOverride &t : list)
+				if (exact(t.match_first_index) && exact(t.match_index_count))
+					sections.push_back({hash, {t.match_first_index.val, t.match_index_count.val}, t.tally.script});
+	static const std::string version = game_version();
+	Record record;
+	if (remember && !sections.empty())
+		record = read_record(read_file(folder + RecordFile, size_t(4) << 20)).value_or(Record());
+	rules.load(sections, settings, version, std::move(record));
+	told = rules.bone_check().compared;
+}
+
+// Starts over with the scripts as they are. Draws may be looked at on other threads meanwhile, and the ones
+// before keep the table they have.
+void restart(const Settings &settings, bool remember)
+{
+	EnterCriticalSectionPretty(&G->mCriticalSection);
+	if (remember)
+		save(true);
+	else
+		write({});
+	finish_saving();
+	rules.unload();
+	reader.clear(); // whatever was asked for the rules before
+	start(settings, remember);
+	LeaveCriticalSection(&G->mCriticalSection);
+}
+
 // For the control channel, which asks on the render thread.
 class Answers final : public Source {
 public:
@@ -482,6 +523,15 @@ public:
 		}
 		return out;
 	}
+	uint32_t forget() override
+	{
+		if (!loaded)
+			return 0;
+		const uint32_t undone = rules.remapped();
+		restart(rules.settings(), false);
+		LogInfo("Match: %u meshes are back to their own hashes, and all that was found out is forgotten\n", undone);
+		return undone;
+	}
 };
 
 void offer_command()
@@ -491,6 +541,7 @@ void offer_command()
 		return;
 	static Answers &answers = *new Answers;
 	Control::add_feature("matches");
+	Control::add_feature("matches_forget");
 	Control::add_command("matches", [](const Control::Call &call) { return std::optional(matches_reply(call, answers)); });
 }
 
@@ -542,38 +593,37 @@ void Loaded()
 		folder.resize(GetModuleFileNameW(migoto_handle, folder.data(), DWORD(folder.size())));
 		folder.resize(folder.rfind(L'\\') + 1);
 	}
-	std::vector<Section> sections;
 	engine.idle = true;
-	for (auto &[hash, list] : G->mTextureOverrideMap) {
-		for (TextureOverride &t : list) {
-			if (!kept.empty()) {
+	if (!kept.empty()) {
+		for (auto &[hash, list] : G->mTextureOverrideMap) {
+			for (TextureOverride &t : list) {
 				const auto i = kept.find(t.ini_section);
 				if (i != kept.end()) {
 					t.tally.first = i->second.first;
 					t.tally.last = i->second.last;
 				}
 			}
-			if (exact(t.match_first_index) && exact(t.match_index_count))
-				sections.push_back({hash, {t.match_first_index.val, t.match_index_count.val}, t.tally.script});
 		}
 	}
-	const Settings settings = read_settings(read_file(folder + L"mira-match.ini", 65536));
-	// Regions of a buffer have hashes of their own, which are only known for the draws that sections name:
-	disabled = G->track_region_hashes ? "track_region_hashes" : settings.watch ? nullptr : "watch";
-	if (disabled)
-		sections.clear();
-	static const std::string version = game_version();
-	Record record;
-	if (!sections.empty())
-		record = read_record(read_file(folder + L"mira-remap.txt", size_t(4) << 20)).value_or(Record());
-	rules.load(sections, settings, version, std::move(record));
-	told = rules.bone_check().compared;
+	start(read_settings(read_file(folder + SettingsFile, 65536)), true);
 	loaded = true;
 	engine.idle = false;
 	LeaveCriticalSection(&G->mCriticalSection);
 }
 
-void Keep() { engine.keep(rules.open_scripts()); }
+// Of all scripts with sections for a mesh, as any of their hashes may be in question again once what was found is
+// forgotten or the settings change.
+void Keep()
+{
+	std::vector<uint32_t> scripts;
+	for (const auto &[hash, list] : G->mTextureOverrideMap)
+		for (const TextureOverride &t : list)
+			if (exact(t.match_first_index) && exact(t.match_index_count))
+				scripts.push_back(t.tally.script);
+	std::ranges::sort(scripts);
+	scripts.erase(std::ranges::unique(scripts).begin(), scripts.end());
+	engine.keep(scripts);
+}
 
 void Seen(uint32_t hash) { rules.seen(hash); }
 const std::vector<TextureOverride*> *Remapped(uint32_t hash) { return engine.find(hash); }

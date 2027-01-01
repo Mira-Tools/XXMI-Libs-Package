@@ -35,7 +35,7 @@ public:
 	bool busy() const { return !mesh_jobs.empty() || !shape_jobs.empty(); }
 	// Once a frame, on the immediate context.
 	void poll(ID3D11DeviceContext1 *context, const Bones &on_bones, const Shape &on_shape);
-	void clear() { mesh_jobs.clear(); shape_jobs.clear(); }
+	void clear();
 
 private:
 	using Buffer = Microsoft::WRL::ComPtr<ID3D11Buffer>;
