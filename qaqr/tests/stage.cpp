@@ -1,0 +1,327 @@
+// A made-up game draws characters the way Unreal does, and the stage makes some of them dance. No graphics API.
+// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/music.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp
+#include "synthetic_character.h"
+#include "synthetic_motion.h"
+#include "../../DirectX11/Mira/stage/director.h"
+#include <iostream>
+#include <stdexcept>
+#pragma comment(lib,"ole32.lib")
+#pragma comment(lib,"user32.lib")
+
+using namespace synthetic;
+using namespace mira;
+#define CHECK(x) do {if (!(x)) {std::cerr<<"line "<<__LINE__<<": "<<#x<<"\n";failed=true;}} while(0)
+static bool failed;
+
+// Buffers are taken from a pool and only come back after some frames, so their addresses mean nothing for long.
+struct Pool {
+    std::vector<std::pair<const void *,int>> resting;
+    std::vector<std::unique_ptr<char[]>> all;
+    const void *take(int frame) {
+        for (size_t i=0;i<resting.size();++i) if (resting[i].second+3<frame) {const auto *p=resting[i].first;resting.erase(resting.begin()+ptrdiff_t(i));return p;}
+        all.push_back(std::make_unique<char[]>(64));
+        return all.back().get();
+    }
+    void give(const void *p,int frame) {resting.push_back({p,frame});}
+};
+struct Actor {
+    const Character *who;
+    float phase;
+    Vec3 at;
+    bool shown=true;
+    std::vector<const void *> tables,before;
+    const void *object{};
+    char vertices[16]{},indices[16]{}; // identities, shared by copies through `same`
+    const Actor *same{};
+    std::vector<std::vector<Affine>> game;
+    // What the last pass of each section showed.
+    std::vector<std::vector<float>> now,old;
+    std::vector<uint64_t> id;
+    std::vector<bool> swapped;
+};
+// A player that takes a while to open a file and runs a little fast, as real devices do.
+struct Tape final:stage::Soundtrack {
+    std::filesystem::path file;
+    double at{};
+    int opening{},plays{},seeks{};
+    bool running{},held{};
+    void play(const std::filesystem::path &f,double from,float) override {file=f;at=from;opening=12;running=true;held=false;++plays;}
+    void pause(bool p) override {held=p;}
+    void seek(double to) override {at=to;opening=3;++seeks;}
+    void stop() override {running=false;}
+    void volume(float) override {}
+    Now now() override {return {running && !opening,false,at,{}};}
+    void pass(double seconds) {
+        if (opening) --opening;
+        else if (running && !held) at+=seconds*1.01;
+    }
+};
+static std::vector<std::string> split(const std::string &line) {
+    std::vector<std::string> words;
+    for (size_t at=0;at<line.size();) {const auto end=std::min(line.find(' ',at),line.size());words.push_back(line.substr(at,end-at));at=end+1;}
+    return words;
+}
+struct Game {
+    stage::Director &director;
+    Pool pool;
+    std::vector<std::unique_ptr<Actor>> actors;
+    int frame=0;
+    Tape *tape{};
+    uint32_t swaps{};
+    int mismatches{},foreign{},fetches{};
+    void draw_frame() {
+        auto &cast=director.cast();
+        ++frame;
+        // All tables are filled before anything is drawn, section by section.
+        for (auto &a:actors) if (a->shown) {
+            a->game=a->who->fill(a->who->pose(a->who->idle(float(frame)/60+a->phase)));
+            for (const auto *p:a->before) if (p) pool.give(p,frame);
+            a->before=a->tables;
+            a->tables.assign(a->who->ranges.size(),nullptr);
+            a->object=pool.take(frame);
+            for (size_t s=0;s<a->tables.size();++s) {
+                a->tables[s]=pool.take(frame);
+                auto *to=cast.write(a->tables[s]);
+                std::memcpy(to,a->game[s][0].m,stage::tableBytes);
+                cast.written(a->tables[s]);
+            }
+        }
+        for (auto &a:actors) {a->old=a->now;a->now.assign(a->who->ranges.size(),{});a->id.assign(a->who->ranges.size(),0);a->swapped.assign(a->who->ranges.size(),false);}
+        swaps=0;
+        for (int pass=0;pass<4;++pass) for (auto &a:actors) if (a->shown) for (size_t s=0;s<a->tables.size();++s) {
+            const Actor &mesh=a->same?*a->same:*a;
+            stage::Draw d;
+            d.vertices=mesh.vertices;d.indices=mesh.indices;
+            d.range=a->who->ranges[s];
+            d.object=a->object;
+            // The last pass keeps the current table where the others keep the previous one.
+            if (pass==3) {d.slots[0]=a->tables[s];d.slots[1]="other constants";}
+            else {d.slots[1]=a->tables[s];d.slots[0]=s<a->before.size()?a->before[s]:nullptr;}
+            stage::Answer answer;
+            if (!cast.draw(d,answer)) continue;
+            if (answer.fetch) {++fetches;cast.geometry(answer.fetch,[m=&a->who->mesh] {return *m;});}
+            if (answer.locate) {
+                const float world[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, a->at.x,a->at.y,a->at.z,1};
+                cast.place(answer.locate,world);
+            }
+            const auto &current=answer.slots[pass==3?0:1];
+            if (!current.id) continue;
+            ++swaps;
+            a->swapped[s]=true;
+            const std::vector<float> rows(current.rows,current.rows+stage::tableFloats);
+            if (a->id[s] && a->id[s]!=current.id) ++mismatches;    // every pass shows the same
+            if (a->id[s] && a->now[s]!=rows) ++mismatches;
+            a->id[s]=current.id;
+            a->now[s]=rows;
+            if (pass==1 && answer.slots[0].id && a->old[s].size()) {
+                // Last frame's table is the one that was shown last frame, to the bit.
+                const auto &used=a->who->tables[s];
+                for (size_t i=0;i<used.size();++i) for (int k=0;k<12;++k) if (std::abs(answer.slots[0].rows[i*12+size_t(k)]-a->old[s][i*12+size_t(k)])>1e-3f) {++foreign;i=used.size()-1;break;}
+            }
+        }
+        director.tick(1/60.,false);
+        if (tape) tape->pass(1/60.);
+    }
+    void run(int frames) {for (int i=0;i<frames;++i) {draw_frame();if (frame%4==0) Sleep(1);}}
+    // The worker may have to wait for a busy machine, so these frames take their time.
+    template<class F> bool until(F done,int frames) {for (int i=0;i<frames*5;++i) {if (done()) return true;run(1);Sleep(1);}return done();}
+    bool dancing(const Actor &a) const {return std::any_of(a.swapped.begin(),a.swapped.end(),[](bool b) {return b;});}
+    bool whole(const Actor &a) const {return std::all_of(a.swapped.begin(),a.swapped.end(),[](bool b) {return b;});}
+};
+
+int main() {
+    const auto folder=std::filesystem::absolute("stage-case");
+    std::filesystem::remove_all(folder); // made by this test only
+    std::filesystem::create_directories(folder);
+    const auto dance=dance_motion(1);
+    save_vmd(folder/"MMD"/"1 Solo"/"motion.vmd",dance);
+    auto second=dance_motion(2);
+    motion::Vmd film;
+    film.camera.keys={{0,-45,{0,10,0},{0,0,0},30},{240,-20,{0,12,0},{0,1,0},40}};
+    save_vmd(folder/"MMD"/"2 Duet"/"a.vmd",dance);
+    save_vmd(folder/"MMD"/"2 Duet"/"b.vmd",second);
+    save_vmd(folder/"MMD"/"2 Duet"/"view.vmd",film);
+    std::ofstream(folder/"MMD"/"2 Duet"/"set.ini")<<"[set]\nname=Duet\nmotion=a.vmd\nmotion2=b.vmd\ncamera=view.vmd\nmusic=song.mp3\naudio_offset=-0.5\n";
+    std::ofstream(folder/"MMD"/"2 Duet"/"song.mp3")<<"only its name counts here";
+    std::ofstream(folder/"mira-stage.ini")<<"[stage]\nenabled=on\nfade=0.1\n";
+    static std::vector<std::string> lines;
+    auto player=std::make_unique<Tape>();
+    auto *const tape=player.get();
+    static stage::Director director(folder,std::move(player),nullptr,[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});
+    director.reload();
+    CHECK(director.on());
+
+    const auto list=styles();
+    static const Character tall(list[0]),child(list[1]);
+    Game game{director};
+    game.tape=tape;
+    for (int i=0;i<3;++i) game.actors.push_back(std::make_unique<Actor>());
+    auto &a=*game.actors[0],&copy=*game.actors[1],&other=*game.actors[2];
+    a.who=copy.who=&tall;other.who=&child;
+    copy.same=&a;
+    a.phase=0;copy.phase=7.3f;other.phase=2;
+    a.at={1000,2000,300};copy.at={1200,2000,300};other.at={800,2000,300};
+
+    // Rigs appear by themselves while nobody dances, one mesh after the other.
+    CHECK(game.until([&] {size_t known{};for (const auto &p:director.crowd()) known+=p.rig!=0;return known==3;},1500));
+    std::cout<<"three characters known after "<<game.frame<<" frames, "<<game.fetches<<" meshes read\n";
+    CHECK(game.fetches==2 && game.swaps==0);
+    uint32_t generation{};
+    CHECK(director.library(generation).size()==2 && generation);
+
+    // One copy dances. The other one, the same mesh with other tables, is left alone.
+    CHECK(!director.play(9) && director.play("1 Solo"));
+    CHECK(game.until([&] {return director.status().phase==stage::Status::Playing;},600));
+    game.run(30);
+    const bool first=game.dancing(a);
+    CHECK(first!=game.dancing(copy) && !game.dancing(other));
+    const auto &solo=first?a:copy;
+    CHECK(game.whole(solo) && director.status().dancers==1);
+    // Hair follows the head of the dance and keeps the sway of its own copy.
+    const int hair=tall.find("Hair2_3"),head=tall.find("Head");
+    for (size_t s=0;s<tall.tables.size();++s) {
+        const auto &t=tall.tables[s];
+        const auto h=std::find(t.begin(),t.end(),hair),k=std::find(t.begin(),t.end(),head);
+        if (h==t.end() || k==t.end()) continue;
+        const auto at=[&](const float *rows,auto it) {return rig::load(rows+size_t(it-t.begin())*12);};
+        Affine ownBack,newBack;
+        rig::invert(at(solo.game[s][0].m,k),ownBack);
+        rig::invert(at(solo.now[s].data(),k),newBack);
+        const auto own=rig::mul(ownBack,at(solo.game[s][0].m,h)),shown=rig::mul(newBack,at(solo.now[s].data(),h));
+        for (int i=0;i<12;++i) CHECK(std::abs(own.m[i]-shown.m[i])<2e-2f);
+    }
+    game.run(120);
+    CHECK(game.mismatches==0 && game.foreign==0);
+
+    // Everyone dances the same.
+    CHECK(director.option("squad","on") && !director.option("squad","maybe") && !director.option("nothing","1"));
+    game.run(60);
+    CHECK(game.whole(a) && game.whole(copy) && game.whole(other) && director.status().dancers==3);
+    CHECK(game.mismatches==0 && game.foreign==0);
+    // Pause holds the clock, seek moves it, a loop starts over.
+    director.pause(true);
+    game.run(5);
+    const double held=director.status().time;
+    game.run(20);
+    CHECK(director.status().phase==stage::Status::Paused && director.status().time==held);
+    director.pause(false);
+    director.loop(true);
+    director.seek(7.5);
+    game.run(60);
+    CHECK(director.status().time<1.5 && director.status().phase==stage::Status::Playing);
+    // Somebody leaves the screen and comes back.
+    other.shown=false;
+    game.run(60);
+    CHECK(director.status().dancers==2 && game.whole(a));
+    other.shown=true;
+    game.run(120);
+    CHECK(director.status().dancers==3 && game.whole(other));
+    director.stop();
+    game.run(30);
+    CHECK(game.swaps==0 && director.status().phase==stage::Status::Idle);
+    director.option("squad","off");
+
+    // The camera moves away: another mesh with the same skeleton takes over at once.
+    static const Character far_away([&] {auto s=list[0];s.sections=3;return s;}());
+    auto &distant=*(game.actors.emplace_back(std::make_unique<Actor>()));
+    distant.who=&far_away;
+    distant.at=a.at;
+    CHECK(game.until([&] {size_t known{};for (const auto &p:director.crowd()) known+=p.rig!=0;return known==4;},1500));
+    distant.shown=copy.shown=other.shown=false;
+    game.run(95);
+    director.play("1 Solo");
+    CHECK(game.until([&] {return director.status().phase==stage::Status::Playing && game.whole(a);},600));
+    game.run(30);
+    a.shown=false;distant.shown=true;
+    game.run(5);
+    CHECK(game.whole(distant));
+    // A look away of half a second hands the dance to nobody else.
+    distant.shown=false;other.shown=true;
+    game.run(30);
+    CHECK(!game.dancing(other));
+    distant.shown=true;
+    game.run(5);
+    CHECK(game.whole(distant) && !game.dancing(other));
+    distant.shown=false;
+    game.run(100);
+    CHECK(game.whole(other));
+    director.stop();
+    game.run(30);
+    a.shown=copy.shown=true;
+    game.run(95);
+    CHECK(game.mismatches==0 && game.foreign==0);
+
+    // Two parts and a camera. The stage stands where the first dancer stands and faces its way.
+    const auto ask=[&](const std::string &line) {
+        const auto r=director.command(split(line));
+        return r.error?std::string("error ")+r.error:r.fields;
+    };
+    CHECK(tape->plays==0); // the solo has no music
+    CHECK(ask("play "+std::to_string(generation)+" 1").empty());
+    CHECK(game.until([&] {return director.view().placed && director.view().playing;},600));
+    game.run(60);
+    CHECK(director.status().dancers==2);
+    const auto view=director.view();
+    const auto eye=stage::to_world(view);
+    CHECK((math::distance(view.origin,a.at)<.01f || math::distance(view.origin,copy.at)<.01f) && dot(view.ahead,tall.front)>.99f);
+    // It looks at the dancer from the front.
+    CHECK(dot(eye.position-view.origin,view.ahead)>100 && dot(eye.forward,view.ahead)<-.5f && eye.up.z>.7f);
+    const auto pose=stage::to_metres(eye);
+    const auto seen=rotate(pose.rotation,{0,0,1}),over=rotate(pose.rotation,{0,1,0});
+    CHECK(math::distance(seen,{eye.forward.y,eye.forward.z,eye.forward.x})<1e-4f && math::distance(over,{eye.up.y,eye.up.z,eye.up.x})<1e-4f && std::abs(pose.position.y*100-eye.position.z)<.01f);
+    CHECK(dot(cross(eye.right,eye.up),eye.forward)>.99f);
+    // The clock leans on what is heard, the music starts at its offset, and both stop, jump and go on together.
+    const auto apart=[&] {return std::abs(director.status().time-.5-tape->at);};
+    CHECK(tape->plays==1 && tape->file.filename()=="song.mp3" && tape->running && apart()<.05);
+    director.pause(true);
+    game.run(20);
+    CHECK(tape->held && apart()<.05);
+    director.pause(false);
+    director.seek(4);
+    game.run(30);
+    CHECK(!tape->held && tape->seeks==1 && tape->at>3.5 && tape->at<4.1 && apart()<.05);
+    director.seek(0);
+    game.run(10);
+    CHECK(!tape->running); // half a second of the motion comes before the music
+    game.run(60);
+    CHECK(tape->plays==2 && tape->running && apart()<.05);
+    // Walking away ends it.
+    a.at.x+=80;copy.at.x+=80;other.at.x+=80;
+    game.run(90);
+    CHECK(game.swaps==0 && lines.back().find("moved")!=std::string::npos && !tape->running);
+
+    director.library(generation);
+    CHECK(director.command({}).fields.find("\"sets\":[{\"index\":0,\"id\":\"1 Solo\"")!=std::string::npos);
+    CHECK(ask("cast").find("\"state\":\"ready\"")!=std::string::npos && ask("status").find("\"phase\":\"idle\"")!=std::string::npos && ask("status").find("sets")==std::string::npos);
+    // A camera without a dance stands around the one who would lead, and nobody moves.
+    save_vmd(folder/"MMD"/"3 View"/"camera.vmd",film);
+    director.reload();
+    CHECK(game.until([&] {return director.library(generation).size()==3;},200) && director.play("3 View"));
+    CHECK(game.until([&] {return director.view().placed && director.view().playing;},600));
+    CHECK(game.swaps==0 && director.status().dancers==0 && (math::distance(director.view().origin,a.at)<.01f || math::distance(director.view().origin,copy.at)<.01f));
+    director.stop();
+    game.run(30);
+    const auto current=std::to_string(generation);
+    CHECK(ask("play 99 0")=="error stale" && ask("play x 0")=="error malformed" && ask("play 1")=="error malformed" && ask("dance")=="error malformed" &&
+          ask("play "+current+" 7")=="error not_found");
+    CHECK(ask("option cloth stable").empty() && ask("option cloth silk")=="error range" && ask("seek nan")=="error malformed" && ask("lead auto").empty() && ask("loop off").empty());
+    CHECK(ask("off").empty());
+    CHECK(!director.on());
+
+    // A second session reads the rigs from the cache.
+    static stage::Director again(folder,stage::make_soundtrack(),nullptr,[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});
+    again.reload();
+    Game later{again};
+    later.actors.push_back(std::make_unique<Actor>());
+    later.actors[0]->who=&tall;
+    CHECK(later.until([&] {const auto c=again.crowd();return !c.empty() && c[0].rig;},200));
+    std::cout<<"known from the cache after "<<later.frame<<" frames\n";
+
+    // Settings.
+    const auto key=[](std::string_view s) {return s=="F7"?118:s=="F8"?119:0;};
+    CHECK(stage::parse_settings("[stage]\nplay=F7\npause=F8\ncloth=frozen\nvolume=0.3\n",key).valid);
+    CHECK(!stage::parse_settings("[stage]\nplay=F7\npause=F7\n",key).valid && !stage::parse_settings("[stage]\nfolder=..\n",key).valid &&
+          !stage::parse_settings("[stage]\nloud=1\n",key).valid && !stage::parse_settings("",key).valid);
+    if (failed) return 1;
+    std::cout<<"stage checks passed\n";
+}

@@ -64,7 +64,10 @@ try {
                 $taskRunning += $taskItem
             }
             Start-Sleep -Milliseconds 200
-            foreach ($taskItem in @($taskRunning | Where-Object { $_.Process.HasExited })) {
+            # Asked once: a test that ends in between must not get lost.
+            $taskEnded = @($taskRunning | Where-Object { $_.Process.HasExited })
+            $taskRunning = @($taskRunning | Where-Object { $taskEnded -notcontains $_ })
+            foreach ($taskItem in $taskEnded) {
                 # The program's last line comes last.
                 $taskLines = @(Get-Content -LiteralPath (Join-Path $taskItem.Folder 'errors.txt') -Encoding UTF8) + @(Get-Content -LiteralPath (Join-Path $taskItem.Folder 'output.txt') -Encoding UTF8) | Where-Object { $_.Trim() }
                 if ($taskItem.Process.ExitCode) {
@@ -73,7 +76,6 @@ try {
                     $taskLines | Select-Object -Last 40 | Write-Output
                 } else { Write-Output ('PASS ' + $taskItem.Name + ': ' + ($taskLines | Select-Object -Last 1)) }
             }
-            $taskRunning = @($taskRunning | Where-Object { !$_.Process.HasExited })
         }
         if ($taskFailures) { throw ('Tests failed: ' + ($taskFailures -join ', ')) }
     }

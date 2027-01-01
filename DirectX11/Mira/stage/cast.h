@@ -1,0 +1,186 @@
+#pragma once
+#include "../rig/dancer.h"
+#include "worker.h"
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// Follows the skinned characters a frame draws, works out their rigs in the background and gives the ones that dance
+// new bone tables. Knows nothing of a graphics API: the layer of one hands over identities and memory.
+//
+// Everything here runs on the thread that draws, except the jobs it gives to the worker.
+namespace mira::stage {
+inline constexpr size_t tableBones=256,tableFloats=tableBones*12,tableBytes=tableFloats*sizeof(float);
+
+// One draw of a skinned section, as the game asked for it.
+struct Draw {
+    const void *vertices{},*indices{};       // the buffers of the positions and the indices
+    rig::Range range;
+    // The constants a vertex shader finds its bones in: [1] is where the current table is bound. [0] holds the
+    // table of the last frame, or the current one when [1] is something else.
+    const void *slots[2]{};
+    const void *object{};                    // the constants that place the object in the world
+};
+struct Swap {
+    const float *rows{};                     // tableFloats of them, valid until the next frame
+    uint64_t id{};                           // changes with the contents, 0 to leave the slot alone
+};
+struct Answer {
+    Swap slots[2];
+    uint32_t fetch{};                        // the vertices of this mesh are wanted, see geometry
+    uint32_t locate{};                       // the placement of this actor is wanted, see place
+    uint32_t actor{};                        // who is drawn, when it dances
+};
+// The buffers of a mesh as the graphics API reads them.
+struct Source {
+    const uint8_t *positions{},*skin{},*indices{};
+    size_t positionBytes{},skinBytes{},indexBytes{};
+    uint32_t positionStride{},positionOffset{},skinStride{};
+    std::vector<uint32_t> bones,weights;     // offsets of groups of four bytes within a vertex
+    bool wide{};                             // 32 bit indices
+    bool wideBones{};                        // 16 bit bone numbers
+};
+rig::Mesh decode(const Source &source);
+
+class Cast {
+public:
+    // Rigs are kept in `cache`. `log` gets whole lines, on the drawing thread.
+    Cast(Worker &worker,std::filesystem::path cache,std::function<void(const std::string &)> log);
+    ~Cast();
+    Cast(const Cast &)=delete;
+    Cast &operator=(const Cast &)=delete;
+
+    // The game is about to write a table. Give it this memory, tableBytes large, and copy it on when it is done.
+    float *write(const void *id);
+    void written(const void *id);
+    // The game put something else there.
+    void drop(const void *id) {if (auto *t=find(id)) t->revision=t->resolved=0;}
+    bool holds(const void *id) const {return id && find(id)!=nullptr;}
+    // Fills in the buffers when this table drew the same range before in this frame. Asking the graphics API for them
+    // costs more than everything else here, and every pass draws the same tables again.
+    bool recall(Draw &draw) const;
+    // Whether the draw takes other tables than the ones the game bound.
+    bool draw(const Draw &draw,Answer &answer);
+    // Answers to what a draw asked for. `read` runs on the worker and may throw.
+    void geometry(uint32_t mesh,std::function<rig::Mesh()> read);
+    void place(uint32_t actor,const float (&world)[16]);
+    // The end of a frame.
+    void frame();
+
+    struct Actor {
+        uint32_t id{};
+        uint64_t rig{};         // the key of its rig, 0 while that is not known
+        uint32_t detail{};      // indices drawn
+        uint32_t absent{};      // frames since it was last drawn
+        float confidence{};
+        bool placed{},dancing{};
+        float world[16]{};      // rows, the last one is the position
+        std::string state;      // what is known about it, for a tool
+    };
+    // The people on screen, the most detailed first. With `all` also those whose rig is not known.
+    std::vector<Actor> actors(bool all=false) const;
+    // Asks for the placement of one that does not dance. Dancers are always asked for theirs. 0 ends it.
+    void watch(uint32_t actor) {watched=actor;}
+    // The placement of one of them. False while it is not known.
+    bool where(uint32_t actor,Actor &out) const;
+    // Null when the actor is gone or has no rig.
+    rig::Dancer *engage(uint32_t actor,const motion::Skeleton &source,std::string &why);
+    rig::Dancer *dancer(uint32_t actor);
+    void release(uint32_t actor);
+    bool seen(uint32_t actor,uint32_t frames) const;
+    // The rig an actor would dance on, null while it has none.
+    std::shared_ptr<const rig::Rig> shape(uint32_t actor) const;
+
+    struct Totals {uint64_t tables{},draws{},swaps{};uint32_t meshes{},rigs{},refused{};};
+    Totals totals{};
+private:
+    struct Out {uint32_t pose=~0u;int section=-1;uint64_t revision{},id{};std::unique_ptr<rig::Affine[]> rows;};
+    struct Table {
+        const void *id{};
+        uint64_t revision{};
+        uint32_t frame{},order{};           // of the last write
+        uint64_t resolved{};                // the revision the next three belong to
+        uint32_t actor{},mesh{};
+        rig::Range range;
+        std::unique_ptr<rig::Affine[]> rows;
+        Out out[2];
+    };
+    // A table of pointers with linear probing: a draw looks up every slot it finds.
+    struct Index {
+        std::vector<Table *> cells=std::vector<Table *>(1024);
+        size_t used{};
+        static size_t mix(const void *p) {return size_t((uintptr_t(p)>>4)*0x9e3779b97f4a7c15>>20);}
+        Table *find(const void *id) const {
+            const size_t mask=cells.size()-1;
+            for (size_t i=mix(id)&mask;;i=(i+1)&mask) {
+                if (!cells[i]) return nullptr;
+                if (cells[i]->id==id) return cells[i];
+            }
+        }
+        void insert(Table *t);
+    };
+    struct Model {std::vector<rig::Range> ranges;std::shared_ptr<const rig::Rig> rig;};
+    struct Study;
+    struct Mesh {
+        uint32_t id{};
+        const void *vertices{},*indices{};
+        struct Seen {rig::Range range;uint32_t frames{},last{};};
+        std::vector<Seen> ranges;
+        uint32_t last{},window{};
+        uint32_t detail{};
+        std::vector<Model> models;
+        enum class State : uint8_t {Fresh,Asked,Studying,Ready,Refused} state{};
+        uint32_t since{};                   // the frame the state began
+        std::shared_ptr<Study> study;
+        std::vector<rig::Range> wanted;     // the sections under study
+        uint32_t tries{};
+        std::string why;
+    };
+    struct Member {
+        uint32_t id{},mesh{},last{};
+        struct Part {rig::Range range;Table *table{};uint64_t revision{};uint32_t frame{},order{},lastFrame{},lastOrder{};};
+        std::vector<Part> parts;
+        const void *object{};
+        uint32_t objectFrame{},located{};
+        bool placed{};
+        float world[16]{};
+        int model=-1;
+        std::unique_ptr<rig::Dancer> dancer;
+        uint32_t gathered{};
+        uint32_t sampled{};
+    };
+    struct Result {uint32_t mesh{};std::vector<rig::Range> ranges;std::shared_ptr<const rig::Rig> rig;std::string why;bool more{};size_t frames{};};
+    struct Mail {std::mutex guard;std::vector<Result> results;};
+
+    Worker &worker;
+    std::filesystem::path cache;
+    std::function<void(const std::string &)> log;
+    std::shared_ptr<Mail> mail=std::make_shared<Mail>();
+    std::vector<std::unique_ptr<Table>> tables;
+    Index index;
+    std::vector<Table *> writes;            // of this frame, in order
+    std::unordered_map<uint32_t,std::unique_ptr<Mesh>> meshes;
+    std::unordered_map<size_t,uint32_t> meshOf;      // by the addresses of its buffers
+    std::vector<std::unique_ptr<Member>> members;
+    uint32_t now=1,nextActor=1,nextMesh=1;
+    uint64_t revisions{},outputs{};
+    uint32_t studying{};                    // one mesh at a time
+    uint32_t watched{};
+
+    Table *find(const void *id) const {return index.find(id);}
+    Mesh *mesh(const void *vertices,const void *indices);
+    Mesh *mesh(uint32_t id) const {const auto it=meshes.find(id);return it==meshes.end()?nullptr:it->second.get();}
+    static size_t address(const void *vertices,const void *indices) {return Index::mix(vertices)*31+uintptr_t(indices);}
+    const Model *model(const Member &a) const;
+    Member *member(uint32_t id) const;
+    Member &resolve(Table &t,const Table *previous,Mesh &m,const Draw &d);
+    void gather(Member &a,const Table &first,const Model &model);
+    void study();
+    void sample(Member &a,Mesh &m);
+    void deliver();
+    static int section(const Model &model,const rig::Range &range);
+};
+}

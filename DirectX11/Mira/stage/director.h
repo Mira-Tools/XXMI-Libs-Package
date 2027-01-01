@@ -1,0 +1,149 @@
+#pragma once
+#include "cast.h"
+#include "settings.h"
+#include "reply.h"
+#include "soundtrack.h"
+#include "../motion/clock.h"
+#include "../motion/performance.h"
+#include "../motion/stage.h"
+#include <atomic>
+#include <chrono>
+#include <optional>
+#include <span>
+
+// The library, the clock and who dances what. Knows no graphics API.
+namespace mira::stage {
+using math::Vec3;
+struct Listed {std::string id,name;uint32_t dancers{};bool camera{},music{};};
+struct Status {
+    enum Phase : uint8_t {Idle,Loading,Waiting,Playing,Paused} phase{}; // Waiting: for a character that can dance
+    int32_t current=-1;      // index into the library
+    double time{},length{};
+    bool loop{};
+    uint32_t dancers{};
+    std::string problem;     // why the last request does not play
+    Cast::Totals totals{};   // what was watched since the start
+};
+// The camera of a performance, as data. Nothing here moves the game's camera.
+struct View {
+    bool playing{};          // a performance has a camera and the settings let it lead
+    double time{},length{};
+    motion::CameraSample sample{};
+    float across=8,up=8,along=8; // centimetres of the world per MMD unit: over the stage, upwards, along the view
+    float lift{},widen{};        // centimetres and degrees on top
+    // The stage in the world: where the first dancer stood at the start, in the game's units (cm) and axes. Not
+    // known until the dancer's placement was read once.
+    bool placed{};
+    Vec3 origin{},right{1,0,0},above{0,0,1},ahead{0,1,0};
+};
+struct Eye {Vec3 position{},right{},up{},forward{};float fov{};}; // world space, vertical degrees
+// The game camera that shows a view, for a camera that looks along `forward`.
+Eye to_world(const View &view);
+// The same in metres with X right, Y up and Z ahead, which are Y, Z and X of the world: how Mira/CameraMath.h counts.
+math::Pose to_metres(const Eye &eye);
+
+class Director {
+public:
+    // `folder` holds the settings, the performances and the rigs. `key` turns the name of a key into its virtual key.
+    Director(std::filesystem::path folder,std::unique_ptr<Soundtrack> music,int (*key)(std::string_view),
+             std::function<void(const std::string &)> log);
+    // Reads the settings and the library again. Drawing thread.
+    void reload();
+    // False: no hook has anything to do, and tick needs no call. Any thread.
+    bool on() const {return switchedOn.load(std::memory_order_relaxed);}
+    // The end of a frame. Drawing thread.
+    void tick(double seconds,bool focused);
+    Cast &cast() {return people;}
+    const Settings &settings() const {return active;}
+    std::filesystem::path performances() const;
+    // An expression of a dancer's motion now, or nothing when the motion has no such track. `part` numbers the
+    // dancers of the performance.
+    std::optional<float> morph(size_t part,const std::string &name) const;
+    // How far the dance has taken over from the game, 0 to 1.
+    float presence() const;
+    bool playing() const {return show!=nullptr;}
+    // The part a character dances, or nothing.
+    std::optional<size_t> part(uint32_t actor) const;
+
+    // Any thread. Each answers at once, the status tells what became of it.
+    std::vector<Listed> library(uint32_t &generation) const;
+    Status status() const;
+    std::vector<Cast::Actor> crowd() const;
+    View view() const;
+    bool play(uint32_t index);
+    bool play(std::string_view id);
+    void stop();
+    void pause(bool paused);
+    void seek(double seconds);
+    void loop(bool on);
+    bool option(std::string_view name,std::string_view value);
+    void lead(uint32_t actor);          // 0 picks by itself, ~0 the next one
+    // The words of a request after `motion`. See qaqr/docs/motion.md.
+    Reply command(std::span<const std::string> words);
+private:
+    struct Order {
+        std::shared_ptr<const motion::Performance> start;
+        int32_t index=-1;
+        bool stop{};
+        std::optional<bool> pause,loop;
+        std::optional<double> seek;
+        std::optional<uint32_t> lead;
+        std::vector<std::pair<std::string,std::string>> options;
+    };
+    struct Dancer {uint32_t actor{};size_t part{};motion::Transform stage{};bool formed{};};
+    std::filesystem::path folder;
+    int (*keyOf)(std::string_view);
+    std::function<void(const std::string &)> log;
+    std::atomic<bool> switchedOn{},scanned{};
+    Worker worker;
+    Cast people;
+
+    // Drawing thread only.
+    Settings active;
+    std::shared_ptr<const motion::Performance> show,waiting;
+    int32_t waitingIndex=-1;
+    double waited{};
+    std::vector<motion::Pose> poses;
+    std::vector<Dancer> dancers;
+    motion::Clock clock;
+    std::unique_ptr<Soundtrack> music;
+    bool musicAsked{},held{},paused{},ending{},jumped{},deaf{};
+    double musicWait{},running{},searching{},watched{};
+    float weight{},fade{};
+    std::string ended,trouble;
+    uint32_t chosen{},picked{};                 // who leads, and whom the player picked for it
+    std::shared_ptr<const rig::Rig> leading;    // of the first dancer, to know the character again
+    uint32_t leadDetail{};
+    unsigned keys{};
+    bool placed{};
+    Vec3 startedAt{};
+    View shown;
+    uint32_t published{};
+
+    // Shared under guard.
+    mutable std::mutex guard;
+    std::vector<motion::Set> sets;
+    uint32_t generation{};
+    Order order;
+    Status state;
+    View viewed;
+    std::vector<Cast::Actor> seen;
+    std::vector<std::string> notes;
+    std::atomic<uint32_t> ticket{};
+
+    void scan();
+    void obey();
+    void shortcuts(bool focused);
+    bool begin();
+    void recast();
+    bool take(uint32_t actor,size_t part,std::string &why);
+    void end(const char *why,float seconds);
+    void finish(const char *why);
+    void advance(double seconds);
+    double listen(double &seconds);
+    void cue();
+    void publish();
+    void problem(std::string text);
+    void place(const Cast::Actor &lead);
+};
+}
