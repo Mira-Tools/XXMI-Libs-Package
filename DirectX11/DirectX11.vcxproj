@@ -231,6 +231,11 @@
       <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
     </ClCompile>
     <ClInclude Include="Mira\unreal\*.h" />
+    <ClCompile Include="Mira\game\*.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
+    </ClCompile>
+    <ClInclude Include="Mira\game\*.h" />
     <ClCompile Include="Mira\Audio.cpp" />
     <ClCompile Include="Mira\AudioDecode.cpp" />
     <ClCompile Include="Mira\AudioMixer.cpp" />
