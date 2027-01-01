@@ -5,6 +5,7 @@
 #include "SettingsCommand.h"
 #include "Stage.h"
 #include "stage/reply.h"
+#include "unreal/Runtime.h"
 #include "log.h"
 
 #include <charconv>
@@ -98,6 +99,7 @@ void RegisterCommands()
 		add_feature("motion");
 		add_command("settings", settings);
 		add_feature("settings");
+		Unreal::RegisterCommand();
 	});
 }
 

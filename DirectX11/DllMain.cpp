@@ -11,6 +11,7 @@
 #include "Globals.h"
 #include "IniHandler.h"
 #include "Mira/Match.h"
+#include "Mira/unreal/Runtime.h"
 #include "ReShadeRuntime.hpp"
 
 // The Log file and the Globals are both used globally, and these are the actual
@@ -204,6 +205,7 @@ BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpvReserved)
 			// Process termination: Windows will reclaim process resources.
 			if (lpvReserved != nullptr) {
 				Mira::Match::Exit();
+				Mira::Unreal::Exit();
 				break;
 			}
 			UninstallGraphicsHooks();

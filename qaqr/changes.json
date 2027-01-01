@@ -33,7 +33,8 @@
     "A reload compiles a [CustomShader] again only when its source, an include or a setting of it changed, whatever cache_shaders says",
     "Less memory: shader bytecode is kept compressed and once, commands keep only what they use, and the history of resource hashes is only collected with hunting or dump_usage set",
     "The key bindings of the scripts are only gone through in frames in which one of their keys changed or one of them is due",
-    "Textures of Mods without mips can get smaller too when video memory runs short: a compute shader makes the levels their file does not have, and with mips = on in mira-video.ini it completes the mips of what the game samples (qaqr/docs/video-memory.md)"
+    "Textures of Mods without mips can get smaller too when video memory runs short: a compute shader makes the levels their file does not have, and with mips = on in mira-video.ini it completes the mips of what the game samples (qaqr/docs/video-memory.md)",
+    "With objects = on in mira-game.ini, features can work with the objects of Wuthering Waves itself: names, classes and functions are recognised in memory by their shape alone, checked against Unreal 4.26 before anything is changed, and game find and game class on the control pipe list what the game has (qaqr/docs/objects.md)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

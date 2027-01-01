@@ -1,6 +1,6 @@
 # Control channel
 
-Mira and other tools on the same computer can operate the loaded Mods through a named pipe instead of sending keys to the game window. It works while the game is in the background, and every request gets a reply that says whether it took effect. A tool can reload the scripts, hide and show all Mods, use the keys that scripts declare, set the variables of those keys and play script animation. The pipe cannot read or write files, run code or read memory.
+Mira and other tools on the same computer can operate the loaded Mods through a named pipe instead of sending keys to the game window. It works while the game is in the background, and every request gets a reply that says whether it took effect. A tool can reload the scripts, hide and show all Mods, use the keys that scripts declare, set the variables of those keys and play script animation. The pipe cannot read or write files, run code or read memory; [`game`](#game) lists names and layouts of the game's classes, where that is switched on, but no values.
 
 Framing, access rights, reply fields and error names are those of EFMR's control pipe, so one client serves both. The [last section](#differences-from-efmr) lists what differs.
 
@@ -145,6 +145,7 @@ Applies changes to the files below while the game goes on. The scripts are not l
 |---|---|
 | `camera` | [`mira-camera.ini`](camera.md#settings) |
 | `display` | [`mira-display.ini`](display.md) |
+| `game` | [`mira-game.ini`](objects.md#settings), in Wuthering Waves only |
 | `match` | [`mira-match.ini`](match.md) |
 | `media` | [`mira-media.ini`](media.md#settings) |
 | `stage` | [`mira-stage.ini`](motion.md#settings), and the folder of the performances with their `set.ini` and `faces.ini` |
@@ -252,6 +253,54 @@ For the [free camera](camera.md), with the feature `camera`. It needs `mira-came
 ### motion
 
 Plays [MikuMikuDance motions](motion.md#commands), with the feature `motion`.
+
+### game
+
+Looks into the [objects of the game](objects.md), with the feature `game`, which only Wuthering Waves has. Elsewhere the command is unknown.
+
+| Request | Effect |
+|---|---|
+| `game`, `game status` | Reports how far the layer got. Answered at once in any state. |
+| `game find <word> [<offset>]` | Lists what has the word in its own name or in that of its class, in any case. At least two characters. |
+| `game class <name> [all] [<offset>]` | Describes a class, a structure or an enumeration, with `all` also what it has from its parents. |
+| `game report` | Writes `mira-game-report.txt` anew. |
+| `game <feature> ...` | A command of a feature, as its own page describes it. |
+
+`inactive` means that `objects` is off, and `unavailable` that the layer is not as far as the command needs: `find`, `class` and `report` need `ready` or `limited`, a feature `ready`. `find` and `class` look a little in each frame, so an answer can take some seconds.
+
+```json
+{"protocol":1,"id":"g1","ok":true,"state":"ready","objects":true,"crashed":false,"why":null,"missing":null,"engine":"4.26.2-0+++UE4+Release-4.26",
+ "calls":true,"thread":true,"count":312450,"facts":{"agree":34,"differ":0,"absent":0},
+ "features":[{"name":"voices","busy":true,"failed":false,"problem":null,"cost":3.1,"most":212.4}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `off`, `stopped` after a crash, `waiting` for the window, `searching`, `entering`, `proving`, `ready`, `limited` to looking, `failed`, or `closing`. |
+| `objects` | The setting. |
+| `crashed` | The last run with it ended too early. It stays off until `mira-game.ini` is saved again. |
+| `why`, `missing` | Why it is not `ready`, as a sentence, and what it stopped at. |
+| `calls`, `thread` | Functions may be called, and the game's thread is known for certain. |
+| `count` | The objects there are. |
+| `facts` | What is known of the engine's classes: how much is as it should be, otherwise, or not there. |
+| `features` | `busy` has something to do, `failed` stays off until the next start, `problem` is what is wrong with its section, and `cost` and `most` are the microseconds of a tick on average and at the most. |
+
+```json
+{"protocol":1,"id":"g2","ok":true,"searched":312450,"typeCount":2,"objectCount":1,
+ "types":[{"name":"BP_Weather_C","kind":"BlueprintGeneratedClass","path":"/Game/Weather/BP_Weather.BP_Weather_C","parent":"Actor","objects":1}],
+ "objects":[{"name":"BP_Weather_C_0","class":"BP_Weather_C","path":"/Game/Maps/Town.Town:PersistentLevel.BP_Weather_C_0"}],
+ "next":null}
+```
+
+`types` are classes, structures and enumerations, those with objects first, on the first page only and at most 256. `objects` are 256 on a page and 4096 in all, functions among them. Default objects are left out. `typeCount` and `objectCount` are all there are. Use a non-null `next` as the next offset.
+
+```json
+{"protocol":1,"id":"g3","ok":true,"name":"BP_Weather_C","kind":"BlueprintGeneratedClass","path":"/Game/Weather/BP_Weather.BP_Weather_C","size":1288,"parents":["Actor","Object"],
+ "members":[{"name":"Rain","type":"Float","offset":1264,"size":4},{"name":"SetRain","function":"(Float Amount, out Bool Changed) -> Bool callable"}],
+ "next":null}
+```
+
+A member is a property with its `type`, `offset` and `size`, or a function with what it takes and returns, followed by `static`, `native`, `event`, `callable` and `net` where they apply. With `all` each has the class it is declared `in`. An enumeration has `values` with `name` and `value` instead of `members`. Pages have 256 entries.
 
 ## Errors
 

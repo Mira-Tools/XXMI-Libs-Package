@@ -6,6 +6,7 @@
 #include "KnownCast.h"
 #include "MediaScript.h"
 #include "Options.h"
+#include "unreal/Runtime.h"
 
 #include "globals.h"
 #include "IniHandler.h"
@@ -889,6 +890,7 @@ void Loaded()
 
 void Reloaded(float seconds)
 {
+	Unreal::Reload();
 	auto &s = state();
 	if (hidden) {
 		hidden = false;
@@ -918,6 +920,8 @@ void FrameBegin(HackerDevice *device)
 			engine.log("Control pipe closed by mira-options.ini");
 		}
 	}
+	if (!Unreal::idle)
+		Unreal::Frame();
 	s.service.begin(engine);
 	s.animations->tick(host.time());
 	// A sound that is not followed falls silent by itself.
@@ -940,6 +944,10 @@ void FrameInput(HackerDevice *device)
 
 void FrameEnd() { state().animations->sample(); }
 
-void Shutdown() { state().service.stop(); }
+void Shutdown()
+{
+	state().service.stop();
+	Unreal::Shutdown();
+}
 
 }
