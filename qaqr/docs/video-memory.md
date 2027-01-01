@@ -57,12 +57,16 @@ Only textures that come from a file and are read by shaders are ever changed. A 
 
 A texture that is bound once and never again, such as from `[Constants]`, counts as unused. The shader keeps the full texture it was given, and the card keeps its memory.
 
+## Buffers
+
+Buffers from files are created in video memory with their contents (`D3D11_USAGE_DEFAULT`) from a mapped view of the file, which is closed right after. No copy stays in system memory. They are counted, not released.
+
 ## Log
 
 `d3d11_log.txt` has one line with the settings at the start and after F10, and at most one line every 10 seconds when something was reduced, released, restored or loaded behind the game:
 
 ```
-Mod video memory: textures 1840 MiB (212, 31 smaller, 58 out), card 6912 of 7340 MiB, short; since the last line 12 reduced, 4 released, 9 restored, 0 loaded behind; longest restore 3.1 ms, behind 41.0 ms
+Mod video memory: textures 1840 MiB (212, 31 smaller, 58 out), buffers 402 MiB, card 6912 of 7340 MiB, short; since the last line 12 reduced, 4 released, 9 restored, 0 loaded behind; longest restore 3.1 ms, behind 41.0 ms
 ```
 
 `longest restore` is the longest a draw waited for one texture since the start, and `behind` the longest one took to return from the other thread. `Mira::Textures::GetStats()` returns the same numbers.

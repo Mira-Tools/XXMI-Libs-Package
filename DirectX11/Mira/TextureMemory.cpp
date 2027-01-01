@@ -50,7 +50,7 @@ constexpr GUID kOriginalGuid = { 0x5f0c3a1e, 0x7d42, 0x4b9a, { 0x8e, 0x31, 0x6c,
 constexpr GUID kCountedGuid = { 0x5f0c3a1f, 0x7d42, 0x4b9a, { 0x8e, 0x31, 0x6c, 0x2f, 0x90, 0x4d, 0xa7, 0x15 } };
 
 struct Counters {
-	std::atomic<uint64_t> texture_bytes{ 0 }, budget{ 0 }, used{ 0 };
+	std::atomic<uint64_t> texture_bytes{ 0 }, buffer_bytes{ 0 }, budget{ 0 }, used{ 0 };
 	std::atomic<unsigned> textures{ 0 }, smaller{ 0 }, out{ 0 };
 	std::atomic<unsigned> reduced{ 0 }, released{ 0 }, restored{ 0 }, loaded_later{ 0 };
 	std::atomic<float> longest_restore_ms{ 0 }, longest_background_ms{ 0 };
@@ -1332,10 +1332,10 @@ void Report()
 	s.next_log = s.now + kLogMs;
 	if (!s.settings.log || !memcmp(now, s.logged, sizeof(now)))
 		return;
-	LogInfo("Mod video memory: textures %.0f MiB (%u, %u smaller, %u out), card %.0f of %.0f MiB%s; "
+	LogInfo("Mod video memory: textures %.0f MiB (%u, %u smaller, %u out), buffers %.0f MiB, card %.0f of %.0f MiB%s; "
 			"since the last line %u reduced, %u released, %u restored, %u loaded behind; longest restore %.1f ms, behind %.1f ms\n",
 			(double)counters.texture_bytes / kMiB, counters.textures.load(), counters.smaller.load(), counters.out.load(),
-			(double)counters.used / kMiB, (double)counters.budget / kMiB,
+			(double)counters.buffer_bytes / kMiB, (double)counters.used / kMiB, (double)counters.budget / kMiB,
 			s.tight ? ", short" : "", now[0] - s.logged[0], now[1] - s.logged[1], now[2] - s.logged[2], now[3] - s.logged[3],
 			counters.longest_restore_ms.load(), counters.longest_background_ms.load());
 	memcpy(s.logged, now, sizeof(now));
@@ -1456,6 +1456,7 @@ TextureStats GetStats()
 	TextureStats stats;
 
 	stats.texture_bytes = counters.texture_bytes;
+	stats.buffer_bytes = counters.buffer_bytes;
 	stats.textures = counters.textures;
 	stats.smaller = counters.smaller;
 	stats.out = counters.out;
@@ -1611,6 +1612,12 @@ const void* Identity(ID3D11Resource *resource)
 	if (!s.all.empty() && SUCCEEDED(resource->GetPrivateData(kOriginalGuid, &size, &original)) && size == sizeof(original))
 		return (const void*)(uintptr_t)original.id;
 	return resource;
+}
+
+void CountBuffer(ID3D11Resource *buffer, uint64_t bytes)
+{
+	if (s.active)
+		Count(buffer, counters.buffer_bytes, bytes);
 }
 
 } // namespace Textures

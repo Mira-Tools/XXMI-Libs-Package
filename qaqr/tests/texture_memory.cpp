@@ -65,7 +65,7 @@ static uint64_t TestClock() { return test_clock; }
 static bool TestMemory(ID3D11Device*, Reading *reading)
 {
 	reading->budget = test_budget;
-	reading->used = test_game + test_kept + counters.texture_bytes;
+	reading->used = test_game + test_kept + counters.texture_bytes + counters.buffer_bytes;
 	return true;
 }
 static void TestTrim(ID3D11Device*)
@@ -1003,6 +1003,33 @@ static void MeasureCard()
 			asked, MsSince(start), longest);
 	sections.clear();
 	Drop();
+
+	// Buffers: whether the usage changes what is kept, and where.
+	for (const D3D11_USAGE usage : { D3D11_USAGE_DEFAULT, D3D11_USAGE_IMMUTABLE }) {
+		const uint64_t before = Used();
+		const double commit = PrivateMiB();
+		std::vector<ComPtr<ID3D11Buffer>> buffers(64);
+		{
+			std::vector<uint8_t> data(8 * kMiB, 1);
+			for (auto &buffer : buffers) {
+				const D3D11_BUFFER_DESC desc{ (UINT)data.size(), usage, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_VERTEX_BUFFER };
+				const D3D11_SUBRESOURCE_DATA initial{ data.data() };
+				CHECK(SUCCEEDED(device->CreateBuffer(&desc, &initial, &buffer)));
+			}
+		}
+		const uint64_t after = Used();
+		DXGI_QUERY_VIDEO_MEMORY_INFO shared{};
+		ComPtr<IDXGIDevice> dxgi;
+		ComPtr<IDXGIAdapter> any;
+		ComPtr<IDXGIAdapter3> adapter;
+		device.As(&dxgi);
+		dxgi->GetAdapter(&any);
+		any.As(&adapter);
+		adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &shared);
+		printf("512 MiB of %s buffers: %.0f MiB on the card, %.0f MiB of private memory, %.0f MiB shared\n",
+				usage == D3D11_USAGE_DEFAULT ? "DEFAULT" : "IMMUTABLE", (after - before) / (double)kMiB, PrivateMiB() - commit,
+				shared.CurrentUsage / (double)kMiB);
+	}
 
 	// What a binding costs while nothing moves:
 	{

@@ -75,6 +75,7 @@ struct TextureStats
 {
 	// On the card now:
 	uint64_t texture_bytes = 0;
+	uint64_t buffer_bytes = 0;
 	unsigned textures = 0;
 	unsigned smaller = 0;
 	unsigned out = 0;
@@ -129,6 +130,9 @@ ID3D11Resource* Use(TextureHolder &holder, TextureUse use, DXGI_FORMAT format, I
 // left alone. Both do nothing for any other resource:
 void OriginalDesc(ID3D11Resource *resource, D3D11_TEXTURE2D_DESC *desc);
 const void* Identity(ID3D11Resource *resource);
+
+// Counts a buffer created from a file until it is destroyed:
+void CountBuffer(ID3D11Resource *buffer, uint64_t bytes);
 
 } // namespace Textures
 } // namespace Mira

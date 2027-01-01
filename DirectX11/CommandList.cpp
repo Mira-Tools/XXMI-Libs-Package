@@ -7646,6 +7646,8 @@ void CustomResource::SubstantiateBuffer(ID3D11Device *mOrigDevice1, const void *
 		device = mOrigDevice1;
 		is_null = false;
 		OverrideOutOfBandInfo(&format, &stride);
+		if (!filename.empty())
+			Mira::Textures::CountBuffer(resource, desc.ByteWidth);
 		if (share_file)
 			ShareFileResource(share_key, filename, resource, has_identity ? &identity : nullptr);
 	} else {
