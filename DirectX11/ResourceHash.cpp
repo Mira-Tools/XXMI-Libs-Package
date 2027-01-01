@@ -866,6 +866,27 @@ uint32_t GetResourceHash(ID3D11Resource *resource)
 	return 0;
 }
 
+// Only 2D and 3D textures have a hash that changes, see supports_hash_tracking(),
+// and only 2D ones have their subresources tracked. Most updates and copies are
+// of buffers though, so those are told apart before taking a lock for them:
+static bool is_dimension(ID3D11Resource *resource, D3D11_RESOURCE_DIMENSION a, D3D11_RESOURCE_DIMENSION b)
+{
+	D3D11_RESOURCE_DIMENSION dimension;
+
+	resource->GetType(&dimension);
+	return dimension == a || dimension == b;
+}
+
+static bool is_texture_2d(ID3D11Resource *resource)
+{
+	return is_dimension(resource, D3D11_RESOURCE_DIMENSION_TEXTURE2D, D3D11_RESOURCE_DIMENSION_TEXTURE2D);
+}
+
+static bool has_changing_hash(ID3D11Resource *resource)
+{
+	return is_dimension(resource, D3D11_RESOURCE_DIMENSION_TEXTURE2D, D3D11_RESOURCE_DIMENSION_TEXTURE3D);
+}
+
 static ResourceHandleInfo* FindTrackedTexture2DNoLock(ID3D11Resource* resource)
 {
 	if (!resource)
@@ -886,7 +907,7 @@ static ResourceHandleInfo* FindTrackedTexture2DNoLock(ID3D11Resource* resource)
 
 void UpdateTextureSubresourceState(ID3D11Resource* resource, UINT subresource, bool fullSubresource, bool discard)
 {
-    if (!resource)
+    if (!resource || !is_texture_2d(resource))
         return;
 
 	{
@@ -903,7 +924,7 @@ void UpdateTextureSubresourceState(ID3D11Resource* resource, UINT subresource, b
 
 void UpdateTextureResourceStateFromCopy(ID3D11Resource* dstResource, ID3D11Resource* srcResource)
 {
-	if (!dstResource)
+	if (!dstResource || !is_texture_2d(dstResource))
 		return;
 
 	{
@@ -1104,7 +1125,7 @@ void UpdateTextureSubresourceStateFromCopy(
 	const D3D11_BOX* pSrcBox,
 	UINT CopyFlags)
 {
-	if (!pDstResource || !pSrcResource)
+	if (!pDstResource || !pSrcResource || !is_texture_2d(pDstResource))
 		return;
 
 	// Empty source boxes are no-op copies.
@@ -1400,7 +1421,7 @@ void UpdateResourceHashFromCPU(ID3D11Resource *resource,
 	ResourceHandleInfo *info = NULL;
 	Profiling::State profiling_state;
 
-	if (!resource || !data)
+	if (!resource || !data || !has_changing_hash(resource))
 		return;
 
 	if (Profiling::mode == Profiling::Mode::SUMMARY)
@@ -1475,6 +1496,9 @@ void PropagateResourceHash(ID3D11Resource *dst, ID3D11Resource *src)
 	D3D11_TEXTURE3D_DESC *desc3D;
 	uint32_t old_data_hash, old_hash;
 	Profiling::State profiling_state;
+
+	if (!dst || !has_changing_hash(dst))
+		return;
 
 	if (Profiling::mode == Profiling::Mode::SUMMARY)
 		Profiling::start(&profiling_state);

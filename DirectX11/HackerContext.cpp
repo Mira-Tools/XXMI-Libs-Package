@@ -1696,6 +1696,14 @@ void HackerContext::TrackAndDivertMap(HRESULT map_hr, ID3D11Resource *pResource,
 	if (FAILED(map_hr) || !pResource || !pMappedResource || !pMappedResource->pData)
 		goto out_profile;
 
+	pResource->GetType(&dim);
+
+	// The bulk of the calls are for constant buffers, written before every
+	// draw. The hash of a buffer is never updated, so there is nothing to
+	// track of one unless its data is cached or its reads are denied:
+	if (dim == D3D11_RESOURCE_DIMENSION_BUFFER && MapType != D3D11_MAP_READ && G->cache_resource_data == DataCacheBindFlags::INVALID)
+		goto out_profile;
+
 	switch (MapType) {
 		case D3D11_MAP_READ_WRITE:
 			read = true;
@@ -1725,8 +1733,6 @@ void HackerContext::TrackAndDivertMap(HRESULT map_hr, ID3D11Resource *pResource,
 			divert = deny = MapDenyCPURead(pResource, Subresource, MapType, MapFlags, pMappedResource);
 			break;
 	}
-
-	pResource->GetType(&dim);
 
 	// Track Texture2D subresource uploads (mips).
 	if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D && write)
