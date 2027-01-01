@@ -33,6 +33,7 @@
     "Performances can be played faster or slower with their music, shifted against headphones that lag, with longer or shorter steps that do not slide and more or less room between the dancers; bodies turn from one pose to the next where a performance starts over or another one follows (speed, audio_offset, stride, spacing, blend)",
     "Hair and skirts of dancers swing on springs of their own and stay off the legs, head and arms, instead of only showing what the game simulates for a character who stands (cloth = swing, the default)",
     "The expressions of a motion show on faces without a faces.ini: which shape keys close the eyes, open the mouth or raise the brows is found out from the vertices they move, and a tool lists the guesses with their confidence and keeps what was confirmed or rejected",
+    "[NativeSound...] sections and sound.play / sound.stop as in EFMR: one of several files, cooldowns, fades, a random pitch, and music of performances that steps back meanwhile",
     "A tool that asks for all keys or matches every few seconds no longer holds up a frame for milliseconds: the answer is put together in slices and formatted on the pipe's thread",
     "A fifth less time for the draw calls of characters: the texture slots that scripts check are read together, and the resource of a view is remembered while the view exists",
     "A reload compiles a [CustomShader] again only when its source, an include or a setting of it changed, whatever cache_shaders says",

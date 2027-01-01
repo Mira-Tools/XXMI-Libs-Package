@@ -29,6 +29,8 @@ void MediaFrame(); // once per presented frame while media_in_use
 
 // Called with the keys every type of resource shares already read.
 void ParseMediaResource(const wchar_t *section, CustomResource *resource);
+// Before the scripts are read again. Commands that are still there keep their sounds.
+void ForgetNativeSounds();
 // Puts the picture of this frame in the resource, right before it is bound or copied from.
 void UpdateMediaResource(CommandListState *state, CustomResource *resource);
 // Null, with a warning on the overlay, when the line is wrong.

@@ -218,8 +218,30 @@ key = VK_F20
 run = CommandListStop
 [CommandListPlay]
 sound_play = ResourceVoice, 0.5, 1, 20 + 1
+sound.play = NativeSoundClick
+sound.play = NativeSoundBroken
+[CommandListNever]
+sound.play = NativeSoundNothing
+sound.play = ResourceVoice
+[NativeSoundClick]
+files = Silence.wav, silence.wav
+pick = in_order
+bus = voice
+spatial = on
+bone = Bip001_Head
+loop = on
+duck_music = on
+[NativeSoundBroken]
+file = case.ini
+cooldown = 100
+[NativeSoundOdd]
+file = Silence.wav
+echo = 1
+[CommandListOdd]
+sound.stop = NativeSoundOdd
 [CommandListStop]
 sound_stop = ResourceVoice
+sound.stop = NativeSoundClick
 [NativeAnimationStep]
 duration = 50
 default_playing = false
@@ -443,6 +465,9 @@ int wmain(int count, wchar_t **args)
 	const std::string log{std::istreambuf_iterator<char>(in), {}};
 	const auto line = log.find("Mira video: ");
 	CHECK(line != log.npos && log.find("Cannot show ") != log.npos && log.find("sound needs a resource") == log.npos && log.find("mira-binds.ini: ") == log.npos);
+	const auto count_of = [&](std::string_view text) { int n = 0; for (auto at = log.find(text); at != log.npos; at = log.find(text, at + 1)) ++n; return n; };
+	CHECK(count_of("plays from no place") >= 1 && count_of("there is no such section") >= 1 && count_of("sound.play needs a [NativeSound...] section: ") >= 1 && count_of("unknown setting echo") >= 1);
+	CHECK(count_of("Cannot play ") >= 1 && log.find("case.ini: ", log.find("Cannot play ")) != log.npos, "the sound of the key was never played");
 	if (line != log.npos)
 		printf("  %s\n", log.substr(line, log.find('\n', line) - line).c_str());
 	printf(failures ? "FAILED media_runtime: %d checks, see %s\n" : "PASS media_runtime\n", failures, (root / "d3d11_log.txt").string().c_str());

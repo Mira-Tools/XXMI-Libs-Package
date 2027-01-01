@@ -1,12 +1,16 @@
 // Sounds from file to speaker, without the speaker: decoding, mixing, the voices of a script,
 // and what is left behind afterwards. Only silence is ever sent to the real output device.
 #include "media.h"
+#define private public // how loud a voice was told to be is nobody's business but this test's
+#include "../../DirectX11/Mira/Audio.h"
+#undef private
 #include "../../DirectX11/Mira/MediaFoundation.cpp"
 #include "../../DirectX11/Mira/AudioMixer.cpp"
 #include "../../DirectX11/Mira/AudioDecode.cpp"
 #include "../../DirectX11/Mira/AudioOutput.cpp"
 #include "../../DirectX11/Mira/Audio.cpp"
 #include "../../DirectX11/Mira/GameVolume.cpp"
+#include "../../DirectX11/Mira/NativeSound.cpp"
 #include "../../DirectX11/Mira/AudioMusic.h"
 #include <thread>
 
@@ -520,6 +524,122 @@ static void Reloads(const Folder &folder)
 	CHECK(CountAudio().files == 1, "kept over a reload");
 }
 
+// Sections as EFMR has them: what they take, which file is next, cooldowns, fades, and music that steps back.
+static void Shots(const Folder &folder)
+{
+	UseAudioDevice(false);
+	const wchar_t *files[] = {L"one.wav", L"two.wav", L"three.wav"};
+	for (const wchar_t *file : files)
+		WriteWav(folder / file, 1, 16, 1, 48000, 5, Sine(440));
+	WriteWav(folder / L"music.wav", 1, 16, 1, 48000, 30, Sine(330));
+	const auto path = [&](const std::wstring &file) { return std::wstring(folder / file.c_str()); };
+	std::string error, note;
+	const auto parse = [&](std::initializer_list<NativeSound::Line> lines) {
+		error.clear();
+		note.clear();
+		return NativeSound::Parse(std::vector<NativeSound::Line>(lines), path, error, note);
+	};
+	CHECK(!parse({}) && error == "needs file or files");
+	CHECK(!parse({{"file", L"one.wav"}, {"files", L"two.wav"}}) && error == "needs either file or files");
+	CHECK(!parse({{"file", L"one.wav"}, {"volume", L"5"}}) && error == "wrong value of volume");
+	CHECK(!parse({{"file", L"one.wav"}, {"pitch", L"1.2, 0.8"}}) && error == "wrong value of pitch");
+	CHECK(!parse({{"file", L"one.wav"}, {"echo", L"1"}}) && error == "unknown setting echo");
+	CHECK(!parse({{"file", L"one.wav"}, {"file", L"one.wav"}}) && error == "missing or duplicate setting file");
+	CHECK(!parse({{"files", L"one.wav, , two.wav"}}) && !parse({{"file", L"one.wav"}, {"pick", L"any"}}) && !parse({{"file", L"one.wav"}, {"bus", L"fx"}}));
+	CHECK(parse({{"file", L"one.wav"}, {"spatial", L"On"}, {"bone", L"Bip001 Head"}, {"model", L"somebody"}, {"min_distance", L"1"}, {"max_distance", L"20"}}) && !note.empty());
+
+	// A clock of the test, so that nothing waits.
+	double clock = 100;
+	const auto run = [&](double seconds) {
+		for (const double end = clock + seconds; clock < end - 1e-6;)
+			NativeSound::FrameAll(clock += 1 / 60.);
+	};
+	const auto voices = [] {
+		std::vector<std::wstring> out;
+		std::lock_guard lock(AudioBank::Get().guard);
+		for (const Sound *owner : AudioBank::Get().owners)
+			if (owner && !owner->defaults.music)
+				out.push_back(std::filesystem::path(owner->defaults.path).filename().wstring());
+		return out;
+	};
+	const auto gain = [] {
+		std::lock_guard lock(AudioBank::Get().guard);
+		for (const Sound *owner : AudioBank::Get().owners)
+			if (owner && !owner->defaults.music)
+				return owner->state->order.gain;
+		return -1.f;
+	};
+	{
+		const auto shots = parse({{"files", L"one.wav, two.wav, three.wav"}, {"pick", L"in_order"}, {"cooldown", L"2"}, {"volume", L"0.5"}, {"pitch", L"0.9, 1.1"}});
+		CHECK(shots && error.empty() && note.empty());
+		shots->Play();
+		CHECK(voices().empty(), "before the end of the frame");
+		run(.02);
+		CHECK(Until(3000, [&] { return voices().size() == 1; }) && voices()[0] == L"one.wav" && std::abs(gain() - .5f) < 1e-6f);
+		shots->Play();
+		run(1);
+		CHECK(voices().size() == 1, "within the cooldown");
+		run(1.1);
+		shots->Play();
+		run(.02);
+		CHECK(Until(3000, [&] { return voices().size() == 2; }));
+		shots->Play();
+		shots->Stop(); // the last one of a frame counts
+		run(3);
+		CHECK(voices().empty());
+	}
+	{
+		const auto same = parse({{"files", L"one.wav, two.wav, three.wav"}});
+		std::wstring last;
+		for (int i = 0; i < 12; ++i) {
+			same->Play();
+			run(.02);
+			CHECK(Until(3000, [&] { return voices().size() == 1; }));
+			CHECK(!voices().empty() && voices()[0] != last, "the same again");
+			last = voices().empty() ? L"" : voices()[0];
+			same->Stop();
+			run(.2);
+		}
+	}
+	{
+		const auto hum = parse({{"file", L"one.wav"}, {"loop", L"on"}, {"fade", L"1"}});
+		hum->Play();
+		run(.5);
+		CHECK(Until(3000, [&] { return std::abs(gain() - .5f) < .05f; }), "%g halfway through a fade", gain());
+		run(.6);
+		CHECK(gain() == 1);
+		hum->Stop();
+		run(.5);
+		CHECK(std::abs(gain() - .5f) < .05f, "%g", gain());
+		run(.6);
+		CHECK(voices().empty());
+	}
+	{
+		Music music;
+		music.play(folder / L"music.wav", 0, .8f);
+		CHECK(Until(3000, [&] { return music.report().running; }));
+		const auto level = [] {
+			AudioFrame(true);
+			std::lock_guard lock(AudioBank::Get().guard);
+			for (const Sound *owner : AudioBank::Get().owners)
+				if (owner && owner->defaults.music)
+					return owner->state->order.gain;
+			return -1.f;
+		};
+		CHECK(level() == .8f);
+		const auto voice = parse({{"file", L"two.wav"}, {"duck_music", L"on"}});
+		voice->Play();
+		run(.02);
+		CHECK(Until(3000, [&] { return std::abs(level() - .28f) < 1e-3f; }), "%g", level());
+		music.volume(.4f);
+		CHECK(std::abs(level() - .14f) < 1e-3f, "%g", level());
+		voice->Stop();
+		run(.2);
+		CHECK(Until(3000, [&] { return std::abs(level() - .4f) < 1e-3f; }), "%g", level());
+	}
+	CHECK(Idle());
+}
+
 // Silence, played as a game plays its sound: to the default session of its process.
 struct Quiet {
 	ComPtr<IAudioClient> client;
@@ -698,7 +818,7 @@ int main(int count, char **names)
 		const std::pair<const char *, std::function<void()>> parts[] = {
 			{"formats", [&] { Formats(folder); }}, {"mixing", [] { Mixing(); }}, {"racing", [] { Racing(); }},
 			{"streaming", [&] { Streaming(folder); }}, {"voices", [&] { Voices(folder); }}, {"soundtrack", [&] { Soundtrack(folder); }},
-			{"quietly", [&] { Quietly(folder); }}, {"ducking", [&] { Ducking(folder); }}, {"reloads", [&] { Reloads(folder); }}};
+			{"quietly", [&] { Quietly(folder); }}, {"ducking", [&] { Ducking(folder); }}, {"shots", [&] { Shots(folder); }}, {"reloads", [&] { Reloads(folder); }}};
 		const auto named = [&](std::string_view name) { return std::find(names + 1, names + count, name) != names + count; };
 		const bool all = std::none_of(std::begin(parts), std::end(parts), [&](const auto &part) { return named(part.first); });
 		for (const auto &[name, part] : parts) {

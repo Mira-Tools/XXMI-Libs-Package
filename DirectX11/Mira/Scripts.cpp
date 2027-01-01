@@ -745,6 +745,7 @@ void Loading()
 	s.warnings = 0;
 	s.section = nullptr;
 	s.lines = nullptr;
+	ForgetNativeSounds();
 	// The scripts' operands point into the old tracks until they are gone.
 	s.previous = std::exchange(s.animations, std::make_unique<Animations>());
 	read_settings();

@@ -2,12 +2,15 @@
 #include "MediaScript.h"
 #include "Audio.h"
 #include "MediaSurface.h"
+#include "NativeSound.h"
 #include "SettingsFiles.h"
 #include "../globals.h"
 #include "../IniHandler.h"
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
+#include <filesystem>
+#include <unordered_map>
 
 namespace Mira {
 struct ScriptVideo {
@@ -113,6 +116,55 @@ float Value(CommandListExpression &expression, CommandListState *state, float ot
 }
 
 float Gain(float value) { return std::clamp(value, 0.f, 4.f); }
+
+// The sections of the scripts that are loaded now, by name. Their commands keep them.
+std::unordered_map<std::wstring, std::weak_ptr<NativeSound>> native_sounds;
+
+std::shared_ptr<NativeSound> ReadNativeSound(const std::wstring &section)
+{
+	auto &known = native_sounds[section];
+	if (auto sound = known.lock())
+		return sound;
+	IniSectionVector *entries = nullptr;
+	GetIniSection(&entries, section.c_str());
+	std::vector<NativeSound::Line> lines;
+	for (const auto &entry : *entries) {
+		std::string key;
+		for (const wchar_t c : std::wstring(entry.first))
+			key += char(std::towlower(c));
+		lines.emplace_back(std::move(key), std::wstring(entry.second));
+	}
+	// As the files of resources: next to the script, else next to d3dx.ini.
+	const auto path = [&](const std::wstring &file) {
+		wchar_t module[MAX_PATH];
+		GetModuleFileNameW(migoto_handle, module, MAX_PATH);
+		const auto root = std::filesystem::path(module).parent_path();
+		std::wstring script;
+		std::error_code error;
+		if (get_section_path(section.c_str(), &script))
+			if (const auto beside = (root / script).parent_path() / file; std::filesystem::exists(beside, error))
+				return beside.wstring();
+		return (root / file).wstring();
+	};
+	if (!settings_read)
+		ReadSettings();
+	std::string error, note;
+	auto sound = NativeSound::Parse(lines, path, error, note);
+	if (!sound)
+		LogOverlayW(LOG_WARNING, L"%S\n - [%ls]\n", lines.empty() ? "there is no such section" : error.c_str(), section.c_str());
+	else if (!note.empty())
+		LogInfo("[%S] %s\n", section.c_str(), note.c_str());
+	known = sound;
+	return sound;
+}
+
+class NativeSoundCommand final : public CommandListCommand {
+	const std::shared_ptr<NativeSound> sound;
+	const bool play;
+public:
+	NativeSoundCommand(std::shared_ptr<NativeSound> sound, bool play) : sound(std::move(sound)), play(play) {}
+	void run(CommandListState *) override { play ? sound->Play() : sound->Stop(); }
+};
 
 class SoundCommand final : public CommandListCommand {
 public:
@@ -273,6 +325,18 @@ void UpdateMediaResource(CommandListState *state, CustomResource *resource)
 CommandListCommand *ParseSoundCommand(const wchar_t *section, const wchar_t *key, const std::wstring &value,
 	const std::wstring *ini_namespace, CommandListScope *scope)
 {
+	if (!wcscmp(key, L"sound.play") || !wcscmp(key, L"sound.stop")) {
+		std::wstring name = value;
+		if (_wcsnicmp(name.c_str(), L"NativeSound", 11)) {
+			LogOverlayW(LOG_WARNING, L"%ls needs a [NativeSound...] section: %ls\n - [%ls] @ [%ls]\n", key, value.c_str(), section, ini_namespace->c_str());
+			return nullptr;
+		}
+		if (!ini_namespace->empty())
+			get_namespaced_section_name_lower(&value, ini_namespace, &name);
+		auto sound = ReadNativeSound(name);
+		return sound ? new NativeSoundCommand(std::move(sound), !wcscmp(key, L"sound.play")) : nullptr;
+	}
+
 	using Verb = SoundCommand::Verb;
 	static const struct { const wchar_t *key; Verb verb; size_t least, most; } commands[] = {
 		{L"sound_play", Verb::Play, 0, 4}, {L"sound_stop", Verb::Stop, 0, 0},
@@ -320,9 +384,11 @@ void MediaFrame()
 {
 	if (!settings_read)
 		ReadSettings();
+	NativeSound::FrameAll(double(GetTickCount64()) / 1000);
 	AudioFrame(G->fix_enabled);
 	if (const uint32_t failures = AudioFailures(); failures != failures_seen) {
 		failures_seen = failures;
+		NativeSound::Problems([](const std::wstring &file, const std::string &why) { LogOverlayW(LOG_WARNING, L"Cannot play %ls: %S\n", file.c_str(), why.c_str()); });
 		for (const ScriptMedia *media : all_media)
 			if (media->sound)
 				if (const auto error = media->sound->Error(); !error.empty())
@@ -347,6 +413,8 @@ void MediaFrame()
 		media_in_use = left.sounds || left.files || left.streams || left.retired;
 	}
 }
+
+void ForgetNativeSounds() { native_sounds.clear(); }
 
 SoundTrack::SoundTrack() = default;
 SoundTrack::~SoundTrack() = default;

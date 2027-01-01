@@ -1574,7 +1574,7 @@ bool ParseCommandListGeneralCommands(const wchar_t *section,
 		return ParseStoreCommand(section, key, val, explicit_command_list, pre_command_list, post_command_list, ini_namespace);
 	}
 
-	if (!wcsncmp(key, L"sound_", 6)) {
+	if (!wcsncmp(key, L"sound_", 6) || !wcsncmp(key, L"sound.", 6)) {
 		CommandListCommand *command = Mira::ParseSoundCommand(section, key, *val, ini_namespace, pre_command_list->scope);
 		return command && AddCommandToList(command, explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
 	}

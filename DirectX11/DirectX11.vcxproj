@@ -223,6 +223,7 @@
     <ClCompile Include="Mira\GameVolume.cpp" />
     <ClCompile Include="Mira\MediaFoundation.cpp" />
     <ClCompile Include="Mira\MediaScript.cpp" />
+    <ClCompile Include="Mira\NativeSound.cpp" />
     <ClCompile Include="Mira\MediaDevice.cpp" />
     <ClCompile Include="Mira\MediaGpu.cpp" />
     <ClCompile Include="Mira\MediaSurface.cpp" />
@@ -369,6 +370,7 @@
     <ClInclude Include="Mira\GameVolume.h" />
     <ClInclude Include="Mira\MediaFoundation.h" />
     <ClInclude Include="Mira\MediaScript.h" />
+    <ClInclude Include="Mira\NativeSound.h" />
     <ClInclude Include="Mira\AudioMusic.h" />
     <ClInclude Include="Mira\MediaGpu.h" />
     <ClInclude Include="Mira\MediaSurface.h" />

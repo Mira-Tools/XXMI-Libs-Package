@@ -20,6 +20,7 @@ struct SoundOptions {
 	bool loop = false;
 	float gain = 1, speed = 1;
 	double offset = 0;   // seconds
+	bool ducks = false, music = false; // while one that ducks is heard, music is turned down to a third
 };
 
 struct SoundNow {

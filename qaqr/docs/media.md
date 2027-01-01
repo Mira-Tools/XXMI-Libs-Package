@@ -65,6 +65,39 @@ Everything stops when the config is reloaded; sounds started from `[Constants]` 
 
 The sounds go to the default output device next to the game's own, not through its sound engine: the game's volume sliders do not reach them. In the volume mixer of Windows they have an entry of their own, Mira. They move along when Windows switches to another device.
 
+### Sections of EFMR
+
+Scripts made for EFMR have sounds of their own kind, for a click, a line or a hum. They work here as well:
+
+```ini
+[NativeSoundClick]
+file = click.wav
+
+[NativeSoundLine]
+files = line1.mp3, line2.wav, line3.mp3
+cooldown = 8
+duck_music = on
+
+[CommandListSwitch]
+$outfit = 1 - $outfit
+sound.play = NativeSoundClick
+sound.play = NativeSoundLine
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `file` or `files` | One file, or up to 64 of which one is picked. Found as for any resource | |
+| `pick` | `no_repeat` picks any but the last one, `random` any, `in_order` one after the other | `no_repeat` |
+| `volume` | 0 to 4 | 1 |
+| `pitch` | Speed and pitch, 0.25 to 4. With two numbers any between them each time | 1 |
+| `loop` | Until `sound.stop` | `off` |
+| `fade` | Seconds. Loops fade in and out, others out when they are stopped | 0.05 |
+| `cooldown` | Seconds in which another `sound.play` does nothing | 0 |
+| `duck_music` | Turns the music of performances, and sounds with `bus = bgm`, down to a third meanwhile. The game's own music has a [setting of its own](motion.md#the-games-own-sound) | `off` |
+| `bus` | `sfx`, `voice` or `bgm`. The volumes of the game's settings are not known here, so only `bgm` makes a difference | `sfx` |
+
+Several commands for one sound in a frame count as the last of them. Playing a file that is still heard starts it over. `spatial`, `model`, `bone` and the distances are accepted without effect, because nothing here knows where things of the game are; the log says so. A reload ends these sounds.
+
 ## Videos
 
 A resource section with `type = Video` is an ordinary Texture2D that shows the picture of this moment. It can be bound to any texture slot, copied, and used in a custom shader.

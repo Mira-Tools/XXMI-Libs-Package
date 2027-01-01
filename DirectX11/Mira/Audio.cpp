@@ -15,6 +15,7 @@ std::atomic<bool> media_in_use{};
 
 namespace {
 constexpr int64_t lease = 250;        // milliseconds a followed sound outlives the last Follow()
+constexpr float quiet = .35f;         // of music under a voice
 constexpr double tolerance = .08;     // seconds a followed sound may be off
 constexpr size_t idle_bytes = 32u << 20; // samples kept for sounds that are not playing
 
@@ -43,6 +44,7 @@ struct Sound::State {
 	std::shared_ptr<AudioStream> stream; // the same, for long sounds
 	int64_t begun{};
 	bool reported{}, paused{}, finished{};
+	float gain = 1;                      // as asked for; order has it after ducking
 	struct { bool any{}, loop{}; double from{}; float gain{}, speed{1}; int64_t until{}; } waiting; // for the samples
 	double followed = NAN;               // the time last asked for
 };
@@ -62,8 +64,10 @@ struct AudioBank {
 	std::deque<std::shared_ptr<SoundFile>> jobs;
 	uint32_t starts{};
 	std::atomic<uint32_t> failures{};
-	int64_t swept{};
+	int64_t swept{}, ducked{};
+	float low = 1;  // what is left of music
 	bool audible_before{true};
+	bool ducking{}; // there are sounds that turn music down
 	bool reading{}; // the decoding thread exists
 	bool hurry{};   // and has something new to look at
 
@@ -83,6 +87,8 @@ struct AudioBank {
 	bool Playing(const Sound &sound) const;
 	double Heard(const Sound &sound) const;
 	void Frame(bool audible);
+	void Duck(int64_t now);
+	float Left(const Sound &sound, float gain) const { return sound.defaults.music ? gain * low : gain; }
 };
 
 void AudioBank::Hire()
@@ -237,7 +243,8 @@ void AudioBank::Begin(Sound &sound, double from, float gain, bool loop, float sp
 	}
 	s.order.source = s.source.get();
 	s.order.start = s.start = ++starts ? starts : ++starts;
-	s.order.gain = gain;
+	s.gain = gain;
+	s.order.gain = Left(sound, gain);
 	s.order.speed = speed;
 	s.order.paused = s.paused;
 	s.order.until = until;
@@ -315,6 +322,23 @@ double AudioBank::Heard(const Sound &sound) const
 	return std::max(at, 0.);
 }
 
+// Music steps back quickly and returns slowly.
+void AudioBank::Duck(int64_t now)
+{
+	const bool wanted = std::any_of(owners.begin(), owners.end(), [&](const Sound *owner) { return owner && owner->defaults.ducks && !owner->state->paused && Playing(*owner); });
+	const float passed = float(std::clamp<int64_t>(now - ducked, 0, 100)) / 1000;
+	ducked = now;
+	const float next = wanted ? std::max(low - passed * (1 - quiet) / .12f, quiet) : std::min(low + passed * (1 - quiet) / .5f, 1.f);
+	if (next == low)
+		return;
+	low = next;
+	for (Sound *owner : owners)
+		if (owner && owner->defaults.music) {
+			owner->state->order.gain = Left(*owner, owner->state->gain);
+			Send(*owner);
+		}
+}
+
 void AudioBank::Frame(bool audible)
 {
 	const int64_t now = Ticks();
@@ -383,6 +407,7 @@ Sound::Sound(SoundOptions options) : defaults(std::move(options)), state(std::ma
 		file->stream = defaults.stream;
 	}
 	state->file = file;
+	bank.ducking |= defaults.ducks;
 	bank.sounds.push_back(this);
 	media_in_use = true;
 }
@@ -393,6 +418,8 @@ Sound::~Sound()
 	std::lock_guard lock(bank.guard);
 	bank.Halt(*this);
 	std::erase(bank.sounds, this);
+	if (defaults.ducks)
+		bank.ducking = std::any_of(bank.sounds.begin(), bank.sounds.end(), [](const Sound *other) { return other->defaults.ducks; });
 }
 
 void Sound::Play(float gain, bool loop, double offset, float speed)
@@ -427,9 +454,10 @@ void Sound::Gain(float value)
 	AudioBank &bank = AudioBank::Get();
 	std::lock_guard lock(bank.guard);
 	state->waiting.gain = value;
-	if (state->voice < 0 || state->order.gain == value)
+	if (state->voice < 0 || state->gain == value)
 		return;
-	state->order.gain = value;
+	state->gain = value;
+	state->order.gain = bank.Left(*this, value);
 	bank.Send(*this);
 }
 
@@ -463,7 +491,7 @@ void Sound::Seek(double seconds)
 	std::lock_guard lock(bank.guard);
 	state->waiting.from = seconds;
 	if (bank.Playing(*this))
-		bank.Begin(*this, seconds, state->order.gain, state->stream ? state->stream->loop.load() : state->order.loop,
+		bank.Begin(*this, seconds, state->gain, state->stream ? state->stream->loop.load() : state->order.loop,
 			state->order.speed, state->order.until);
 }
 
@@ -500,7 +528,8 @@ void Sound::Follow(double seconds, float gain, bool loop, float speed)
 	const bool settled = heard.start == s.start && Ticks() - s.begun > lease;
 	if (std::abs(off) > (settled ? tolerance : tolerance + latency + .3))
 		return bank.Begin(*this, seconds + latency, gain, loop, speed, until);
-	s.order.gain = gain;
+	s.gain = gain;
+	s.order.gain = bank.Left(*this, gain);
 	s.order.speed = speed;
 	s.order.until = until;
 	if (s.stream)
@@ -557,6 +586,10 @@ void AudioFrame(bool audible)
 {
 	AudioBank &bank = AudioBank::Get();
 	const int64_t now = Ticks();
+	if (bank.low < 1 || (bank.ducking && now - bank.ducked >= 10)) {
+		std::lock_guard lock(bank.guard);
+		bank.Duck(now);
+	}
 	if (audible == bank.audible_before && now - bank.swept < 50)
 		return;
 	bank.audible_before = audible;

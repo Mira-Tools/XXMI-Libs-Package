@@ -16,7 +16,7 @@ public:
 	{
 		const std::wstring name = std::filesystem::absolute(path).wstring();
 		if (!sound || sound->defaults.path != name)
-			sound = std::make_unique<Sound>(SoundOptions{name, true});
+			sound = std::make_unique<Sound>(SoundOptions{.path = name, .stream = true, .music = true});
 		level = volume;
 		sound->Play(volume, false, from, rate);
 	}

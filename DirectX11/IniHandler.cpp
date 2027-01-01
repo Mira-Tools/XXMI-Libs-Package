@@ -98,6 +98,7 @@ static Section RegularSections[] = {
 	{L"NativeAnimation", true},
 	{L"NativeCurve", true},
 	{L"NativeMotionClock", true},
+	{L"NativeSound", true},
 };
 
 // List of sections that will not trigger a warning if they contain a line
