@@ -5,8 +5,10 @@ A `[TextureOverride…]` section names the mesh it is for by a hash of the game'
 Nothing has to be set up. `mira-match.ini` in the runtime's folder can turn parts of it off; it is read again with every reload (F10):
 
 ```ini
-remap = 0   ; keep the counts and tell which meshes seem to have moved, but change nothing
-watch = 0   ; do not look for meshes at all, only count
+; 0 keeps the counts and tells which meshes seem to have moved, but changes nothing
+remap = 1
+; 0 does not look for meshes at all, and only counts
+watch = 1
 ```
 
 ## What is counted

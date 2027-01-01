@@ -21,17 +21,25 @@ Put performances into the folder `MMD` beside it, one folder each. The layout is
 
 ```ini
 ; MMD\My dance\set.ini, UTF-8. Every file lies in this folder.
+; A comment needs a line of its own. Behind a value it would be part of it.
 [set]
 name=Name to show
 motion=motion.vmd
-motion2=a.vmd            ; to motion4, for the others on screen
-camera=camera.vmd        ; without it the camera in motion.vmd, if there is one
-face=face.vmd            ; to face4. Without it the expressions in the motion
+; to motion4, for the others on screen
+motion2=a.vmd
+; without it the camera in motion.vmd, if there is one
+camera=camera.vmd
+; to face4. Without it the expressions in the motion
+face=face.vmd
 music=music.mp3
-audio_offset=0           ; seconds. Time in the music = time in the motion + offset
-volume=1                 ; of this music, on top of the setting
-loop=off                 ; on starts over at the end, whatever the setting says
-model=model.pmx          ; the model the motion was made for. Only its bones are read
+; seconds. Time in the music = time in the motion + offset
+audio_offset=0
+; of this music, on top of the setting
+volume=1
+; on starts over at the end, whatever the setting says
+loop=off
+; the model the motion was made for. Only its bones are read
+model=model.pmx
 ```
 
 A motion plays on the usual MikuMikuDance skeleton, or on that of the model it was made for when `model` names it or the
@@ -205,7 +213,8 @@ does what differs from face to face and is written nowhere, so nothing is guesse
 ; [face <key>], as `faces` lists it
 [face 0123456789abcdef]
 あ = 12
-まばたき = 3, 4 0.8      ; two keys, the second one weaker
+; two keys, the second one weaker
+まばたき = 3, 4 0.8
 ```
 
 Send `motion faces` to list the faces on screen with the keys the game uses at that moment, and
