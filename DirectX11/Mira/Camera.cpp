@@ -103,6 +103,9 @@ struct Module final : Pilot {
 	double spent{};
 	// Controls gathered since the last frame of the main view.
 	Buttons held,pending,last;
+	// Switch bits that a tool asked for. Once one did, no key is needed.
+	unsigned asked{};
+	bool tool{};
 	float mouseX{},mouseY{},wheel{};
 	Pad::State pad;
 	int padIndex=-1;
@@ -121,7 +124,7 @@ struct Module final : Pilot {
 
 	Module() {rig.settings=&settings;}
 
-	bool armed() const {return settings.free_camera() || settings.lens() || source;}
+	bool armed() const {return settings.free_camera() || settings.lens() || source || (tool && settings.enabled);}
 	bool wanted() const {
 		const auto *f=frames.latest();
 		return rig.on() || settings.lens() || source || (f && !f->plain());
@@ -175,7 +178,7 @@ struct Module final : Pilot {
 			return;
 		}
 		settings=*next;
-		if (!settings.free_camera()) stop("it has no switch");
+		if (!settings.free_camera() && !(tool && settings.enabled)) stop("it has no switch");
 		LogInfo("Camera: settings read, free camera %s, field of view %s, at most %g m away\n",
 			settings.free_camera()?"on call":"without a switch",settings.lens()?"set":"the game's",settings.maxDistance);
 	}
@@ -269,7 +272,7 @@ struct Module final : Pilot {
 			&Buttons::pathSave,&Buttons::pathLoad,&Buttons::shot};
 		for (const auto m:once) pending.*m|=held.*m && !(last.*m);
 		last=held;
-		const auto events=rig.switched(held);
+		const auto events=rig.switched(held,std::exchange(asked,0u));
 		if (events&TurnedOn) {
 			switchedAt=presents;
 			pending={};
@@ -313,6 +316,36 @@ struct Module final : Pilot {
 			saidNothing=true;
 			LogInfo("Camera: no View constants so far among %llu buffers from %zu to %zu bytes\n",passed,minView,largest);
 		}
+	}
+
+	Answer act(Action action) {
+		if (!loaded || !settings.enabled) return Answer::Disabled;
+		tool=true;
+		if (!learner.layout()) return action==Action::Off?Answer::Done:Answer::NotReady;
+		switch (action) {
+		case Action::On: asked=rig.on()?0:ToggleKey; return Answer::Done;
+		case Action::Off: asked=rig.on()?ToggleKey:0; return Answer::Done;
+		case Action::Hold: asked=rig.driving()?HoldKey:0; return rig.on()?Answer::Done:Answer::NotOn;
+		case Action::Resume: asked=rig.held()?HoldKey:0; return rig.on()?Answer::Done:Answer::NotOn;
+		default: break;
+		}
+		if (!rig.driving()) return Answer::NotOn;
+		switch (action) {
+		case Action::Reset: pending.reset=true; break;
+		case Action::PathAdd: pending.pathAdd=true; break;
+		case Action::PathPlay: pending.pathPlay=true; break;
+		case Action::PathClear: pending.pathClear=true; break;
+		case Action::PathSave: pending.pathSave=true; break;
+		case Action::PathLoad: pending.pathLoad=true; break;
+		default: pending.shot=true;
+		}
+		return Answer::Done;
+	}
+	Answer lens(float fov,float offset) {
+		if (!loaded || !settings.enabled) return Answer::Disabled;
+		settings.fov=fov>0?std::clamp(fov,10.f,maxFov):0;
+		settings.fovOffset=std::isfinite(offset)?std::clamp(offset,-90.f,90.f):0;
+		return learner.layout()?Answer::Done:Answer::NotReady;
 	}
 
 	Eye steer(const View &view,bool cut) override {
@@ -497,12 +530,28 @@ void AddMouse(float right,float down,float wheel) {
 	m.mouseY+=down;
 	m.wheel+=wheel;
 }
+Answer Act(Action action) {
+	auto &m=module();
+	std::lock_guard hold(m.lock);
+	const auto answer=m.act(action);
+	started.store(m.armed(),std::memory_order_release);
+	return answer;
+}
+Answer SetLens(float fov,float offset) {
+	auto &m=module();
+	std::lock_guard hold(m.lock);
+	const auto answer=m.lens(fov,offset);
+	started.store(m.armed(),std::memory_order_release);
+	return answer;
+}
 bool WantsInput() {return started.load(std::memory_order_acquire) && module().driving.load(std::memory_order_relaxed);}
 Status GetStatus() {
 	auto &m=module();
 	std::lock_guard hold(m.lock);
 	auto s=m.status;
+	s.enabled=m.loaded && m.settings.enabled;
 	s.ready=m.learner.layout()!=nullptr;
+	if (!s.ready) s.missing=m.learner.progress().missing;
 	s.on=m.rig.on();
 	s.held=m.rig.held();
 	s.playing=m.rig.playing();

@@ -2,6 +2,7 @@
 #include "CameraMath.h"
 #include <atomic>
 #include <cstddef>
+#include <string>
 
 // The camera of the picture, moved without the game: its View constants are
 // written again on their way to the graphics card. See qaqr/docs/camera.md.
@@ -52,7 +53,22 @@ void AddMouse(float right,float down,float wheel);
 // for itself. This module cannot take them from the game.
 bool WantsInput();
 
+// What the keys do, for a tool. Needs mira-camera.ini, but no key in it. Done
+// means that it happens with the next frame; the status tells what came of it.
+enum class Action {On,Off,Hold,Resume,Reset,PathAdd,PathPlay,PathClear,PathSave,PathLoad,Shot};
+enum class Answer {
+	Done,
+	Disabled, // no settings file, or enabled=off in it
+	NotReady, // the View constants are not understood yet, see Status::missing
+	NotOn,    // the free camera is off, or rests
+};
+Answer Act(Action action);
+// The lens, as fov and fov_offset set it, until the settings are read again.
+// 0 leaves it to the game. Values outside the limits of the file are bent to them.
+Answer SetLens(float fov,float offset);
+
 struct Status {
+	bool enabled{};    // the settings allow it
 	bool ready{};      // the View constants are understood
 	bool on{},held{},playing{},outside{};
 	float away{},turned{},fov{}; // metres and degrees from the game's camera; vertical degrees
@@ -61,6 +77,7 @@ struct Status {
 	unsigned keyframes{};
 	unsigned long long views{},carried{},unknown{};
 	float cost{};      // microseconds for one View, on average
+	std::string missing; // while not ready: what is still to be seen, or not there
 };
 Status GetStatus();
 }

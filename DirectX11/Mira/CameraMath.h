@@ -210,6 +210,10 @@ struct Mode {
 	unsigned step(unsigned pressed) {
 		const unsigned edges=pressed&~previous;
 		previous=pressed;
+		return press(edges);
+	}
+	// edges: switches that go down now.
+	unsigned press(unsigned edges) {
 		if (edges&(ToggleKey|PadToggle)) {
 			if (on) return stop();
 			on=true;

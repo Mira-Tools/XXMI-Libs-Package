@@ -264,6 +264,35 @@ int main() {
 			if (i>2) CHECK(!C::Watching() && direct);
 		}
 
+		// A tool operates it, with a file that binds no switch. Words that make
+		// no sense now are turned down.
+		settings("[camera]\npath=on\n");
+		C::Frame(true,2560,1440);
+		CHECK(C::GetStatus().enabled && !C::Watching());
+		CHECK(C::Act(C::Action::PathAdd)==C::Answer::NotOn && C::Act(C::Action::Hold)==C::Answer::NotOn);
+		auto frames=[&](int n) {
+			for (int i=0;i<n;++i) {
+				g.run();
+				g.present();
+			}
+		};
+		CHECK(C::Act(C::Action::On)==C::Answer::Done);
+		frames(5);
+		CHECK(C::GetStatus().on && C::Act(C::Action::On)==C::Answer::Done);
+		frames(2);
+		CHECK(C::GetStatus().on && C::Act(C::Action::PathAdd)==C::Answer::Done);
+		frames(2);
+		CHECK(C::GetStatus().keyframes==1 && C::Act(C::Action::Hold)==C::Answer::Done);
+		frames(2);
+		CHECK(C::GetStatus().held && C::Act(C::Action::Reset)==C::Answer::NotOn && C::Act(C::Action::Resume)==C::Answer::Done);
+		frames(2);
+		CHECK(!C::GetStatus().held && C::SetLens(40,0)==C::Answer::Done && C::Act(C::Action::Off)==C::Answer::Done);
+		frames(3);
+		CHECK(!C::GetStatus().on && std::abs(C::GetStatus().fov-40)<1e-3);
+		CHECK(C::SetLens(0,0)==C::Answer::Done);
+		frames(6);
+		CHECK(!C::Watching());
+
 		// The lens alone.
 		settings("[camera]\nfov=30\n");
 		C::Frame(true,2560,1440);
@@ -280,6 +309,7 @@ int main() {
 		// Another module's camera, without any file.
 		settings(nullptr);
 		C::Frame(true,2560,1440);
+		CHECK(C::Act(C::Action::On)==C::Answer::Disabled && C::SetLens(50,0)==C::Answer::Disabled && !C::GetStatus().enabled);
 		struct Play final : C::Source {
 			int calls{};
 			bool Sample(const C::WorldPose &game,C::WorldPose &out) override {

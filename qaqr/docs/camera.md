@@ -160,6 +160,7 @@ Not handled, as far as Unreal 4.26 is known:
 * `Patch(bytes, size)` changes constants in place. Call it once the game has filled them and before anything can read them. On Direct3D 12 that means before `ExecuteCommandLists` for every list that uses them, and for every copy: the upload heap has one per frame and further ones for passes with settings of their own. Handing the same memory in twice is harmless. `Wants(size)` tells beforehand whether a size is worth it; `Watching()` is a plain bool for the hot path. When the camera flies, constants of 4 KiB and less have to come through as well, for the shadows.
 * `Frame(reload, width, height)` once per Present.
 * `SetSource` takes a camera that another module plays. It gives a pose in metres with the axes above, and may tell where the character stands. `from_unreal` and `to_unreal` in `CameraRig.h` change the axes. The free camera goes before the source while it is on, and starts from where it is. The limits apply to both.
+* `Act(action)` does what a key does, and `SetLens(fov, offset)` sets the lens until the settings are read again. Both need `mira-camera.ini`, but no `toggle` in it. They answer whether the camera is disabled, not ready or not on; what they ask for happens with the next frame. `GetStatus()` tells the rest.
 * `WantsInput()` and `AddMouse()` are for a module that can take the input from the game: while the first is true, the second turns and zooms the view by what the mouse did.
 
 ## Tests

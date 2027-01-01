@@ -23,7 +23,7 @@ public:
 	const Settings *settings{};
 	// Switches at once; the camera itself starts with the next frame of the
 	// main view. Returns Event bits.
-	unsigned switched(const Buttons &b);
+	unsigned switched(const Buttons &b,unsigned asked=0);
 	unsigned stop();
 	bool on() const {return mode.on;}
 	bool held() const {return mode.held;}
