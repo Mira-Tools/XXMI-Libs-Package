@@ -24,6 +24,7 @@
 #include "ShaderRegex.h"
 #include "FrameAnalysis.h"
 #include "Mira/SkeletonCopies.h"
+#include "Mira/TextureMatches.h"
 #include "profiling.h"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera11.h"
@@ -2266,6 +2267,9 @@ STDMETHODIMP_(void) HackerContext::CopySubresourceRegion(THIS_
 	if (G->track_texture_updates == 1 && DstSubresource == 0 && DstX == 0 && DstY == 0 && DstZ == 0 && pSrcBox == NULL)
 		PropagateResourceHash(pDstResource, pSrcResource);
 
+	if (Mira::TextureMatches::active)
+		Mira::TextureMatches::OnCopy(pDstResource, DstSubresource, pSrcResource, SrcSubresource, !DstX && !DstY && !DstZ && !pSrcBox);
+
 	if (G->cache_resource_data != DataCacheBindFlags::INVALID)
 		CopySubresourceRegionCache(pSrcResource, pDstResource, DstX, pSrcBox);
 }
@@ -2325,6 +2329,9 @@ STDMETHODIMP_(void) HackerContext::CopyResource(THIS_
 
 	if (G->track_texture_updates == 1)
 		PropagateResourceHash(pDstResource, pSrcResource);
+
+	if (Mira::TextureMatches::active)
+		Mira::TextureMatches::OnCopy(pDstResource, 0, pSrcResource, 0, true);
 }
 
 static bool IsEmptyDstBox(const D3D11_BOX* box)
@@ -2372,6 +2379,9 @@ STDMETHODIMP_(void) HackerContext::UpdateSubresource(THIS_
 	// enable as an option in the future if there is a proven need.
 	if (G->track_texture_updates == 1 && DstSubresource == 0 && pDstBox == NULL)
 		UpdateResourceHashFromCPU(pDstResource, pSrcData, SrcRowPitch, SrcDepthPitch);
+
+	if (Mira::TextureMatches::active)
+		Mira::TextureMatches::OnUpload(pDstResource, DstSubresource, pSrcData, SrcRowPitch, !pDstBox);
 }
 
 STDMETHODIMP_(void) HackerContext::CopyStructureCount(THIS_
@@ -3689,6 +3699,9 @@ void STDMETHODCALLTYPE HackerContext::CopySubresourceRegion1(
 	_orig->CopySubresourceRegion1(pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox, CopyFlags);
 	
 	UpdateTextureSubresourceStateFromCopy(pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox, CopyFlags);
+
+	if (Mira::TextureMatches::active)
+		Mira::TextureMatches::OnCopy(pDstResource, DstSubresource, pSrcResource, SrcSubresource, !DstX && !DstY && !DstZ && !pSrcBox);
 }
 
 void STDMETHODCALLTYPE HackerContext::UpdateSubresource1(

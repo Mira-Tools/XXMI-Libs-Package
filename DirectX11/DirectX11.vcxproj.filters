@@ -279,6 +279,18 @@
     <ClCompile Include="Mira\OutlineShader.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\MatchCache.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\TextureLook.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\TextureMatches.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\TextureSignature.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ResourceLoading.h" />
@@ -604,6 +616,21 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\OutlineShader.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\MatchCache.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\TextureFormat.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\TextureLook.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\TextureMatches.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\TextureSignature.h">
       <Filter>Mira</Filter>
     </ClInclude>
   </ItemGroup>

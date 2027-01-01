@@ -22,6 +22,7 @@
 #include "ByteCodeReader.h"
 #include "Mira/DrawFilters.h"
 #include "Mira/SkeletonCopies.h"
+#include "Mira/TextureMatches.h"
 #include "com_ptr.hpp"
 #include "com_utils.hpp"
 #include "ReShadeRuntime.hpp"
@@ -2340,6 +2341,9 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture2D(const D3D11_TEXTURE2D_DE
 				G->mResourceInfo[hash].initial_data_used_in_hash = !!data_hash;
 			}
 		LeaveCriticalSection(&G->mCriticalSection);
+
+		if (Mira::TextureMatches::active && pDesc)
+			Mira::TextureMatches::OnCreate(*ppTexture2D, *pDesc, pInitialData);
 	}
 
 	return hr;

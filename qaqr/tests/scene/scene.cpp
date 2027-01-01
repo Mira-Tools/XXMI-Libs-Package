@@ -14,7 +14,8 @@ namespace scene {
 
 unsigned failures;
 
-static std::filesystem::path runtime_dll, wwmi_folder, work_folder;
+std::filesystem::path work_folder;
+static std::filesystem::path runtime_dll, wwmi_folder;
 
 static std::vector<Case> &cases()
 {
@@ -104,6 +105,11 @@ input = 0
 debug = 0
 show_warnings = 1
 )";
+
+void Game::add_file(const std::string &path, const std::vector<uint8_t> &bytes)
+{
+	write_file(work_folder / path, std::string(bytes.begin(), bytes.end()));
+}
 
 void Game::start(const std::string &mod, const std::string &settings, UINT new_width, UINT new_height, DXGI_FORMAT format)
 {
@@ -244,9 +250,10 @@ std::vector<uint8_t> Game::read(ID3D11Texture2D *texture, UINT bytes_per_pixel)
 	return pixels;
 }
 
-std::string Game::log() const
+std::string Game::log()
 {
 	// Written once a frame, and still open in the runtime:
+	present();
 	HANDLE file = CreateFileW((folder / "d3d11_log.txt").c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
 	if (file == INVALID_HANDLE_VALUE)
 		return "";

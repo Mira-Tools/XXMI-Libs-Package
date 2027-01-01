@@ -2,13 +2,19 @@
 
 What this runtime does to the picture beyond running Mods. The options are in `mira-display.ini` beside the runtime DLL, read at start and again on every reload (F10). The file is UTF-8, at most 4096 bytes. An option left out has its default. A mistake is reported on screen, and the last valid settings stay.
 
-Without the file nothing is changed but one fix, [copies of a character](#copies-of-a-character).
+Without the file nothing is changed but two fixes: [copies of a character](#copies-of-a-character) and [textures by their mips](#textures).
 
-These are the defaults:
+These are the defaults once the file exists. Only `look` differs from having no file at all:
 
 ```ini
 [skeleton]
 copies = on
+
+[textures]
+mips = on
+look = on
+cache =
+import =
 
 [hide]
 uid = off
@@ -34,6 +40,39 @@ A new copy is drawn with the first copy's bones for one frame, because WWMI draw
 In the log: `Skeleton copies: 12 Mods merge a skeleton` after a load, `two copies of one character, each gets its own merged skeleton` and `one copy left, back to the skeleton of the ini` as it starts and ends. `the objects of this character do not tell its copies apart` means the character draws its parts with an object each. Its copies then share one skeleton until the next reload.
 
 The matching is `skel_copy_match` of [wwmi-dx12](https://github.com/lekarsenten/wwmi-dx12) (GPL-3.0). `qaqr/tests/skeleton_match.cpp` runs it on made-up frames.
+
+## Textures
+
+A Mod names a texture by the hash of the full picture. The game also streams it in smaller, encodes it again in an update, or ships it larger in a UHD package. Each of these has a hash that no Mod knows, and stayed the game's own. Here such a texture runs the sections of the one it is known to be, `[TextureOverride]` and `filter_index` comparisons alike. A hash that a section names itself is never looked up. `match_dhash` filters are not affected.
+
+`mips = on` uses proof alone:
+
+* The full texture is created with its lower mips. Each of them is what the game's smaller texture has for its first.
+* The game fills a larger texture's lower mips from the smaller one it replaces, so the smaller one is that texture. This is followed through any number of steps.
+* The game fills a smaller texture from a mip of the larger one. The smaller one is drawn as the larger from then on, without a hash of its own.
+
+Data that belongs to two textures proves neither, and is never used again.
+
+`look = on` also takes textures that only look the same: five patches of each, compared by histogram and by structural similarity. What they are compared with are the full textures that were loaded while this was on, and the references of [files from elsewhere](#shared-matches). It works on a thread of its own, which starts with the first texture. A guess can be wrong, switch it off if a texture looks out of place.
+
+### Shared matches
+
+What was learned is kept in `mira-textures` beside the runtime DLL, or in the folder that `cache` names: `lod_tex_cache.lodcache` for proofs and guesses, `tex_look.bin` for references. Both have the format of [wwmi-dx12](https://github.com/lekarsenten/wwmi-dx12). They are written about every ten seconds of new matches, and only then does the folder appear.
+
+At start and when either folder option changes, the runtime also reads, and never writes:
+
+* `*.lodcache` and `*.texlook` in its own folder. Only proofs are taken from a `.lodcache`.
+* The same in the folder that `import` names, and a `tex_look.bin` there. Without `import` it is `wwmi_dx12\cache` and `wwmi_dx12\texture_matches` beside the game's program, where wwmi-dx12 keeps what it learned and what it ships.
+
+To hand matches on to wwmi-dx12, copy `lod_tex_cache.lodcache` into its `cache` folder under another name.
+
+In the log: `Texture matches: 4843 textures known` after a load, `… proofs from …` per file read, `… looks like …` per guess.
+
+### Limits
+
+Textures below 64×64 pixels, arrays, and textures that are also drawn to are left alone. `track_texture_updates = 1`, WWMI's setting, is needed for textures written after creation. Unlike wwmi-dx12, a texture is not matched by the place it is drawn at.
+
+The matching is `textures/tex_lod_*`, `tex_look_*` of wwmi-dx12 (GPL-3.0), the block decoder [bcdec](https://github.com/iOrange/bcdec) (MIT or public domain).
 
 ## Hiding
 

@@ -193,6 +193,10 @@
     <ClCompile Include="Mira\UidShader.cpp" />
     <ClCompile Include="Mira\DxbcFlow.cpp" />
     <ClCompile Include="Mira\OutlineShader.cpp" />
+    <ClCompile Include="Mira\MatchCache.cpp" />
+    <ClCompile Include="Mira\TextureLook.cpp" />
+    <ClCompile Include="Mira\TextureMatches.cpp" />
+    <ClCompile Include="Mira\TextureSignature.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d11\d3d11_resource_call_vtable.inl" />
@@ -311,6 +315,11 @@
     <ClInclude Include="Mira\UidShader.h" />
     <ClInclude Include="Mira\DxbcFlow.h" />
     <ClInclude Include="Mira\OutlineShader.h" />
+    <ClInclude Include="Mira\MatchCache.h" />
+    <ClInclude Include="Mira\TextureFormat.h" />
+    <ClInclude Include="Mira\TextureLook.h" />
+    <ClInclude Include="Mira\TextureMatches.h" />
+    <ClInclude Include="Mira\TextureSignature.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="DirectX11.rc" />

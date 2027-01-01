@@ -17,6 +17,7 @@
     "With mira-camera.ini, a free camera, camera paths and shots, another module's camera and the field of view on the picture alone: Unreal's View constants are recognised by their mathematics and rewritten together with their motion vectors and the shadow projections derived from them (qaqr/docs/camera.md)",
     "A named pipe lets Mira reload, hide and operate the scripts while the game is in the background, script animation can be paused, sped up and driven by waveforms and curves, and settings files of their own hide Mods with a key, silence script keys and bind keys to animation (qaqr/docs/control.md, animation.md, options.md)",
     "Two copies of one character on screen each merge and draw with a skeleton of their own (mira-display.ini, [skeleton] copies, on by default); nothing runs until a component is drawn twice in a frame with other objects and bones",
+    "A texture the game streams in smaller than the one a Mod names runs its sections once the game's own data proves it, with the match files of wwmi-dx12 ([textures] mips, on by default); matching by the picture is optional ([textures] look)",
     "Optional picture filters, recognised by what a shader does: the player's number, coordinates and time cut from the interface, the whole interface hidden by a key, character outlines laid on the mesh"
   ],
   "validation": "Built from source; no game is launched or injected",

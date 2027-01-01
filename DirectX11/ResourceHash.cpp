@@ -7,6 +7,7 @@
 #include "profiling.h"
 #include "overlay.h"
 #include "Mira/Match.h"
+#include "Mira/EngineHooks.h"
 
 #include <DirectXTex.h>
 
@@ -2098,19 +2099,23 @@ TextureOverrideCandidates* get_texture_override_candidates(ID3D11Resource *resou
 		handle_info->texture_override_hash = handle_info->hash + 1; // force rebuild below
 	}
 
-	if (handle_info->texture_override_hash != handle_info->hash) {
+	const uint32_t alias_generation = Mira::engine_hooks.texture_alias_generation;
+	if (handle_info->texture_override_hash != handle_info->hash || handle_info->texture_alias_generation != alias_generation) {
 		candidates->hash_matches = NULL;
 		candidates->remapped = Mira::Match::Remapped(handle_info->hash);
 
 		if (handle_info->hash && !G->mTextureOverrideMap.empty()) {
 			TextureOverrideMap::iterator i = lookup_textureoverride(handle_info->hash);
-			if (i != G->mTextureOverrideMap.end()) {
-				candidates->hash_matches = &i->second;
+			if (i != G->mTextureOverrideMap.end())
 				Mira::Match::Seen(handle_info->hash);
-			}
+			else if (Mira::engine_hooks.texture_alias)
+				i = lookup_textureoverride(Mira::engine_hooks.texture_alias(*handle_info));
+			if (i != G->mTextureOverrideMap.end())
+				candidates->hash_matches = &i->second;
 		}
 
 		handle_info->texture_override_hash = handle_info->hash;
+		handle_info->texture_alias_generation = alias_generation;
 	}
 
 	return candidates;

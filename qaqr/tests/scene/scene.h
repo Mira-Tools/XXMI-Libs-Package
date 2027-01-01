@@ -20,6 +20,7 @@ using Microsoft::WRL::ComPtr;
 namespace scene {
 
 extern unsigned failures;
+extern std::filesystem::path work_folder; // the runtime's, for this case
 void expect_hr(HRESULT hr, const char *what, int line);
 void check(bool ok, const char *format, ...);
 
@@ -38,6 +39,8 @@ struct Game {
 	ComPtr<ID3D11RenderTargetView> back_buffer_view;
 	unsigned frame = 0;
 
+	// A file for the Mod, before start:
+	void add_file(const std::string &path, const std::vector<uint8_t> &bytes);
 	// Writes the runtime folder, with mod as the only Mod and settings as mira-display.ini, and starts the runtime in it:
 	void start(const std::string &mod, const std::string &settings = "", UINT width = 256, UINT height = 256,
 			DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM);
@@ -51,7 +54,7 @@ struct Game {
 	ComPtr<ID3D11PixelShader> pixel_shader(const char *source, ComPtr<ID3DBlob> *code = nullptr);
 	ComPtr<ID3D11Texture2D> target(UINT width, UINT height, DXGI_FORMAT format, ComPtr<ID3D11RenderTargetView> *view);
 	std::vector<uint8_t> read(ID3D11Texture2D *texture, UINT bytes_per_pixel);
-	std::string log() const;
+	std::string log();
 };
 
 ComPtr<ID3DBlob> compile(const char *source, const char *target);

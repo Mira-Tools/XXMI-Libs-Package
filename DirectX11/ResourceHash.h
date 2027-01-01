@@ -427,6 +427,12 @@ struct ResourceHandleInfo
 	uint32_t texture_override_hash = 0;
 	TextureOverrideCandidates texture_override_candidates;
 
+	// Kept by Mira/TextureMatches: whether hash is of the picture in the texture, rather than of what it was created
+	// with to be copied into, and the hash of the texture whose picture was copied here.
+	bool hash_is_of_picture = false;
+	uint32_t copied_from = 0;
+	uint32_t texture_alias_generation = 0;
+
 	// CPU-side copy of the resource data captured via hooks or staging buffer.
 	// Used to compute hashes for arbitrary regions without re-mapping
 	// the GPU resource multiple times.
