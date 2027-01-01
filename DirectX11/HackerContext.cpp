@@ -564,13 +564,12 @@ const HackerContext::ResourceRecord* HackerContext::FindResourceRecord(ID3D11Res
 	CriticalSectionGuard(&G->mResourcesLock);
 	D3D11_RESOURCE_DIMENSION dimension;
 
+	// Also when it is not there, as for what Mods bring themselves. Those
+	// come and go unseen, but only the game creating one makes a difference:
 	ResourceMap::iterator i = lookup_resource_handle_info(resource);
-	if (i == G->mResources.end())
-		return nullptr;
-
 	record.resource = resource;
 	record.generation = generation.load(std::memory_order_acquire);
-	record.handle_info = &i->second;
+	record.handle_info = i == G->mResources.end() ? nullptr : &i->second;
 	resource->GetType(&dimension);
 	record.is_buffer = dimension == D3D11_RESOURCE_DIMENSION_BUFFER;
 
@@ -582,6 +581,9 @@ void HackerContext::FindTextureOverrides(ID3D11Resource *resource, TextureOverri
 	if (Profiling::mode != Profiling::Mode::SUMMARY) {
 		if (const ResourceRecord *record = FindResourceRecord(resource)) {
 			const ResourceHandleInfo *handle_info = record->handle_info;
+			if (!handle_info)
+				return;
+
 			// The hash of a texture changes with its contents, and another
 			// thread may then be replacing the candidates. That of a buffer
 			// never does. Its sections change when Mira/Match lets the ones

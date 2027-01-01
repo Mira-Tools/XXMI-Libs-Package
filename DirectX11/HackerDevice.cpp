@@ -2162,6 +2162,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateBuffer(const D3D11_BUFFER_DESC *pD
 
 		EnterCriticalSectionPretty(&G->mResourcesLock);
 			ResourceHandleInfo *handle_info = &G->mResources[*ppBuffer];
+			ResourceGeneration(*ppBuffer).fetch_add(1, std::memory_order_release);
 			new ResourceReleaseTracker(*ppBuffer);
 			handle_info->type = D3D11_RESOURCE_DIMENSION_BUFFER;
 			handle_info->hash = hash;
@@ -2215,6 +2216,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture1D(const D3D11_TEXTURE1D_DE
 	{
 		EnterCriticalSectionPretty(&G->mResourcesLock);
 			ResourceHandleInfo *handle_info = &G->mResources[*ppTexture1D];
+			ResourceGeneration(*ppTexture1D).fetch_add(1, std::memory_order_release);
 			new ResourceReleaseTracker(*ppTexture1D);
 			handle_info->type = D3D11_RESOURCE_DIMENSION_TEXTURE1D;
 			handle_info->hash = hash;
@@ -2328,6 +2330,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture2D(const D3D11_TEXTURE2D_DE
 
 		EnterCriticalSectionPretty(&G->mResourcesLock);
 			ResourceHandleInfo *handle_info = &G->mResources[*ppTexture2D];
+			ResourceGeneration(*ppTexture2D).fetch_add(1, std::memory_order_release);
 			new ResourceReleaseTracker(*ppTexture2D);
 			handle_info->type = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
 			handle_info->hash = hash;
@@ -2396,6 +2399,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture3D(const D3D11_TEXTURE3D_DE
 	{
 		EnterCriticalSectionPretty(&G->mResourcesLock);
 			ResourceHandleInfo *handle_info = &G->mResources[*ppTexture3D];
+			ResourceGeneration(*ppTexture3D).fetch_add(1, std::memory_order_release);
 			new ResourceReleaseTracker(*ppTexture3D);
 			handle_info->type = D3D11_RESOURCE_DIMENSION_TEXTURE3D;
 			handle_info->hash = hash;

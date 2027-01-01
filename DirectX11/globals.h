@@ -600,9 +600,9 @@ struct Globals
 	// date. Changed under mCriticalSection, see ShaderMapsChanged():
 	std::atomic<unsigned> shader_maps_generation{ 1 };
 
-	// The same for mResources. A resource leaving it only outdates what is
-	// remembered of the few that share its counter, as some games release
-	// many of them every frame. See ResourceGeneration():
+	// The same for mResources. A resource entering or leaving it only
+	// outdates what is remembered of the few that share its counter, as some
+	// games create and release many of them every frame. See ResourceGeneration():
 	std::atomic<unsigned> resource_generations[256] = {};
 
 	std::set<uint32_t> gVisitedVertexBufferSlotIds;
