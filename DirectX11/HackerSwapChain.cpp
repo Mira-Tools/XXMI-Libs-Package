@@ -18,6 +18,7 @@
 #include "Mira/MediaScript.h"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera.h"
+#include "Mira/Perf.h"
 #include "dll_log.hpp"
 #include "com_ptr.hpp"
 #include "com_utils.hpp"
@@ -525,6 +526,7 @@ HRESULT STDMETHODCALLTYPE HackerSwapChain::Present(UINT SyncInterval, UINT Flags
 void HackerSwapChain::on_present(UINT flags, [[maybe_unused]] const DXGI_PRESENT_PARAMETERS* params)
 {
 	Profiling::State profiling_state = {0};
+	Mira::Perf::Timer timer(Mira::Perf::Stage::Present);
 
 	if (!(flags & DXGI_PRESENT_TEST)) {
 		// Profiling::mode may change below, so make a copy
@@ -568,6 +570,7 @@ void HackerSwapChain::on_present(UINT flags, [[maybe_unused]] const DXGI_PRESENT
 void HackerSwapChain::on_finish_present(HRESULT hr, UINT flags)
 {
 	Profiling::State profiling_state = { 0 };
+	Mira::Perf::Timer timer(Mira::Perf::Stage::Present, false);
 
 	if (!(flags & DXGI_PRESENT_TEST)) {
 		bool profiling = Profiling::mode == Profiling::Mode::SUMMARY;

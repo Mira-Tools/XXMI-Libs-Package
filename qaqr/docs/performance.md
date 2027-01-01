@@ -52,6 +52,14 @@ Requests over the control pipe are answered between frames. What takes long is n
 - The original bytecode of every shader is kept compressed, and once for all shaders created from the same code (`ShaderBytecode.h`).
 - With `hunting = 0` in the `d3dx.ini`, and no `dump_usage`, the history of every resource hash is not collected. Setting `hunting` and reloading starts it, for the resources created from then on.
 
+## Measuring in the game
+
+[`perf`](control.md#perf) over the control channel tells frame times and what the engine, each Mod and each script cost, from a game that runs (`Mira/Perf.h`). Until somebody asks, every place that is measured only tests `sampling`, which in the bench below is lost in the 2 % by which two runs of the same build differ. Once nobody has asked for five seconds it ends by itself.
+
+The places are around a draw, a dispatch, an upload, a new resource and the work of a frame (`Perf::Timer`), and around every command list (`Perf::Turn`). Objects that end with their scope cost a function something even when they do nothing, so what runs for every draw, upload and command list has them in a function of its own, entered only while measuring (`Perf::Timed`), or a `Perf::Clock` that is stopped by hand. A thread always runs the commands of one script for one Mod. When either changes, the time since the last change goes to who had the turn until then, so nothing is counted twice and the sum is right. A section that the game's draws run, such as `[TextureOverride]`, has a turn for its own Mod, even when another Mod's command looked it up. Everything else works for the Mod that called it. Commands know their script from the line they were parsed from (`CommandListCommand::script`), as the lines of all scripts share one `[Present]`.
+
+Each thread has counters that only it writes. The thread that presents adds them up four times a second and never resets them, so no thread has to wait and nothing is lost between two readings. They are read with the processor's own clock, which takes 10 ns or less; a draw that a Mod replaces has about ten of these.
+
 ## Measuring
 
 `qaqr/bench` runs a built DLL on the software adapter, on a desktop of its own, without a game.

@@ -617,7 +617,7 @@ static bool IsAdditionalForegroundWindow(HWND hwnd)
 	return wcscmp(title, G->additionalForegroundWindowTitle.c_str()) == 0;
 }
 
-static bool CheckForegroundWindow()
+bool GameInFront()
 {
 	DWORD pid;
 
@@ -646,7 +646,7 @@ bool DispatchInputEvents(HackerDevice *device)
 	time_t now = time(NULL);
 	int j;
 
-	if (!CheckForegroundWindow())
+	if (!GameInFront())
 		return false;
 
 	for (j = 0; j < 4; j++) {

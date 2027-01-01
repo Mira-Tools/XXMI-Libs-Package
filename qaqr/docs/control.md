@@ -46,6 +46,8 @@ Every reply has `protocol` (always `1`), `id`, `ok` and, when `ok` is `false`, `
 | `matches <generation> <script> <offset>` | Lists the sections of one script, one page at a time. |
 | `matches forget` | Forgets which meshes were found to have a new hash, and looks anew. |
 | `settings [<name> ...]` | Reads the settings files again that changed, without the scripts. |
+| `perf` | Reports frame times, video memory and what the engine, each Mod and each script cost. |
+| `perf compare`, `perf cancel` | Measures the scene with and without the Mods, or ends that early. |
 | `list` | Lists script keys with their variables, animation tracks and menus. |
 | `key <generation> <key> [back]` | Uses a script key once. |
 | `set <generation> <variable>=<value> ...` | Sets variables of script keys, all of them or none. |
@@ -170,6 +172,46 @@ A request looks at the size and time of the files on the render thread, which ta
 ```
 Control settings request=<id> read=<names> failed=<files> reload=<0 or 1>
 ```
+
+### perf
+
+`features` has `perf`. All `perf` requests reply with the same object:
+
+```json
+{"protocol":1,"id":"f1","ok":true,"panel":false,"hidden":false,"generation":2,"seconds":9.99,
+ "frames":1190,"average":8.395,"median":8.310,"p95":9.800,"p99":12.020,"worst":45.100,"fps":119.1,"low1":83.2,
+ "hitches":1,"hitch":{"ms":45.1,"ago":12.3},
+ "memory":{"usage":10035.2,"budget":15257.6,"peak":10240.0,"mods":1830.5},
+ "mods":{"ms":1.236,"draws":312.0,"dispatches":24.0},
+ "stages":{"draws":{"ms":0.910,"calls":2950.0},"dispatches":{"ms":0.021,"calls":210.0},"uploads":{"ms":0.180,"calls":5200.0},
+  "resources":{"ms":0.011,"calls":4.0},"shaders":{"ms":0.000,"calls":0.0},"present":{"ms":0.114,"calls":1.0}},
+ "packs":[{"index":4,"path":"Mods\\Role\\Coat","ms":0.410,"draws":42.0,"dispatches":6.0}],
+ "scripts":[{"path":"Core\\WWMI\\WuWa-Model-Importer.ini","ms":0.220,"runs":3100.0}],
+ "compare":{"state":"done","part":null,"remaining":0.0,"reason":null,
+  "shown":{"frames":358,"average":8.400,"median":8.300,"p95":9.100,"p99":12.000,"worst":14.200,"fps":119.0,"low1":88.0},
+  "hidden":{"frames":395,"average":7.600,"median":7.500,"p95":8.000,"p99":10.900,"worst":11.300,"fps":131.6,"low1":96.1}}}
+```
+
+| Field | Meaning |
+|---|---|
+| `seconds`, `frames` | The time that the frame numbers cover, up to ten seconds, and the frames the game presented in it. |
+| `average`, `median`, `p95`, `p99`, `worst` | Milliseconds per frame. |
+| `low1` | Frame rate of the slowest 1% of the frames. |
+| `hitches`, `hitch` | How many frames of these took at least 20 ms and also twice as long as usual, and the last one, with the seconds since it ended, or `null`. |
+| `memory` | MiB of video memory of the whole game. `budget` is what Windows currently grants it, `peak` the most that a reply has seen, `mods` what files of Mods take. `null` where the runtime does not read it, as with `budget = off` in [`mira-video.ini`](video-memory.md). |
+| `mods` | Milliseconds per frame that the runtime takes of the processor for all it does, the sum of the stages, and the draws and dispatches that Mods issue. |
+| `stages` | The same by what it is for. `draws` and `dispatches` are everything before and after one of the game: finding sections, running scripts, binding. `uploads` is watching what the game writes, `resources` hashing what it creates, `shaders` going through new shaders for `[ShaderRegex]`, which is a part of the first two, and `present` everything once a frame, with `[Present]`. |
+| `packs` | Up to 32 Mod folders, the most expensive first. `ms` covers their sections and all that these call, also in the framework. |
+| `scripts` | Up to 32 script files by the time of the commands in them, whoever called these. |
+| `compare` | See below. |
+
+Everything after `memory` is averaged over the last two seconds. On several threads that record at the same time, the times add up. What the graphics card does is in none of them, only in the frame times.
+
+A Mod folder is the outermost folder below `Mods` that holds a script itself. Folders that only sort others are none, and a script directly in `Mods` stands alone. What is outside of `Mods`, such as the framework in `Core`, is in none.
+
+The runtime measures only while somebody asks. The first reply after a pause has `"frames":0` and no costs; ask again after half a second or more, and at least every five seconds to keep it going. Asking twice a second is enough for an overlay. While measured, a draw call takes a little longer, which [performance.md](performance.md#measuring-in-the-game) puts in numbers.
+
+`perf compare` shows all Mods for three seconds and hides them for three, each after half a second to settle, and then restores what was there before. Stand still in the scene to compare. While it runs, `state` is `running`, `part` is `shown` or `hidden` and `remaining` counts the seconds, and the costs are those from before, as nothing but frame times is measured. Afterwards `state` is `done` and both halves have their numbers. It ends as `stopped`, and also restores the Mods, when the game loses the focus (`reason` `unfocused`) or on `perf cancel` (`cancelled`). When the player or another request shows or hides the Mods meanwhile (`switched`), or the scripts reload (`reload`), that state stays. Without the focus the request returns `unavailable`, because the game draws at another rate in the background; `check_foreground_window = 0` in `d3dx.ini` lifts that, and `additional_foreground_window` names a window that counts as the game's. The log keeps the result in a `Performance comparison done` line.
 
 ### list
 
@@ -363,6 +405,8 @@ The files in `DirectX11/Mira` know neither a Direct3D device nor `HackerContext`
 4. `Mira::Scripts::FrameEnd()` after the last command list of the frame.
 5. `Mira::Scripts::Shutdown()` before its code is unloaded while the process goes on.
 
+6. `Mira::Perf::Timed()`, `Clock` or `Timer` (`Mira/Perf.h`) around its own work for a draw, a dispatch, an upload and a new resource, on any thread. Scripts and Mods are timed by the command lists themselves. A host that runs these in a way of its own has to do as `_RunCommandList()` does while `Mira::Perf::Sampling()`. `Mira::Perf::read_memory` gives the numbers of the card.
+
 All of them run under whatever protects the engine. Everything else hangs on `IniHandler.cpp`, `Override.cpp` and `CommandList.cpp` and needs no call. Keys are read by `DispatchInputEvents()`, which checks the foreground window itself.
 
 ## Differences from EFMR
@@ -376,6 +420,8 @@ All of them run under whatever protects the engine. Everything else hangs on `In
 | `diagnostics` | `unknown_command`; the log follows `[Logging]` in `d3dx.ini`. |
 | `reload` prepares in the background and can keep the old scripts (`reload_failed`). | It runs on the render thread and always loads. The log line has no counts of native packages. |
 | `nativeEntries`, `fallbackPacks`, `shaderConflicts` and `unprovided` are counts. | Always zero. An unknown variable is a mistake that the engine reports in `failures`. |
+| `perf show` and `perf hide` for a panel in the game. | `malformed`, and `panel` is always `false`. |
+| — | `p95`, `worst`, `hitches`, `stages`, `scripts` and the `dispatches` of `perf`. Its `mods` has the time of everything the runtime does. |
 | `hotkeys` has `outline` and `camera`. | Both are missing. |
 | Ids `framework:hud_key`, `outline_key` and `skip`. | None. `bind:` and `hunting:` rows are new. |
 | Controller chords are expanded to all brands. | Chords are as the script has them. |

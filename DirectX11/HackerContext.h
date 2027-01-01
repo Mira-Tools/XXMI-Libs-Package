@@ -13,6 +13,7 @@
 #include "DHash64Gpu.h"
 #include "SlotCache.h"
 #include "Mira/DrawFilters.h"
+#include "Mira/Perf.h"
 
 // {A3046B1E-336B-4D90-9FD6-234BC09B8687}
 DEFINE_GUID(IID_HackerContext,
@@ -201,10 +202,14 @@ private:
 	FlatHashMap<UINT, ID3D11Buffer*> mReadbackBuffers = FlatHashMap<UINT, ID3D11Buffer*>(64);
 
 	// These private methods are utility routines for HackerContext.
-	void BeforeDraw(DrawContext &data);
-	void AfterDraw(DrawContext &data);
-	bool BeforeDispatch(DispatchContext *context);
-	void AfterDispatch(DispatchContext *context);
+	void BeforeDraw(DrawContext &data) { Mira::Perf::Timed(Mira::Perf::Stage::Draws, true, [&] { StartDraw(data); }); }
+	void AfterDraw(DrawContext &data) { Mira::Perf::Timed(Mira::Perf::Stage::Draws, false, [&] { EndDraw(data); }); }
+	bool BeforeDispatch(DispatchContext *context) { return Mira::Perf::Timed(Mira::Perf::Stage::Dispatches, true, [&] { return StartDispatch(context); }); }
+	void AfterDispatch(DispatchContext *context) { Mira::Perf::Timed(Mira::Perf::Stage::Dispatches, false, [&] { EndDispatch(context); }); }
+	void StartDraw(DrawContext &data);
+	void EndDraw(DrawContext &data);
+	bool StartDispatch(DispatchContext *context);
+	void EndDispatch(DispatchContext *context);
 	template <class ID3D11Shader,
 		void (__stdcall ID3D11DeviceContext::*GetShaderVS2013BUGWORKAROUND)(ID3D11Shader**, ID3D11ClassInstance**, UINT*),
 		void (__stdcall ID3D11DeviceContext::*SetShaderVS2013BUGWORKAROUND)(ID3D11Shader*, ID3D11ClassInstance*const*, UINT),

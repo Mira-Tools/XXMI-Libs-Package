@@ -232,6 +232,7 @@ struct IniSection {
 	// sections where the namespacing can be per-line:
 	const wstring *ini_namespace = &no_ini_name;
 	const wstring *ini_path = &no_ini_name;
+	uint32_t script = Mira::NoScript;
 
 	static uint64_t KeyBit(std::wstring_view key)
 	{
@@ -403,6 +404,13 @@ bool get_section_path(const wchar_t *section, wstring *ret)
 
 	*ret = get_section_path(*entry);
 	return (!ret->empty());
+}
+
+uint32_t get_section_script(const wchar_t *section)
+{
+	const IniSection *entry = FindIniSection(section);
+
+	return entry ? entry->script : Mira::NoScript;
 }
 
 static size_t get_section_namespace_endpos(const wchar_t *section)
@@ -771,7 +779,9 @@ bool IniTextParser::ParseLine(const wchar_t *line, size_t len)
 				    shared_path);
 		if (section_entry) {
 			bool shared = section_entry->ini_namespace->empty();
-			Mira::Scripts::Section(section, shared ? &section_entry->kv_vec : NULL, section_entry->kv_vec.size());
+			uint32_t script = Mira::Scripts::Section(section, shared ? &section_entry->kv_vec : NULL, section_entry->kv_vec.size());
+			if (!shared && section_entry->script == Mira::NoScript)
+				section_entry->script = script;
 		}
 		return true;
 	}
@@ -2714,12 +2724,18 @@ static void ParseCommandList(const wchar_t *id,
 
 	LogDebug("Registering command list: %S\n", id);
 	pre_command_list->ini_section = SectionText(id);
+	pre_command_list->script = get_section_script(id);
+	// Everything else runs by itself:
+	static const wchar_t *const called[] = { L"CommandList", L"CustomShader", L"BuiltIn" };
+	pre_command_list->entry = std::none_of(std::begin(called), std::end(called), [&](const wchar_t *prefix) { return !fast_wcsnicmp(id, prefix, wcslen(prefix)); });
 	pre_command_list->post = false;
 	pre_command_list->scope = &scope;
 	if (register_command_lists)
 		registered_command_lists.push_back(pre_command_list);
 	if (post_command_list) {
 		post_command_list->ini_section = pre_command_list->ini_section;
+		post_command_list->script = pre_command_list->script;
+		post_command_list->entry = pre_command_list->entry;
 		post_command_list->post = true;
 		post_command_list->scope = &scope;
 		if (register_command_lists)

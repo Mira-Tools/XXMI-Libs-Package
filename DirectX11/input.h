@@ -173,3 +173,5 @@ wstring user_friendly_ini_key_binding(LPCWSTR app, LPCWSTR iniKey);
 void ClearKeyBindings();
 
 bool DispatchInputEvents(HackerDevice *device);
+// Whether key bindings listen at all, see check_foreground_window:
+bool GameInFront();

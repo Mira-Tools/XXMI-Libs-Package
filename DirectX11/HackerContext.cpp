@@ -28,6 +28,7 @@
 #include "profiling.h"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera11.h"
+#include "Mira/Perf.h"
 #include "com_ptr.hpp"
 #include "com_utils.hpp"
 #include "Mira/StageD3D11.h"
@@ -718,6 +719,7 @@ void HackerContext::DeferredShaderReplacement(ID3D11DeviceChild *shader, UINT64 
 	HRESULT hr;
 	unsigned i;
 	wstring tagline(L"//");
+	Mira::Perf::Timer timer(Mira::Perf::Stage::Shaders);
 	Microsoft::WRL::ComPtr<ID3DBlob> original_code;
 	vector<byte_t> patched_bytecode;
 	vector<char> asm_vector;
@@ -1078,7 +1080,7 @@ HRESULT HackerContext::ComputeDHash(ID3D11Texture2D* texture, UINT mipLevel, DXG
 	return mDHasher.ComputeHash(GetPassThroughOrigContext1(), texture, mipLevel, srvFormat, outHash);
 }
 
-void HackerContext::BeforeDraw(DrawContext &data)
+void HackerContext::StartDraw(DrawContext &data)
 {
 	draw_number++;
 
@@ -1309,7 +1311,7 @@ out_profile:
 		Profiling::end(&profiling_state, &Profiling::draw_overhead);
 }
 
-void HackerContext::AfterDraw(DrawContext &data)
+void HackerContext::EndDraw(DrawContext &data)
 {
 	int i;
 	Profiling::State profiling_state;
@@ -1917,6 +1919,7 @@ STDMETHODIMP HackerContext::Map(THIS_
 	HRESULT hr;
 
 	hr = _orig->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
+	Mira::Perf::Clock clock(Mira::Perf::Stage::Uploads);
 
 	TrackAndDivertMap(hr, pResource, Subresource, MapType, MapFlags, pMappedResource);
 	Mira::Camera11::AfterMap(pResource, Subresource, MapType, hr, pMappedResource);
@@ -1927,6 +1930,7 @@ STDMETHODIMP HackerContext::Map(THIS_
 	if (OnStage(_orig) && SUCCEEDED(hr) && pMappedResource && pMappedResource->pData)
 		Mira::StageMapped(pResource, Subresource, MapType, pMappedResource);
 
+	clock.Stop();
 	return hr;
 }
 
@@ -1936,6 +1940,8 @@ STDMETHODIMP_(void) HackerContext::Unmap(THIS_
 	/* [annotation] */
 	__in  UINT Subresource)
 {
+	Mira::Perf::Clock clock(Mira::Perf::Stage::Uploads, false);
+
 	// In the reverse order of Map(), as each hands the game memory of its own in place of the one before:
 	if (OnStage(_orig))
 		Mira::StageUnmapping(pResource, Subresource);
@@ -1944,6 +1950,7 @@ STDMETHODIMP_(void) HackerContext::Unmap(THIS_
 	Mira::Camera11::BeforeUnmap(pResource, Subresource);
 
 	TrackAndDivertUnmap(pResource, Subresource);
+	clock.Stop();
 	_orig->Unmap(pResource, Subresource);
 }
 
@@ -2163,7 +2170,7 @@ STDMETHODIMP_(void) HackerContext::SOSetTargets(THIS_
 	 _orig->SOSetTargets(NumBuffers, ppSOTargets, pOffsets);
 }
 
-bool HackerContext::BeforeDispatch(DispatchContext *context)
+bool HackerContext::StartDispatch(DispatchContext *context)
 {
 	dispatch_number++;
 
@@ -2204,7 +2211,7 @@ bool HackerContext::BeforeDispatch(DispatchContext *context)
 	return true;
 }
 
-void HackerContext::AfterDispatch(DispatchContext *context)
+void HackerContext::EndDispatch(DispatchContext *context)
 {
 	if (context->post_commands)
 		RunCommandListInScope(mHackerDevice, this, context->post_commands, &context->call_info, true);
@@ -2525,6 +2532,7 @@ STDMETHODIMP_(void) HackerContext::UpdateSubresource(THIS_
 
 	 _orig->UpdateSubresource(pDstResource, DstSubresource, pDstBox, pSrcData, SrcRowPitch,
 		SrcDepthPitch);
+	Mira::Perf::Clock clock(Mira::Perf::Stage::Uploads);
 
 	 if (OnStage(_orig))
 		 Mira::StageUpdated(pDstResource, pDstBox, pSrcData);
@@ -2544,6 +2552,8 @@ STDMETHODIMP_(void) HackerContext::UpdateSubresource(THIS_
 
 	if (Mira::TextureMatches::active)
 		Mira::TextureMatches::OnUpload(pDstResource, DstSubresource, pSrcData, SrcRowPitch, !pDstBox);
+
+	clock.Stop();
 }
 
 STDMETHODIMP_(void) HackerContext::CopyStructureCount(THIS_

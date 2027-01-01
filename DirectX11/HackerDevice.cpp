@@ -27,6 +27,7 @@
 #include "com_utils.hpp"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera11.h"
+#include "Mira/Perf.h"
 #include "Mira/StageD3D11.h"
 
 HackerDevice::HackerDevice(IDXGIAdapter* adapter, IDXGIDevice1* original_dxgi_device, ID3D11Device1* original) :
@@ -2141,6 +2142,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateBuffer(const D3D11_BUFFER_DESC *pD
 
 	// Create hash from the raw buffer data if available, but also include
 	// the pDesc data as a unique fingerprint for a buffer.
+	Mira::Perf::Timer timer(Mira::Perf::Stage::Resources);
 	uint32_t data_hash = 0, hash = 0;
 	if (pInitialData && pInitialData->pSysMem && pDesc)
 		hash = data_hash = crc32c_hw(hash, pInitialData->pSysMem, pDesc->ByteWidth);
@@ -2149,6 +2151,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateBuffer(const D3D11_BUFFER_DESC *pD
 
 	// Override custom settings?
 	pNewDesc = process_texture_override(hash, pDesc, &newDesc);
+	timer.Stop();
 
 	pInitialData = Mira::Camera11::Create(pDesc, pInitialData);
 	LockResourceCreationMode();
@@ -2306,6 +2309,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture2D(const D3D11_TEXTURE2D_DE
 	// We also see the handle itself get reused. That suggests that maybe we ought
 	// to be tracking Release operations as well, and removing them from the map.
 
+	Mira::Perf::Timer timer(Mira::Perf::Stage::Resources);
 	uint32_t data_hash, hash;
 	hash = data_hash = CalcTexture2DDataHash(pDesc, pInitialData);
 	if (pDesc)
@@ -2314,6 +2318,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture2D(const D3D11_TEXTURE2D_DE
 
 	// Override custom settings?
 	pNewDesc = process_texture_override(hash, pDesc, &newDesc);
+	timer.Stop();
 
 	// Actual creation:
 	LockResourceCreationMode();

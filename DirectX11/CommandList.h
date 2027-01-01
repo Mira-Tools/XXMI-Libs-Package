@@ -18,6 +18,7 @@
 #include "Mira/ScriptClock.h"
 #include "Mira/TextureMemory.h"
 #include "Mira/CommandText.h"
+#include "Mira/ScriptOwner.h"
 
 // Used to prevent typos leading to infinite recursion (or at least overflowing
 // the real stack) due to a section running itself or a circular reference. 64
@@ -136,6 +137,8 @@ public:
 	unsigned pre_executions;
 	unsigned post_executions;
 	unsigned profiling_generation = 0;
+	// Whose line it was made from. NoScript for those made without one:
+	uint32_t script = Mira::parsed_script;
 
 	virtual ~CommandListCommand() {};
 
@@ -219,6 +222,10 @@ public:
 	// For performance metrics:
 	Mira::CommandText ini_section;
 	bool post;
+	// A section that nobody calls, but that the game's draws and frames run. Sections like [Present] are made by
+	// several scripts and have none, unlike their commands:
+	bool entry = false;
+	uint32_t script = Mira::NoScript;
 	LARGE_INTEGER time_spent_inclusive;
 	LARGE_INTEGER time_spent_exclusive;
 	unsigned executions;

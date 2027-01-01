@@ -204,6 +204,10 @@
     <ClCompile Include="Mira\TextureMatches.cpp" />
     <ClCompile Include="Mira\TextureSignature.cpp" />
     <ClCompile Include="Mira\LampShader.cpp" />
+    <ClCompile Include="Mira\Packs.cpp" />
+    <ClCompile Include="Mira\Perf.cpp" />
+    <ClCompile Include="Mira\PerfCommand.cpp" />
+    <ClCompile Include="Mira\PerfWindow.cpp" />
   </ItemGroup>
   <!-- Mira's own modules. Their sources are UTF-8, and names that repeat between them need folders of their own. -->
   <ItemGroup>

@@ -386,7 +386,7 @@ int operate(const fs::path &root)
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
 	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":10,"));
-	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\"]"));
+	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"outline_width\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\",\"perf\"]"));
 
 	// ---- What is there ----
 	REQUIRE(t.read());
@@ -477,6 +477,26 @@ int operate(const fs::path &root)
 	Sleep(200);
 	wait_frames(4);
 	CHECK(t.value(keys + "late") == 0);
+
+	// ---- What it costs ----
+	CHECK(has(t.ask("perf"), "\"frames\":0,") && refused(t.ask("perf show"), "malformed"));
+	wait_frames(20);
+	Sleep(300);
+	wait_frames(2);
+	auto perf = t.ask("perf");
+	CHECK(number_after(perf, "\"frames\":") >= 20 && number_after(perf, "\"median\":") > 0 && has(perf, "\"compare\":{\"state\":\"idle\""));
+	CHECK(number_after(perf, "\"draws\":{\"ms\":") > 0 && std::abs(number_after(perf.substr(perf.find("\"stages\"")), "\"calls\":") - 1) < .2 && number_after(perf, "\"present\":{\"ms\":") > 0);
+	CHECK(has(perf, R"("path":"Mods\\Role\\Paint","ms":)") && has(perf, R"({"path":"Mods\\Role\\Paint\\paint.ini","ms":)") && has(perf, R"({"path":"Core\\check.ini","ms":)"));
+	CHECK(!has(perf.substr(perf.find("\"packs\""), perf.find("\"scripts\"") - perf.find("\"packs\"")), "Core"));
+	CHECK(has(t.ask("perf compare"), "\"state\":\"running\",\"part\":\"shown\""));
+	for (const auto until = GetTickCount64() + 10000; !has(perf = t.ask("perf"), "\"part\":\"hidden\"") && GetTickCount64() < until;)
+		Sleep(20);
+	CHECK(has(perf, "\"hidden\":true,") && has(t.ask("status"), "\"hidden\":true"));
+	perf = t.ask("perf cancel");
+	CHECK(has(perf, "\"hidden\":false,") && has(perf, R"("state":"stopped","part":null,"remaining":0.0,"reason":"cancelled","shown":{"frames":)") && has(t.ask("status"), "\"hidden\":false"));
+	Sleep(5300); // nobody asks
+	wait_frames(2);
+	CHECK(has(t.ask("perf"), "\"frames\":0,"));
 
 	// ---- Hidden ----
 	const std::string paint = "paint.ini\\\\";

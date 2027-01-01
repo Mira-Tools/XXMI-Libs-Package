@@ -92,6 +92,8 @@ inline wchar_t ascii_tolower(wchar_t c);
 bool get_namespaced_section_name_lower(const wstring *section, const wstring *ini_namespace, wstring *ret);
 bool get_section_namespace(const wchar_t *section, wstring *ret);
 bool get_section_path(const wchar_t *section, wstring *ret);
+// By its place among the loaded ones, or Mira::NoScript for a section like [Present] that several add to:
+uint32_t get_section_script(const wchar_t *section);
 // All sections of a kind, with the path of the ini file each is from and the namespace it is in.
 void for_each_ini_section(const wchar_t *prefix, const std::function<void(const wstring &section, const wstring &path, const wstring &ini_namespace, const IniSectionVector &lines)> &visit);
 wstring get_namespaced_var_name_lower(const wstring& low_name, const wstring* ini_namespace);

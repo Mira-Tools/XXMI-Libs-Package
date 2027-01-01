@@ -6,6 +6,9 @@
 #include "KnownCast.h"
 #include "MediaScript.h"
 #include "Options.h"
+#include "Packs.h"
+#include "Perf.h"
+#include "PerfCommand.h"
 #include "Stage.h"
 #include "unreal/Runtime.h"
 
@@ -96,7 +99,7 @@ namespace {
 
 using Control::Error;
 
-constexpr uint32_t None = UINT32_MAX;
+constexpr uint32_t None = NoScript;
 constexpr const wchar_t *Marker = L"mira-menu-only.txt";
 
 struct Script {
@@ -116,9 +119,8 @@ struct KeySection {
 };
 enum class Animated { Track, Curve, Motion };
 struct AnimationSection { std::wstring id; uint32_t script; Animated kind; };
-// Where another file's lines start in a section like [Present]. Kept only for
-// files that chose a namespace, since the lines name that and not the file.
-struct Part { const void *lines; size_t start; uint32_t script; };
+// Where another file's lines start in a section like [Present].
+struct Part { const void *lines; size_t start; uint32_t script; }; // NoScript for d3dx.ini and the saved settings
 
 struct State {
 	Options options;
@@ -127,10 +129,13 @@ struct State {
 
 	std::vector<Script> files;
 	std::unordered_map<uint64_t, uint32_t> by_namespace; // its first file
+	PackFolders folders;
 	std::vector<KeySection> keys;
 	std::vector<AnimationSection> sections;
 	std::vector<Part> parts;
 	size_t moved = 0; // parts already past in Moved()
+	size_t part = 0;  // the next one in Line()
+	uint32_t open = None; // the file whose sections are read
 	std::vector<std::wstring> silent; // folders in lower case, ending in a backslash
 	std::unique_ptr<Animations> animations = std::make_unique<Animations>(), previous;
 	std::vector<std::pair<size_t, SoundTrack>> sounds; // by the track they belong to
@@ -141,6 +146,7 @@ struct State {
 	// keys with their texts are put together over as many frames as it takes,
 	// and only brought up to date for the next request.
 	std::vector<std::string> paths;
+	std::vector<std::string> script_names, pack_names; // by their places, empty outside of the runtime's folder
 	std::vector<CommandListVariable *> variables;
 	std::unordered_map<const CommandListVariable *, uint32_t> variable_index;
 	size_t numbered = 0; // keys whose variables have their index
@@ -150,7 +156,6 @@ struct State {
 
 	const wchar_t *section = nullptr; // where the parser is
 	const void *lines = nullptr;
-	size_t line = 0;
 
 	HackerDevice *device = nullptr;
 	bool fresh = false; // no keys were handled since the scripts were loaded
@@ -230,33 +235,13 @@ uint32_t first_file(const std::wstring &name_space)
 	return found->second;
 }
 
-uint32_t file_of_section(const wchar_t *section)
-{
-	const auto &s = state();
-	std::wstring path, space;
-	if (!get_section_namespace(section, &space) || !get_section_path(section, &path))
-		return None;
-	for (uint32_t i = first_file(space); i != None; i = s.files[i].next)
-		if (s.files[i].path == path)
-			return i;
-	return None;
-}
-
 // Which file the line belongs to that is being parsed, or None.
 uint32_t script_of(const std::wstring *name_space)
 {
 	const auto &s = state();
 	const uint32_t first = name_space && !name_space->empty() ? first_file(*name_space) : None;
-	if (first == None || s.files[first].next == None)
-		return first;
-	// Several files share this namespace.
-	uint32_t script = None;
-	for (const auto &part : s.parts)
-		if (part.lines == s.lines && part.start <= s.line)
-			script = part.script;
-	if (script == None && s.section)
-		script = file_of_section(s.section);
-	return script == None ? first : script;
+	// Several files can share a namespace.
+	return first == None || s.files[first].next == None || parsed_script == None ? first : parsed_script;
 }
 
 // [Key\name\space\Coat] is `keycoat` for clients.
@@ -667,6 +652,18 @@ void read_settings()
 	s.pipe_tried = false;
 }
 
+std::optional<std::string> perf(const Control::Call &call)
+{
+	auto &s = state();
+	if (s.script_names.empty())
+		for (const auto &file : s.files)
+			s.script_names.push_back(ClientPath(file.path));
+	if (s.pack_names.empty())
+		for (const auto &pack : s.folders.packs)
+			s.pack_names.push_back(ClientPath(pack.path));
+	return Perf::Command(call, {s.script_names, s.pack_names, s.generation, hidden, GameInFront, [](bool hide) { engine.hide(hide); }});
+}
+
 // A track or curve, whose variables are those of its file.
 void add_section(const AnimationSection &section)
 {
@@ -736,6 +733,8 @@ void Loading()
 	s.parts.clear();
 	s.silent.clear();
 	s.paths.clear();
+	s.script_names.clear();
+	s.pack_names.clear();
 	s.variables.clear();
 	s.variable_index.clear();
 	s.numbered = 0;
@@ -745,6 +744,8 @@ void Loading()
 	s.warnings = 0;
 	s.section = nullptr;
 	s.lines = nullptr;
+	s.open = None;
+	parsed_script = None;
 	ForgetNativeSounds();
 	// The scripts' operands point into the old tracks until they are gone.
 	s.previous = std::exchange(s.animations, std::make_unique<Animations>());
@@ -754,10 +755,12 @@ void Loading()
 void File(const std::wstring &path, const std::wstring &name_space)
 {
 	// Neither d3dx.ini, which has no name here, nor the saved settings.
+	auto &s = state();
+	s.open = None;
 	if (path.empty() || path == G->user_config)
 		return;
-	auto &s = state();
 	const auto index = uint32_t(s.files.size());
+	s.open = index;
 	auto &file = s.files.emplace_back();
 	file.path = path;
 	if (name_space != path)
@@ -771,31 +774,43 @@ void File(const std::wstring &path, const std::wstring &name_space)
 	}
 }
 
-void Section(const std::wstring &section, const void *lines, size_t count)
+uint32_t Section(const std::wstring &section, const void *lines, size_t count)
 {
 	auto &s = state();
-	const auto script = s.files.empty() ? None : uint32_t(s.files.size() - 1);
-	if (lines && script != None && !s.files[script].name_space.empty())
+	const auto script = s.open;
+	if (lines)
 		s.parts.push_back({lines, count, script});
 	if ((section[0] | 0x20) != L'n')
-		return;
+		return script;
 	const auto starts = [&](const wchar_t *with) { return !fast_wcsnicmp(section.c_str(), with, wcslen(with)); };
 	const auto kind = starts(L"NativeCurve") ? Animated::Curve : starts(L"NativeMotionClock") ? Animated::Motion : Animated::Track;
 	if (kind == Animated::Track && !starts(L"NativeAnimation"))
-		return;
+		return script;
 	std::wstring space;
 	const bool named = get_section_namespace(section.c_str(), &space);
 	s.sections.push_back({section, named ? script : None, kind});
 	if (named && kind == Animated::Track)
 		s.files[script].animated = true;
+	return script;
 }
 
 void Line(const wchar_t *section, const void *lines, size_t index)
 {
 	auto &s = state();
-	s.section = section;
-	s.lines = lines;
-	s.line = index;
+	if (section != s.section || lines != s.lines || !index) {
+		s.section = section;
+		s.lines = lines;
+		parsed_script = get_section_script(section);
+		s.part = lines && parsed_script == None ? 0 : s.parts.size();
+	}
+	for (; s.part < s.parts.size(); ++s.part) {
+		const auto &part = s.parts[s.part];
+		if (part.lines != lines)
+			continue;
+		if (part.start > index)
+			break;
+		parsed_script = part.script;
+	}
 }
 
 void Moved(const void *lines, size_t from, size_t to)
@@ -833,7 +848,7 @@ bool KeysBound(const std::wstring &path)
 void Key(const wchar_t *section, KeyOverrideType type, const std::shared_ptr<KeyOverrideBase> &key)
 {
 	auto &s = state();
-	const auto script = file_of_section(section);
+	const auto script = get_section_script(section);
 	auto &added = s.keys.emplace_back(KeySection{section, script, type, key, KeysBound(script == None ? std::wstring() : s.files[script].path)});
 	if (added.bound) {
 		added.keys = chords(section, L"Key");
@@ -885,6 +900,12 @@ void Loaded()
 	s.previous.reset();
 	s.parts = {};
 	s.sections = {};
+	parsed_script = None;
+	std::vector<std::wstring> paths;
+	for (const auto &file : s.files)
+		paths.push_back(file.path);
+	s.folders = PackFolders::Of(paths);
+	Perf::SetScripts(s.folders.owners, uint32_t(s.folders.packs.size()));
 	if (!s.options.reload_key.empty())
 		register_key(L"reload_key", s.options.reload_key, std::make_shared<ReloadKey>());
 	bind_mods_key();
@@ -915,11 +936,16 @@ void FrameBegin(HackerDevice *device)
 	if (!host.ready())
 		return;
 	s.animations->observe(host.frame());
+	if (Perf::active)
+		if (const auto hide = Perf::Frame(hidden, s.generation, GameInFront, [](const std::string &line) { engine.log(line); }))
+			engine.hide(*hide);
 	if (s.service.running() != s.options.control_pipe && !std::exchange(s.pipe_tried, true)) {
 		if (s.options.control_pipe) {
 			for (const char *name : {"animation", "binds", "menu_only", "mods_key", "set"})
 				Control::add_feature(name);
 			Control::RegisterCommands();
+			Control::add_command("perf", perf);
+			Control::add_feature("perf");
 			s.service.start(engine, host.version);
 		} else {
 			s.service.stop();

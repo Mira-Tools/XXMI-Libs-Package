@@ -29,6 +29,7 @@
 #include "Mira/MediaScript.h"
 #include "Mira/ShaderCompiles.h"
 #include "Mira/KnownCast.h"
+#include "Mira/Perf.h"
 
 #include <D3DCompiler.h>
 
@@ -271,6 +272,23 @@ static void before_viewports_change(CommandListState *state)
 	saved->have_viewports = true;
 }
 
+// The same while a tool has every Mod and script timed. Apart, as what it keeps to be unwound would cost each list otherwise.
+static __declspec(noinline) void run_timed(CommandList *command_list, CommandListState *state)
+{
+	command_list_profiling_state profiling_state;
+	Mira::Perf::Turn turn(command_list->script, command_list->entry);
+
+	profile_command_list_start(command_list, state, &profiling_state);
+	for (auto i = command_list->commands.begin(); i < command_list->commands.end() && !state->aborted; i++) {
+		if (command_list->entry)
+			turn.Change((*i)->script);
+		profile_command_list_cmd_start(i->get(), &profiling_state);
+		(*i)->run(state);
+		profile_command_list_cmd_end(i->get(), state, &profiling_state);
+	}
+	profile_command_list_end(command_list, state, &profiling_state);
+}
+
 static void _RunCommandList(CommandList *command_list, CommandListState *state, bool recursive=true)
 {
 	CommandList::Commands::iterator i;
@@ -291,7 +309,9 @@ static void _RunCommandList(CommandList *command_list, CommandListState *state, 
 		state->recursion++;
 	}
 
-	if (Profiling::mode == Profiling::Mode::NONE) {
+	if (Mira::Perf::Sampling()) [[unlikely]] {
+		run_timed(command_list, state);
+	} else if (Profiling::mode == Profiling::Mode::NONE) {
 		for (i = command_list->commands.begin(); i < command_list->commands.end() && !state->aborted; i++)
 			(*i)->run(state);
 	} else {
@@ -1903,6 +1923,8 @@ void DrawCommand::run(CommandListState *state)
 	flush_slot_cache(state);
 
 	Profiling::injected_draw_calls++;
+	if (Mira::Perf::Sampling()) [[unlikely]]
+		Mira::Perf::Issued(type == DrawCommandType::DISPATCH || type == DrawCommandType::DISPATCH_INDIRECT);
 
 	switch (type) {
 		case DrawCommandType::DRAW:
@@ -14951,6 +14973,7 @@ static std::shared_ptr<ResourceCopyOperation> fold_conditional_slot_chain(const 
 	if (chain_may_keep_binding(folded->branches))
 		folded->options |= ResourceCopyOptions::UNLESS_NULL;
 	folded->ini_line = if_cmd->ini_line;
+	folded->script = if_cmd->script;
 	folded->source_if = if_cmd;
 
 	return folded;
@@ -15066,10 +15089,13 @@ void merge_shader_resource_batches(CommandList *command_list)
 	// Ends the current run: a lone operation goes through unchanged, two or
 	// more are handed to emit_slot_batches.
 	auto flush = [&]() {
+		size_t before = out.size();
 		if (run.size() == 1)
 			out.push_back(unbatched(run[0]));
 		else if (run.size() > 1)
 			emit_slot_batches(run, run_direction, out);
+		for (; before < out.size(); before++)
+			out[before]->script = run[0]->script;
 		run.clear();
 	};
 
@@ -15101,7 +15127,8 @@ void merge_shader_resource_batches(CommandList *command_list)
 		}
 
 		wchar_t stage = op->BatchTarget(direction).shader_type;
-		if (!run.empty() && (direction != run_direction || stage != run_stage))
+		// Nor does one span two scripts, as either can be switched off:
+		if (!run.empty() && (direction != run_direction || stage != run_stage || op->script != run[0]->script))
 			flush();
 
 		run_direction = direction;

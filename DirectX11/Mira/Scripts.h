@@ -6,6 +6,7 @@
 // engine at that moment.
 
 #include "ScriptClock.h"
+#include "ScriptOwner.h"
 
 #include <memory>
 #include <string>
@@ -35,8 +36,10 @@ void Loading();
 void File(const std::wstring &path, const std::wstring &name_space);
 // A section header. For one like [Present] that several files add to, `lines`
 // stands for its lines, of which there are already `count`, else it is null.
-void Section(const std::wstring &section, const void *lines, size_t count);
-// Where the expressions come from that are parsed next.
+// Returns the script it is in.
+uint32_t Section(const std::wstring &section, const void *lines, size_t count);
+// Where the commands and expressions come from that are parsed next, also in
+// `parsed_script`.
 void Line(const wchar_t *section, const void *lines, size_t index);
 // A line of a section is about to move up. Called for every line in order.
 void Moved(const void *lines, size_t from, size_t to);
