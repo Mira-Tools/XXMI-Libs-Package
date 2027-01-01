@@ -61,8 +61,43 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `faces` | `on` | Expressions, see below. |
 | `fade` | `0.4` | Seconds to blend in and out. |
 | `camera_distance`, `camera_height`, `camera_fov` | `1`, `0`, `0` | A factor, metres and degrees on top of the camera. |
+| `place_...`, `place`, `place1` to `place8` | none | See the next section. |
 
 Two parts of one work are placed around the first dancer. With `squad` everyone keeps their place.
+
+### Placing the dancers
+
+While a performance plays, the whole stage and each dancer can be put elsewhere and turned:
+
+```ini
+[stage]
+place_next=F8
+place_left=NUMPAD4
+place_right=NUMPAD6
+place_forward=NUMPAD8
+place_back=NUMPAD5
+place_up=NUMPAD9
+place_down=NUMPAD3
+place_turn_left=NUMPAD7
+place_turn_right=NUMPAD1
+place_reset=NUMPAD0
+place=0.000,0.000,1.500,180.0
+place2=-0.400,0.000,0.000,0.0
+```
+
+- `place_next` chooses what the other keys move: first the stage, then one dancer after another. The log names the
+  choice. Held keys move by 1 m and turn by 90 degrees a second, and up or down by 0.3 m. `place_reset` takes the choice
+  back to where it was.
+- `place` belongs to the stage and `place1` to `place8` to the dancers by number, the leading one first. The numbers are
+  metres to the right, up and forward, then degrees to the right, as the leading character faces when the performance
+  starts. A dancer's own place is counted on the moved stage. The reach is 5 m, 2 m up or down.
+- The camera of the performance follows the stage, not a single dancer.
+- A second after the last change the places are written to `mira-stage.ini`. The rest of the file keeps its text. They
+  hold for every performance until they are reset. Without a file one is made in which the module is off, so nothing else
+  changes.
+- Only the picture moves. The game still has the character where it stood, with its bounds, light and effects. A dancer
+  who is far from there disappears at the edge of the screen sooner. Nothing tells this module where the ground is:
+  on a slope use `place_up` and `place_down`.
 
 ## Limits
 
@@ -139,11 +174,13 @@ returns the fields of the reply or the name of an error. It is safe from any thr
 | `option <name> <value>` | One of the settings above until F10, except keys, `folder` and `enabled`. |
 | `cast`, `lead <actor>`, `lead next`, `lead auto` | Who is on screen and what is known about them, and who takes the first part. |
 | `faces`, `face <key> <number> <weight>`, `face off` | See above. |
+| `place <dancer> <right> <up> <forward> <turn>`, `place <dancer> reset` | Puts the stage, which is 0, or a dancer elsewhere, as the settings of that name do. |
 | `on`, `off` | Switches the module without a file. |
 
 ```json
 {"protocol":1,"id":"m","ok":true,"enabled":true,"library":2,"phase":"playing","current":0,"time":12.40,"length":184.33,
  "loop":false,"dancing":1,"tables":51230,"draws":120450,"swaps":9880,"meshes":14,"rigs":2,"refused":3,"problem":null,
+ "places":[{"dancer":2,"x":-0.400,"y":0.000,"z":0.000,"turn":0.0}],
  "sets":[{"index":0,"id":"My dance","name":"My dance","dancers":1,"camera":true,"music":true}]}
 ```
 

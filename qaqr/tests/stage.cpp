@@ -346,6 +346,50 @@ int main() {
     CHECK(ask("play 99 0")=="error stale" && ask("play x 0")=="error malformed" && ask("play 1")=="error malformed" && ask("dance")=="error malformed" &&
           ask("play "+current+" 7")=="error not_found");
     CHECK(ask("option cloth stable").empty() && ask("option cloth silk")=="error range" && ask("seek nan")=="error malformed" && ask("lead auto").empty() && ask("loop off").empty());
+
+    // The stage and its dancers, moved by a tool.
+    const auto at=[&](const Actor &p,const char *name) {
+        const int j=p.who->find(name);
+        for (size_t s=0;s<p.who->tables.size();++s) {
+            const auto &t=p.who->tables[s];
+            if (const auto it=std::find(t.begin(),t.end(),j);it!=t.end() && p.now[s].size())
+                return p.at+rig::transform(rig::load(p.now[s].data()+size_t(it-t.begin())*12),p.who->joints[size_t(j)].at);
+        }
+        CHECK(!"shown by its tables");
+        return Vec3{};
+    };
+    const auto close=[](Vec3 p,Vec3 q,float e) {return math::distance(p,q)<e;};
+    const auto begin=[&](const char *set) {
+        CHECK(director.play(set) && game.until([&] {return director.status().phase==stage::Status::Playing;},600));
+        game.run(40);
+    };
+    director.option("stop_on_move","off");
+    other.shown=false;
+    begin("1 Solo");
+    director.pause(true);
+    game.run(5);
+    const auto &star=game.dancing(a)?a:copy;
+    const auto right=star.who->right,front=star.who->front,hips=at(star,"Pelvis")-star.at;
+    CHECK(ask("place 1 0 0 0.5 0").empty());
+    game.run(30);
+    CHECK(close(at(star,"Pelvis"),star.at+hips+front*50,.5f));
+    // A dancer's own place is counted on the moved stage, and the camera goes along with that.
+    CHECK(ask("place 0 1 0 0 90").empty());
+    game.run(60);
+    CHECK(close(at(star,"Pelvis"),star.at+right*150+right*dot(hips,front)-front*dot(hips,right)+Vec3{0,0,hips.z},.5f));
+    CHECK(close(director.view().origin,star.at+right*100,.1f) && dot(director.view().ahead,right)>.999f);
+    CHECK(ask("place 1 9 0 0 0")=="error range" && ask("place 20 0 0 0 0")=="error range" && ask("place 1 0 0")=="error malformed" && ask("place 1 a 0 0 0")=="error malformed");
+    CHECK(ask("status").find("\"places\":[{\"dancer\":0,\"x\":1.000,\"y\":0.000,\"z\":0.000,\"turn\":90.0},{\"dancer\":1,")!=std::string::npos);
+    Sleep(1100);
+    const auto file=[&] {std::ifstream in(folder/"mira-stage.ini",std::ios::binary);return std::string(std::istreambuf_iterator<char>(in),{});};
+    CHECK(game.until([&] {return file().find("place1=0.000,0.000,0.500,0.0")!=std::string::npos;},200));
+    CHECK(file().starts_with("[stage]\r\nenabled=on\r\nfade=0.1\r\n") && stage::parse_settings(file(),nullptr).places[0]==(motion::Spot{1,0,0,90}));
+    CHECK(ask("place 0 reset").empty() && ask("place 1 reset").empty());
+    game.run(60);
+    CHECK(close(at(star,"Pelvis"),star.at+hips,.5f));
+    director.stop();
+    game.run(30);
+
     CHECK(ask("off").empty());
     CHECK(!director.on());
 
@@ -433,6 +477,16 @@ int main() {
 
     // Settings.
     const auto key=[](std::string_view s) {return s=="F7"?118:s=="F8"?119:0;};
+    // Saving replaces only the places and keeps the rest to the letter.
+    stage::Places places{};
+    places[0]={1,0,-.5f,45};
+    places[2]={0,.125f,0,0};
+    CHECK(stage::parse_settings(stage::with_places("",places),nullptr).places==places);
+    const std::string mine="; mine\n[stage]\n# keys\nplay = F7\n place = 1,1,1,1\nplace4=1,0,0,0\nfolder=Dances";
+    const auto saved=stage::with_places(mine,places);
+    CHECK(saved=="; mine\n[stage]\n# keys\nplay = F7\nplace=1.000,0.000,-0.500,45.0\nfolder=Dances\nplace2=0.000,0.125,0.000,0.0\n");
+    CHECK(stage::with_places(saved,places)==saved && stage::with_places(saved,{})=="; mine\n[stage]\n# keys\nplay = F7\nfolder=Dances\n");
+    for (const char *bad:{"place=1,2","place=6,0,0,0","place0=0,0,0,0","place9=0,0,0,0","place=,0,0,0"}) CHECK(!stage::parse_settings("[stage]\n"+std::string(bad)+"\n",key).valid);
     CHECK(stage::parse_settings("[stage]\nplay=F7\npause=F8\ncloth=frozen\nvolume=0.3\n",key).valid);
     CHECK(!stage::parse_settings("[stage]\nplay=F7\npause=F7\n",key).valid && !stage::parse_settings("[stage]\nfolder=..\n",key).valid &&
           !stage::parse_settings("[stage]\nloud=1\n",key).valid && !stage::parse_settings("",key).valid);

@@ -14,6 +14,9 @@ constexpr double castPatience=60;   // seconds a request waits for a character t
 constexpr double losePatience=4;    // seconds a performance goes on with nobody on screen
 constexpr double handOver=1;        // seconds before somebody else takes over
 constexpr float walked=30;          // centimetres the character may move before the dance ends
+constexpr float placeSpeed=1,placeLift=.3f,placeTurn=90; // metres and degrees per second of a held key
+constexpr float farthest=5;         // metres from where the game has the character, whose bounds and light stay there
+constexpr double saveDelay=1;       // seconds that places rest before they are saved
 std::string number(double v,const char *format="%.2f") {
     char t[48];
     snprintf(t,sizeof t,format,std::isfinite(v)?v:0.);
@@ -26,6 +29,21 @@ template<class T> bool parse(std::string_view text,T &v) {
 float smooth(float t) {t=std::clamp(t,0.f,1.f);return t*t*(3-2*t);}
 Vec3 row(const float (&world)[16],int r) {return {world[4*r],world[4*r+1],world[4*r+2]};}
 Vec3 unit(Vec3 v) {const float l=std::sqrt(dot(v,v));return l>1e-6f?v*(1/l):Vec3{};}
+Quat inverse(Quat q) {return {-q.x,-q.y,-q.z,q.w};}
+// Where a character stands. Its own space is the one of the motion library: metres, X right, Y up, Z ahead.
+struct Footing {
+    Vec3 at{},right{},up{},ahead{};
+    float size=1;
+    Footing(const Cast::Actor &a,const rig::Rig &rig):at(row(a.world,3)) {
+        const auto turn=[&](Vec3 v) {return row(a.world,0)*v.x+row(a.world,1)*v.y+row(a.world,2)*v.z;};
+        right=unit(turn(rig.side()));
+        up=unit(turn({0,0,1}));
+        ahead=unit(turn(rig.front()));
+        size=std::max(std::sqrt(dot(row(a.world,0),row(a.world,0))),1e-3f);
+    }
+    Vec3 way(Vec3 world) const {return {dot(world,right),dot(world,up),dot(world,ahead)};}
+    Vec3 inside(Vec3 world) const {return way(world-at)*(.01f/size);}
+};
 }
 
 std::string json_string(std::string_view s) {
@@ -65,6 +83,12 @@ void Director::reload() {
     auto next=read_settings(folder,active,keyOf);
     if (!next.valid) log("Stage: mira-stage.ini is not understood, the previous settings stay");
     active=next;
+    if (next.present) {
+        std::lock_guard lock(guard);
+        // What was not saved yet counts for more than the file.
+        if (placesSaved) places=next.places;
+        ++placeRevision;
+    }
     // A tool may have switched the stage on without a file.
     if (next.present) switchedOn=next.enabled;
     if (!on()) {if (show) finish("switched off");}
@@ -115,7 +139,7 @@ void Director::finish(const char *why) {
     for (const auto &d:dancers) people.release(d.actor);
     dancers.clear();
     people.watch(0);
-    shown={};
+    shown=floor={};
     ending=false;
     log(std::string("Stage: ended, ")+why);
     std::lock_guard lock(guard);
@@ -131,7 +155,7 @@ void Director::end(const char *why,float seconds) {
 }
 
 // The world place of the stage. It stays level, wherever the character stands.
-void Director::place(const Cast::Actor &lead) {
+void Director::stand(const Cast::Actor &lead) {
     const auto rig=people.shape(lead.id);
     if (!rig || !lead.placed || placed) return;
     const auto turn=[&](Vec3 v) {return row(lead.world,0)*v.x+row(lead.world,1)*v.y+row(lead.world,2)*v.z;};
@@ -144,10 +168,20 @@ void Director::place(const Cast::Actor &lead) {
     shown.ahead=unit(ahead);
     shown.right=cross(shown.above,shown.ahead); // left-handed
     shown.placed=true;
+    floor=shown;
+}
+int Director::free_number() const {
+    int n=1;
+    while (std::any_of(dancers.begin(),dancers.end(),[&](const Dancer &d) {return d.number==n;})) ++n;
+    return std::min(n,int(motion::maxCast));
 }
 bool Director::take(uint32_t actor,size_t part,std::string &why) {
     if (!people.engage(actor,show->skeleton,why)) return false;
-    dancers.push_back({actor,part});
+    Dancer d;
+    d.actor=actor;
+    d.part=part;
+    d.number=free_number();
+    dancers.push_back(std::move(d));
     return true;
 }
 // Fills the parts with who is on screen. Runs again when somebody leaves, so a performance goes on after the player
@@ -182,7 +216,7 @@ void Director::recast() {
         shown.across=shown.up=shown.along=shape->bones[size_t(shape->find(rig::role::head))].joint.z/headUnits;
         // The stage has the measure of the steps, the picture that of the height.
         if (const auto *d=people.dancer(lead->id)) shown.across=d->unit();
-        place(*lead);
+        stand(*lead);
     }
     if (alone) return;
     const bool shared=show->dancers.size()==1 && active.squad;
@@ -204,7 +238,8 @@ bool Director::begin() {
     if (show) finish("replaced");
     show=next;
     placed=false;
-    shown={};
+    shown=floor={};
+    center={};
     leading.reset();
     leadDetail=0;
     chosen=picked;
@@ -278,7 +313,7 @@ void Director::advance(double seconds) {
         } else searching=0;
     }
     if (Cast::Actor a;!dancers.empty() && dancers[0].part==0 && people.where(dancers[0].actor,a)) {
-        if (!placed) place(a);
+        if (!placed) stand(a);
         else if (active.stopOnMove && math::distance(row(a.world,3),startedAt)>walked) end("the character moved",active.fade);
     }
     if (paused!=held) {held=paused;music->pause(held);}
@@ -303,22 +338,91 @@ void Director::advance(double seconds) {
     shown.widen=active.cameraFov;
     if (show->camera) shown.sample=motion::sample(*show->camera,at);
     for (size_t i=0;i<poses.size();++i) show->dancers[i].solver->evaluate(at,poses[i]);
+    arrange(step);
+    for (auto &d:dancers) if (auto *who=people.dancer(d.actor)) who->step(poses[d.part],d.stage,smooth(weight),active.cloth,active.legs,step,jumped);
+    jumped=false;
+}
+
+// Where everyone dances in this frame.
+void Director::arrange(float seconds) {
+    const auto goal=motion::moved(motion::Place{},spots[0]);
+    motion::approach(center,goal,seconds);
+    if (placed) {
+        const auto world=[&](Vec3 v) {return floor.right*v.x+floor.above*v.y+floor.ahead*v.z;};
+        shown.origin=floor.origin+world(center.position)*100;
+        shown.ahead=world(rotate(center.rotation,{0,0,1}));
+        shown.right=world(rotate(center.rotation,{1,0,0}));
+    }
     for (auto &d:dancers) {
         auto *who=people.dancer(d.actor);
         if (!who) continue;
-        // The parts of one work are choreographed around the place of the first dancer.
-        if (Cast::Actor a;d.part && !d.formed && placed && people.where(d.actor,a)) {
-            const auto &rig=who->shape();
-            const auto x=row(a.world,0),y=row(a.world,1),z=row(a.world,2),offset=shown.origin-row(a.world,3);
-            const float size=1/std::max(dot(x,x),1e-6f);
-            const Vec3 local{dot(offset,x)*size,dot(offset,y)*size,dot(offset,z)*size},ahead{dot(shown.ahead,x),dot(shown.ahead,y),dot(shown.ahead,z)};
-            d.stage.position={dot(local,rig.side())*.01f,local.z*.01f,dot(local,rig.front())*.01f};
-            d.stage.rotation=math::axis_angle({0,1,0},std::atan2(dot(ahead,rig.side()),dot(ahead,rig.front()))*180/math::pi);
+        // The parts of one work are choreographed around the place of the first dancer. Who shares a solo dances where
+        // it stands.
+        if (Cast::Actor a;d.number>1 && !d.formed && placed && people.where(d.actor,a)) {
+            const Footing foot(a,who->shape());
+            const auto ahead=foot.way(floor.ahead);
+            d.own.position=foot.inside(floor.origin);
+            d.own.rotation=math::axis_angle({0,1,0},std::atan2(ahead.x,ahead.z)*180/math::pi);
+            if (!d.part) d.base={rotate(inverse(d.own.rotation),d.own.position)*-1,inverse(d.own.rotation)};
             d.formed=true;
+            d.settled=false;
         }
-        who->step(poses[d.part],d.stage,smooth(weight),active.cloth,active.legs,step,jumped);
+        auto to=motion::moved(d.base,{},goal,spots[size_t(d.number)]);
+        const auto way=to.position-d.base.position;
+        if (const float away=std::sqrt(dot(way,way));away>farthest) to.position=d.base.position+way*(farthest/away);
+        if (d.settled) motion::approach(d.now,to,seconds);
+        else d.now=to;
+        d.settled=true;
+        d.stage={d.own.position+rotate(d.own.rotation,d.now.position),math::normalize(d.own.rotation*d.now.rotation)};
     }
-    jumped=false;
+}
+
+bool Director::place(uint32_t who,const motion::Spot &spot) {
+    // Half a turn has two signs, so the angle is only checked for its size.
+    const auto next=motion::within(spot);
+    if (who>=places.size() || next.x!=spot.x || next.y!=spot.y || next.z!=spot.z || !(std::abs(spot.turn)<=360)) return false;
+    std::lock_guard lock(guard);
+    if (places[who]==next) return true;
+    places[who]=next;
+    placesSaved=false;
+    placesChanged=std::chrono::steady_clock::now();
+    ++placeRevision;
+    return true;
+}
+// Held keys move whoever is selected, while there is someone to see.
+void Director::shift(unsigned held,unsigned pressed,float seconds) {
+    constexpr unsigned all=(1u<<KeyCount)-(1u<<PlaceNext);
+    if (!(held&all) || !show) return;
+    if (pressed&1u<<PlaceNext) {
+        int next=0;
+        for (const auto &d:dancers) if (d.number>selected && (!next || d.number<next)) next=d.number;
+        selected=next;
+        log("Stage: the place keys move "+(selected?"dancer "+std::to_string(selected):std::string("the stage")));
+    }
+    auto spot=spots[size_t(selected)];
+    const auto way=[&](Key more,Key less) {return float((held>>more)&1)-float((held>>less)&1);};
+    if (pressed&1u<<PlaceReset) spot={};
+    spot.x+=way(PlaceRight,PlaceLeft)*placeSpeed*seconds;
+    spot.y+=way(PlaceUp,PlaceDown)*placeLift*seconds;
+    spot.z+=way(PlaceForward,PlaceBack)*placeSpeed*seconds;
+    spot.turn+=way(PlaceTurnRight,PlaceTurnLeft)*placeTurn*seconds;
+    place(uint32_t(selected),motion::within(spot));
+}
+// Takes over the places and saves them once they rest.
+void Director::keep() {
+    const uint32_t revision=placeRevision;
+    std::lock_guard lock(guard);
+    if (revision!=arranged) {
+        spots=places;
+        arranged=revision;
+    }
+    if (placesSaved || std::chrono::steady_clock::now()-placesChanged<std::chrono::duration<double>(saveDelay)) return;
+    placesSaved=true;
+    worker.post([this,wanted=places] {
+        const bool saved=save_places(folder,wanted,keyOf);
+        std::lock_guard held(guard);
+        notes.push_back(saved?"Stage: places saved":"Stage: the places could not be saved in mira-stage.ini");
+    });
 }
 
 void Director::obey() {
@@ -363,11 +467,12 @@ void Director::obey() {
         jumped=true;
     }
 }
-void Director::shortcuts(bool focused) {
+void Director::shortcuts(bool focused,double seconds) {
     unsigned now{};
     if (focused) for (unsigned k=0;k<KeyCount;++k) if (active.keys[k] && (GetAsyncKeyState(active.keys[k])&0x8000)) now|=1u<<k;
     const unsigned pressed=now&~keys;
     keys=now;
+    shift(now,pressed,float(std::min(seconds,.1)));
     if (!pressed) return;
     int32_t current,count;
     {
@@ -388,8 +493,9 @@ void Director::tick(double seconds,bool focused) {
         if (show) finish("switched off");
         return;
     }
-    shortcuts(focused);
+    shortcuts(focused,seconds);
     obey();
+    keep();
     people.frame();
     if (watched>=0 && (watched+=seconds)>60) {
         watched=-1;
@@ -502,11 +608,24 @@ Reply Director::command(std::span<const std::string> words) {
         const auto list=library(g);
         const auto s=status();
         constexpr const char *phases[]={"idle","loading","waiting","playing","paused"};
+        Places moved;
+        {
+            std::lock_guard lock(guard);
+            moved=places;
+        }
         std::string out="\"enabled\":"+std::string(on()?"true":"false")+",\"library\":"+std::to_string(g)+",\"phase\":\""+phases[s.phase]+"\",\"current\":"+
             std::to_string(s.current)+",\"time\":"+number(s.time)+",\"length\":"+number(s.length)+",\"loop\":"+(s.loop?"true":"false")+",\"dancing\":"+
             std::to_string(s.dancers)+",\"tables\":"+std::to_string(s.totals.tables)+",\"draws\":"+std::to_string(s.totals.draws)+",\"swaps\":"+std::to_string(s.totals.swaps)+
             ",\"meshes\":"+std::to_string(s.totals.meshes)+",\"rigs\":"+std::to_string(s.totals.rigs)+",\"refused\":"+std::to_string(s.totals.refused)+
             ",\"problem\":"+(s.problem.empty()?"null":json_string(s.problem));
+        // The stage is 0. Only what somebody moved is listed.
+        out+=",\"places\":[";
+        bool first=true;
+        for (size_t i=0;i<moved.size();++i) if (const auto &p=moved[i];!(p==motion::Spot{})) {
+            out+=(first?"":",")+("{\"dancer\":"+std::to_string(i))+",\"x\":"+number(p.x,"%.3f")+",\"y\":"+number(p.y,"%.3f")+",\"z\":"+number(p.z,"%.3f")+",\"turn\":"+number(p.turn,"%.1f")+"}";
+            first=false;
+        }
+        out+="]";
         if (words.empty()) {
             out+=",\"sets\":[";
             for (size_t i=0;i<list.size();++i) out+=(i?",":"")+("{\"index\":"+std::to_string(i))+",\"id\":"+json_string(list[i].id)+",\"name\":"+json_string(list[i].name)+
@@ -555,6 +674,14 @@ Reply Director::command(std::span<const std::string> words) {
         else if (words[1]!="auto" && !parse(words[1],v)) return wrong("malformed");
         lead(v);
         return {};
+    }
+    if (words[0]=="place") {
+        // Right, up, forward and the turn, or back to where it was.
+        uint32_t who{};
+        motion::Spot to;
+        if (words.size()<3 || !parse(words[1],who) || !(words.size()==3?words[2]=="reset":words.size()==6 && parse(words[2],to.x) &&
+            parse(words[3],to.y) && parse(words[4],to.z) && parse(words[5],to.turn))) return wrong("malformed");
+        return place(who,to)?Reply{}:wrong("range");
     }
     if (is("option",2)) return option(words[1],words[2])?Reply{}:wrong("range");
     if (is("on",0)) {

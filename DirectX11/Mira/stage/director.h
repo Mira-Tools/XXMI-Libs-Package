@@ -13,6 +13,7 @@
 
 // The library, the clock and who dances what. Knows no graphics API.
 namespace mira::stage {
+using math::Quat;
 using math::Vec3;
 struct Listed {std::string id,name;uint32_t dancers{};bool camera{},music{};};
 struct Status {
@@ -81,6 +82,8 @@ public:
     void lead(uint32_t actor);          // 0 picks by itself, ~0 the next one
     // The words of a request after `motion`. See qaqr/docs/motion.md.
     Reply command(std::span<const std::string> words);
+    // Puts the stage, which is 0, or a dancer by number elsewhere. False when that is out of reach.
+    bool place(uint32_t who,const motion::Spot &spot);
 private:
     struct Order {
         std::shared_ptr<const motion::Performance> start;
@@ -91,7 +94,16 @@ private:
         std::optional<uint32_t> lead;
         std::vector<std::pair<std::string,std::string>> options;
     };
-    struct Dancer {uint32_t actor{};size_t part{};motion::Transform stage{};bool formed{};};
+    struct Dancer {
+        uint32_t actor{};
+        size_t part{};
+        int number{};               // from 1, as places count them
+        motion::Transform stage{};  // the performance in the character's own space
+        // From the lead's space into its own, and where it would dance in the lead's if nobody moved it.
+        motion::Transform own{};
+        motion::Place base{},now{};
+        bool formed{},settled{};
+    };
     std::filesystem::path folder;
     int (*keyOf)(std::string_view);
     std::function<void(const std::string &)> log;
@@ -119,6 +131,11 @@ private:
     bool placed{};
     Vec3 startedAt{};
     View shown;
+    View floor;                                 // the place and the axes of the stage before anybody moved it
+    motion::Place center;                       // the moved stage in the space of the lead, in metres
+    Places spots{};
+    uint32_t arranged{};
+    int selected{};                             // whom the keys move
     uint32_t published{};
 
     // Shared under guard.
@@ -130,21 +147,28 @@ private:
     View viewed;
     std::vector<Cast::Actor> seen;
     std::vector<std::string> notes;
-    std::atomic<uint32_t> ticket{};
+    Places places{};                            // keys and tools change it, the file keeps it
+    bool placesSaved=true;
+    std::chrono::steady_clock::time_point placesChanged{};
+    std::atomic<uint32_t> ticket{},placeRevision{};
 
     void scan();
     void obey();
-    void shortcuts(bool focused);
+    void shortcuts(bool focused,double seconds);
+    void shift(unsigned held,unsigned pressed,float seconds);
+    void keep();
     bool begin();
     void recast();
     bool take(uint32_t actor,size_t part,std::string &why);
     void end(const char *why,float seconds);
     void finish(const char *why);
     void advance(double seconds);
+    void arrange(float seconds);
+    int free_number() const;
     double listen(double &seconds);
     void cue();
     void publish();
     void problem(std::string text);
-    void place(const Cast::Actor &lead);
+    void stand(const Cast::Actor &lead);
 };
 }
