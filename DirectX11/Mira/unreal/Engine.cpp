@@ -524,8 +524,17 @@ bool UeEngine::PutFlag(void *object, std::string_view path, bool value)
 
 void *UeEngine::GetObject(void *object, std::string_view path)
 {
-	void *out = nullptr;
-	return Get(object, path, out) && IsAlive(out) ? out : nullptr;
+	if (!IsReady() || !IsAlive(object))
+		return nullptr;
+	const auto *member = bridge_.FindMember(bridge_.ClassOf(object), path);
+	if (!member || member->size < int32_t(sizeof(void *)))
+		return nullptr;
+	if (member->weak) {
+		struct { int32_t index, serial; } weak{};
+		return bridge_.memory.Get(object, member->offset, weak) ? bridge_.ResolveWeak(weak.index, weak.serial) : nullptr;
+	}
+	void *const out = bridge_.memory.At<void *>(object, member->offset);
+	return IsAlive(out) ? out : nullptr;
 }
 
 std::vector<void *> UeEngine::GetObjects(void *object, std::string_view path)

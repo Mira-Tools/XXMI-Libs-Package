@@ -7,11 +7,10 @@
 namespace Mira::Unreal {
 namespace {
 
-constexpr uint64_t LookAgainMs = 5000;
+constexpr uint64_t LookAgainMs = 5000, LookAgainLatestMs = 80000;
 constexpr int32_t SmallTable = 20000, MostObjects = 8'000'000; // what is searched at once, and what a count can be
 constexpr int Batch = 64;                                      // objects between two looks at the clock
 constexpr size_t MostWanted = 256;
-constexpr int CallFaults = 3;                                  // after these nothing is called any more
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; }
 
@@ -388,6 +387,8 @@ void Bridge::End(Wanted &wanted)
 {
 	wanted.left = 0;
 	wanted.ended_ms = GetTickCount64();
+	// What was not there so often is hardly there the next time. Another map begins anew.
+	wanted.rest_ms = std::min(std::max(wanted.rest_ms * 2, LookAgainMs), LookAgainLatestMs);
 	wanted.classes.clear();
 	--searching_;
 }
@@ -490,7 +491,7 @@ void *Bridge::Look(Wanted::Kind kind, std::string_view name, std::string_view pa
 	if (it->left <= 0) {
 		if (void *const found = ResolveWeak(it->found))
 			return found;
-		if (it->ended_ms && GetTickCount64() - it->ended_ms < LookAgainMs)
+		if (it->ended_ms && GetTickCount64() - it->ended_ms < it->rest_ms)
 			return nullptr;
 		it->found = {};
 		it->left = count;
@@ -575,8 +576,8 @@ void Bridge::ForgetMap()
 {
 	functions_.clear();
 	members_.clear();
-	for (auto it = wanted_.begin(); it != wanted_.end();)
-		it = it->left <= 0 && it->kind != Wanted::Types ? wanted_.erase(it) : std::next(it);
+	type_classes_.clear();
+	std::erase_if(wanted_, [](const Wanted &w) { return w.left <= 0; });
 }
 
 // ---- Members
@@ -736,6 +737,7 @@ const Bridge::Member *Bridge::FindMember(const void *cls, std::string_view path)
 			member.field = found.field;
 			member.offset += found.offset;
 			member.size = found.size * found.dim;
+			member.weak = found.kind == "WeakObjectProperty";
 			if (!found.field || dot == wanted.size())
 				break;
 			owner = found.kind == "StructProperty" ? Pointer(found.field, layout_.property_struct) : nullptr;
@@ -753,25 +755,26 @@ bool Bridge::Write(void *to, const void *from, size_t size) { return tier_ == Ti
 
 bool Bridge::Invoke(void *object, const ReflectedFunction &function, void *params)
 {
-	if (tier_ != Tier::Full || function.faults >= 2 || function.flags & FUNC_Net || !IsAlive(object) || ResolveWeak(function.weak) != function.object)
+	if (tier_ != Tier::Full || CallsEnded() || function.faults >= 2 || function.flags & FUNC_Net || !IsAlive(object) || ResolveWeak(function.weak) != function.object)
 		return false;
 	void *const *const table = memory.At<void *const *>(object);
 	void *const event = memory.At<void *>(table ? table + layout_.process_event : nullptr);
 	if (!event || !memory.Executable(event, 1))
 		return false;
+	const Deadline brief(200);
 	const DWORD code = call_guarded(reinterpret_cast<ProcessEventFn>(event), object, function.object, params);
-	// The call may have freed or moved anything.
-	memory.Renew();
+	// One that took a while may have freed anything. After a small one the pages are as they were, and asking about them
+	// again would take longer than the call.
+	if (code || brief.Over())
+		memory.Renew();
 	if (!code)
 		return true;
 	++function.faults;
 	char text[32];
 	snprintf(text, sizeof(text), " exception=%08lx", code);
 	Log("Game layer: " + function.name + " failed" + text + (function.faults >= 2 ? ", it is not called again" : ""));
-	if (++call_faults_ >= CallFaults) {
-		Limit(Tier::Read);
-		Log("Game layer: too many calls failed, nothing in the game is changed any more");
-	}
+	if (++call_faults_ == CallFaults)
+		Log("Game layer: too many calls failed, no function of the game is called any more");
 	return false;
 }
 

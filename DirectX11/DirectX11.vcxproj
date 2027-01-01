@@ -165,9 +165,6 @@
     </ClCompile>
     <ClCompile Include="Mira\Options.cpp" />
     <ClCompile Include="Mira\SettingsCommand.cpp" />
-    <ClCompile Include="Mira\unreal\Bridge.cpp" />
-    <ClCompile Include="Mira\unreal\Engine.cpp" />
-    <ClCompile Include="Mira\unreal\Memory.cpp" />
     <ClCompile Include="Mira\Scripts.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
@@ -214,6 +211,11 @@
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
     </ClCompile>
+    <ClCompile Include="Mira\unreal\*.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
+    </ClCompile>
+    <ClInclude Include="Mira\unreal\*.h" />
     <ClCompile Include="Mira\Audio.cpp" />
     <ClCompile Include="Mira\AudioDecode.cpp" />
     <ClCompile Include="Mira\AudioMixer.cpp" />

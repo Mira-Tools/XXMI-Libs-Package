@@ -58,8 +58,12 @@ public:
 
 	void Bind(const Layout &layout, const Symbols &symbols, Tier tier);
 	void Unbind();
-	// Only down.
+	void SetEvent(uint32_t place) { layout_.process_event = place; }
+	// Once everything proved right. Limit only goes down.
+	void Allow() { if (tier_ == Tier::Read) tier_ = Tier::Full; }
 	void Limit(Tier tier);
+	// Too many calls faulted: nothing is called any more, but what was written can still be put back.
+	bool CallsEnded() const { return call_faults_ >= CallFaults; }
 	Tier Allows() const { return tier_; }
 	bool IsReady() const { return tier_ != Tier::None; }
 	const Layout &Offsets() const { return layout_; }
@@ -128,6 +132,7 @@ public:
 		const void *field = nullptr;
 		uint32_t offset = 0;
 		int32_t size = 0;
+		bool weak = false; // a TWeakObjectPtr
 	};
 	// Across structures: "ViewTarget.POV.FOV".
 	const Member *FindMember(const void *cls, std::string_view path);
@@ -149,7 +154,7 @@ private:
 		std::string name, path; // lower case; the path only where one was given
 		int32_t left = 0;       // objects to look at until all were
 		UeWeakObjectHandle found;
-		uint64_t ended_ms = 0;
+		uint64_t ended_ms = 0, rest_ms = 0; // when, and how long until it is worth another look
 		std::unordered_map<const void *, bool> classes; // for instances
 	};
 	struct Letters { // of a name as it is stored
@@ -169,6 +174,7 @@ private:
 	Symbols symbols_;
 	Tier tier_ = Tier::None;
 	std::function<void(const std::string &)> log_;
+	static constexpr int CallFaults = 3;
 	int call_faults_ = 0;
 
 	std::list<Wanted> wanted_; // what is kept stays in place

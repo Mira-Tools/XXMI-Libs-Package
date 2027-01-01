@@ -78,6 +78,16 @@ static void properties()
 	float y = 0;
 	CHECK(engine.Get(root, "RelativeLocation", at) && at.y == 2 && engine.Get(root, "RelativeLocation.Y", y) && y == 2 && !engine.Get(root, "RelativeLocation.W", y) && !engine.Get(root, "RelativeLocation.Y.Z", y));
 
+	// A weak pointer is the place in the table with a number that only its object has.
+	e.Property(e.pawn_class, "Target", "WeakObjectProperty", 0x700, 8);
+	engine.ForgetMap();
+	CHECK(!engine.GetObject(e.pawn, "Target"));
+	FakeEngine::Put(e.pawn, 0x700, FakeEngine::Get<int32_t>(e.camera_manager, e.layout.object_index));
+	FakeEngine::Put(e.pawn, 0x704, e.Serial(e.camera_manager));
+	CHECK(engine.GetObject(e.pawn, "Target") == e.camera_manager);
+	FakeEngine::Put(e.pawn, 0x704, 5);
+	CHECK(!engine.GetObject(e.pawn, "Target"));
+
 	// Flags of one byte leave each other alone.
 	bool hidden = true, relevant = false;
 	FakeEngine::Put(e.pawn, 0x58, uint8_t(0x08));
@@ -126,15 +136,25 @@ static void calls()
 	CHECK(mix.Set("Count", -5).Set("Small", 200).Set("On", true).Set("Tag", "Voice").Set("Title", "hello").Set("Tint", UeColor{1, .5f, 0, 1}).Set("Who", e.pawn).Set("Scale", .25).Run());
 	CHECK(mix.Flag() && mix.Text("Said") == "yes \xe4\xbd\xa0" && mix.Number("Small") == 200 && mix.Object("Who") == e.pawn);
 
+	// What an FText shows is asked for from the engine.
+	e.Function(e.Class("KismetTextLibrary"), "Conv_TextToString", {{"InText", "TextProperty", 0x18}, {"", "StrProperty", 16, FakeParam::Return}},
+		[&](FakeCall &c) { c.Set("", e.String(c.Get<int32_t>("InText") == 77 ? L"Rain" : L"?")); });
+	e.Function(cls, "GetTitle", {{"", "TextProperty", 0x18, FakeParam::Return}}, [](FakeCall &c) { c.Set("", std::array<int32_t, 6>{77}); });
+	engine.ForgetMap();
+	auto title = engine.Call(engine.System("Probe"), "GetTitle");
+	CHECK(title.Run() && title.Text() == "Rain");
+
 	CHECK(engine.Console("r.ScreenPercentage 70") && engine.Variable("r.screenpercentage") == 70 && e.commands.size() == 1);
 
-	// A function that faults is called twice and never again, and after three the game is only looked at.
+	// A function that faults is called twice and never again, and after three nothing is called, but things can still be put back.
 	for (const char *name : {"Breaks", "BreaksToo"})
 		e.Function(cls, name, {}, [](FakeCall &) { *reinterpret_cast<volatile int *>(uintptr_t(8)) = 1; });
 	uint8_t *probe = e.Object("Probe_1", cls);
 	CHECK(engine.Call(probe, "Breaks").Exists() && !engine.Call(probe, "Breaks").Run() && !engine.Call(probe, "Breaks").Run() && !engine.Call(probe, "Breaks").Exists());
 	CHECK(engine.Library("KismetMathLibrary", "Add_IntInt").Set("A", 1).Run() && !engine.Call(probe, "BreaksToo").Run());
-	CHECK(e.GetBridge().Allows() == Tier::Read && !engine.Library("KismetMathLibrary", "Add_IntInt").Run() && !engine.Put(e.pawn, "CustomTimeDilation", 1.0f) && !engine.PutFlag(e.pawn, "bHidden", true));
+	CHECK(e.GetBridge().CallsEnded() && !engine.Library("KismetMathLibrary", "Add_IntInt").Run() && engine.Put(e.pawn, "CustomTimeDilation", 1.0f));
+	e.GetBridge().Limit(Tier::Read);
+	CHECK(!engine.Put(e.pawn, "CustomTimeDilation", 3.0f) && !engine.PutFlag(e.pawn, "bHidden", true) && !engine.Pin(e.pawn));
 	float still = 0;
 	CHECK(engine.Get(e.pawn, "CustomTimeDilation", still));
 }

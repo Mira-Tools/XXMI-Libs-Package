@@ -231,7 +231,7 @@ public:
 	{
 		uint8_t *cls = Object(name, class_class, Package(package));
 		Put(cls, layout.struct_super, super ? super : object_class);
-		Put(cls, layout.struct_size, 0x800);
+		Put(cls, layout.struct_size, 0x1000);
 		Put(cls, layout.struct_align, 8);
 		GiveDefault(cls, name, Package(package));
 		return cls;
@@ -375,15 +375,15 @@ public:
 	{
 		world = Object("Town", world_class, Package("/Game/Maps/Town"));
 		level = Object("PersistentLevel", Class("Level"), world);
-		instance = Object("GameInstance_0", instance_class = Class("BP_GameInstance_C", instance_base_, "/Game/Core/BP_GameInstance"));
+		engine = Object("GameEngine_0", engine_class_, Package("/Engine/Transient"));
+		instance = Object("GameInstance_0", instance_class = Class("BP_GameInstance_C", instance_base_, "/Game/Core/BP_GameInstance"), engine);
 		camera_manager = Object("PlayerCameraManager_0", camera_manager_class = Class("BP_CameraManager_C", camera_base_, "/Game/Core/BP_CameraManager"), level);
 		pawn_class = Class("BP_Hero_C", character_class, "/Game/Role/BP_Hero");
 		pawn = Actor("BP_Hero_C_0", pawn_class, "SK_Hero");
 		pawn_mesh = Get<uint8_t *>(pawn, 0x280);
 		controller = Object("PlayerController_0", controller_class = Class("BP_PlayerController_C", controller_base_, "/Game/Core/BP_PlayerController"), level);
-		player = Object("LocalPlayer_0", local_player_class_);
-		viewport = Object("GameViewportClient_0", viewport_class_);
-		engine = Object("GameEngine_0", engine_class_);
+		player = Object("LocalPlayer_0", local_player_class_, engine);
+		viewport = Object("GameViewportClient_0", viewport_class_, engine);
 		Put(engine, 0x780, viewport);
 		Put(engine, 0xd28, instance);
 		Put(viewport, 0x78, world);
@@ -425,22 +425,21 @@ public:
 	{
 		// What the real one reads of the function, so that it can be told by it.
 		const auto *f = static_cast<const uint8_t *>(function);
-		int natives = 0, outs = 0;
 		if (*reinterpret_cast<const volatile uint32_t *>(f + Event::flags) & FUNC_Native)
-			natives = 1;
+			OtherA();
 		if (*reinterpret_cast<const volatile uint32_t *>(f + Event::flags) & FUNC_HasOutParms)
-			outs = 1;
+			OtherB();
 		const uint32_t size = *reinterpret_cast<const volatile uint16_t *>(f + Event::size), result = *reinterpret_cast<const volatile uint16_t *>(f + Event::result);
 		if (result != 0xffff && result > size)
 			return;
-		Run(object, function, params, natives + outs);
+		Run(object, function, params);
 	}
 	static inline std::function<void(void *function)> before; // every call
 
 private:
 	static constexpr size_t Tables = 12, TableSize = 96;
 	static constexpr uint32_t BlockSize = 131072;
-	__declspec(noinline) static void Run(void *object, void *function, void *params, int)
+	__declspec(noinline) static void Run(void *object, void *function, void *params)
 	{
 		if (before)
 			before(function);
@@ -612,6 +611,10 @@ private:
 		Property(viewport_class_, "GameInstance", "ObjectProperty", 0x80, 8, instance_base_);
 		Property(engine_base, "GameViewport", "ObjectProperty", 0x780, 8, viewport_class_);
 		Property(engine_class_, "GameInstance", "ObjectProperty", 0xd28, 8, instance_base_);
+
+		// What their constructors write:
+		Put(DefaultOf(actor_class), 0x64, 1.0f);
+		Put(DefaultOf(scene_component_class), 0x134, Float3{1, 1, 1});
 
 		Function(actor_class, "K2_GetActorLocation", {{"", "StructProperty", 12, FakeParam::Return, vector}}, [this](FakeCall &c) {
 			uint8_t *root = Get<uint8_t *>(c.object, 0x130);

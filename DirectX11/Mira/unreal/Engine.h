@@ -181,7 +181,7 @@ public:
 	// Booleans can share a byte with others.
 	bool GetFlag(void *object, std::string_view path, bool &out);
 	bool PutFlag(void *object, std::string_view path, bool value);
-	void *GetObject(void *object, std::string_view path);
+	void *GetObject(void *object, std::string_view path); // also of a weak pointer
 	std::vector<void *> GetObjects(void *object, std::string_view path); // of an array of objects
 	// An FVector or an FRotator.
 	bool Get(void *object, std::string_view path, UeVector &out);
