@@ -331,15 +331,15 @@ std::string game_version()
 	const HRSRC found = FindResourceW(program, MAKEINTRESOURCEW(1), RT_VERSION);
 	const HGLOBAL resource = found ? LoadResource(program, found) : nullptr;
 	const uint8_t *data = resource ? static_cast<const uint8_t*>(LockResource(resource)) : nullptr;
-	for (DWORD i = 0, size = data ? SizeofResource(program, found) : 0; i + sizeof(VS_FIXEDFILEINFO) <= size; i += 4) {
+	// Three words and L"VS_VERSION_INFO" come before it. Its signature is left out of this code, as tools look for that
+	// to find the version of this very file.
+	constexpr DWORD fixed = 40;
+	if (data && SizeofResource(program, found) >= fixed + sizeof(VS_FIXEDFILEINFO) && reinterpret_cast<const WORD*>(data)[1] == sizeof(VS_FIXEDFILEINFO)) {
 		VS_FIXEDFILEINFO info;
-		memcpy(&info, data + i, sizeof(info));
-		if (info.dwSignature == 0xfeef04bd) {
-			char text[64];
-			sprintf_s(text, "%u.%u.%u.%u", HIWORD(info.dwFileVersionMS), LOWORD(info.dwFileVersionMS), HIWORD(info.dwFileVersionLS), LOWORD(info.dwFileVersionLS));
-			out = text;
-			break;
-		}
+		memcpy(&info, data + fixed, sizeof(info));
+		char text[64];
+		sprintf_s(text, "%u.%u.%u.%u", HIWORD(info.dwFileVersionMS), LOWORD(info.dwFileVersionMS), HIWORD(info.dwFileVersionLS), LOWORD(info.dwFileVersionLS));
+		out = text;
 	}
 	std::wstring path(32768, L'\0');
 	path.resize(GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())));
