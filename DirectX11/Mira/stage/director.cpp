@@ -1,4 +1,5 @@
 #include "director.h"
+#include "company.h"
 #include "../Keys.h"
 #include <algorithm>
 #include <charconv>
@@ -14,6 +15,7 @@ constexpr double musicPatience=3;   // seconds the clock waits for a soundtrack 
 constexpr double castPatience=60;   // seconds a request waits for a character that can dance
 constexpr double losePatience=4;    // seconds a performance goes on with nobody on screen
 constexpr double handOver=1;        // seconds before somebody else takes over
+constexpr float ownPlace=50;        // centimetres from where the game has the player's character. Doubles stand further off
 constexpr float walked=30;          // centimetres the character may move before the dance ends
 constexpr float placeSpeed=1,placeLift=.3f,placeTurn=90; // metres and degrees per second of a held key
 constexpr float farthest=5;         // metres from where the game has the character, whose bounds and light stay there
@@ -137,6 +139,7 @@ void Director::problem(std::string text) {
 void Director::publish() {
     const bool list=++published%15==0;
     auto everyone=list?people.actors(true):std::vector<Cast::Actor>{};
+    company().dancing=show && !dancers.empty();
     std::lock_guard lock(guard);
     if (show) {
         state.phase=paused?Status::Paused:Status::Playing;
@@ -159,6 +162,7 @@ void Director::finish(const char *why,bool next) {
     clock={};
     for (const auto &d:dancers) people.release(d.actor);
     dancers.clear();
+    company().dancing=false;
     gone.clear();
     grips.clear();
     grab={};
@@ -234,6 +238,16 @@ void Director::recast() {
     if (dancers.empty()) {
         const Cast::Actor *lead{};
         if (chosen) for (const auto &a:list) if (a.id==chosen && fresh(a)) lead=&a;
+        // Doubles look like the player's character, which leads. Where that one stands is known from the game.
+        if (float at[3];!lead && company().leader(at)) {
+            float least=ownPlace;
+            for (const auto &a:list) if (fresh(a) && a.placed) if (const float away=std::hypot(a.world[12]-at[0],a.world[13]-at[1],a.world[14]-at[2]);away<least) {
+                least=away;
+                lead=&a;
+            }
+            // The places of everybody take some frames to come.
+            if (!lead && (waiting?waited:searching)<handOver) return;
+        }
         // The same character at another distance is another mesh with the same skeleton.
         if (!lead && leading) for (const auto &a:list) if (fresh(a) && a.detail && rig::alike(*leading,*people.shape(a.id))) {lead=&a;break;}
         // Otherwise the player has switched characters, or the view only turned away for a moment. Passers-by stay out.
@@ -714,6 +728,7 @@ void Director::tick(double seconds,bool focused,bool looked) {
         if (posing() && looked) people.frame(false);
         return;
     }
+    people.survey(company().there());
     shortcuts(focused,seconds);
     obey();
     keep();

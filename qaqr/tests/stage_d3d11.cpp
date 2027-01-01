@@ -5,6 +5,7 @@
 #include "synthetic_motion.h"
 #include "synthetic_face.h"
 #include "../../DirectX11/Mira/StageD3D11.h"
+#include "../../DirectX11/Mira/stage/company.h"
 #include "../../DirectX11/Mira/stage/faces.h"
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -51,6 +52,8 @@ struct Body {
     std::vector<stage::Guess> guesses;
     std::vector<std::vector<Affine>> game,old;
     std::vector<std::vector<Vec3>> now,previous; // per section, per index, from the graphics card
+    bool hidden{};
+    float aside{};
 };
 
 int main() {
@@ -69,6 +72,8 @@ int main() {
         std::ofstream(folder/"MMD"/"faces.ini")<<"[face "<<key<<"]\nあ = 2\n";
     }
     save_vmd(folder/"MMD"/"One"/"motion.vmd",dance);
+    save_vmd(folder/"MMD"/"Two"/"motion.vmd",dance);
+    save_vmd(folder/"MMD"/"Two"/"motion2.vmd",dance_motion(7));
     std::ofstream(folder/"mira-stage.ini")<<"[stage]\nfade=0\ncloth=live\n";
 
     ComPtr<ID3D11Device> device;
@@ -166,7 +171,7 @@ int main() {
     };
     const auto play=[&](bool read) {
         ++frame;
-        for (auto &b:bodies) {
+        for (auto &b:bodies) if (!b->hidden) {
             b->old=b->game;
             b->game=b->who->fill(b->who->pose(b->who->idle(float(frame)/60+b->phase)));
             for (auto &t:b->before) pools[0].push_back({t,frame});
@@ -176,7 +181,7 @@ int main() {
             b->object=take(1);
             float world[256]{};
             world[0]=world[5]=world[10]=world[15]=1;
-            world[12]=500+b->phase*100;world[13]=-300;world[14]=20;
+            world[12]=500+b->phase*100+b->aside;world[13]=-300;world[14]=20;
             fill(b->object.Get(),world,sizeof world);
             for (const auto &t:b->game) {b->tables.push_back(take(0));fill(b->tables.back().Get(),t[0].m,12288);}
         }
@@ -186,7 +191,7 @@ int main() {
         context->GSSetShader(gs.Get(),nullptr,0);
         const D3D11_VIEWPORT port{0,0,16,16,0,1};
         context->RSSetViewports(1,&port);
-        for (int pass=0;pass<passes;++pass) for (auto &b:bodies) {
+        for (int pass=0;pass<passes;++pass) for (auto &b:bodies) if (!b->hidden) {
             const UINT stride=12,skinStride=16,zero=0;
             context->IASetVertexBuffers(0,1,b->positions.GetAddressOf(),&stride,&zero);
             context->IASetVertexBuffers(4,1,b->skin.GetAddressOf(),&skinStride,&zero);
@@ -485,6 +490,77 @@ int main() {
     for (auto &b:bodies) for (size_t s=0;s<b->game.size();++s) CHECK(off(*b,s,b->now[s],b->game[s].data())<.01f && off(*b,s,b->previous[s],b->old[s].data())<.01f);
     for (int i=0;i<3;++i) play(false);
     CHECK(!Mira::StageOn() && !director.on());
+
+    // A double: the same buffers, the same bones in every frame, another place. It is drawn first.
+    {
+        for (auto &b:bodies) b->hidden=true;
+        auto &player=*bodies[0];
+        auto twin=std::make_unique<Body>();
+        twin->who=player.who;twin->phase=player.phase;twin->aside=120;
+        twin->positions=player.positions;twin->skin=player.skin;twin->indices=player.indices;
+        bodies.insert(bodies.begin(),std::move(twin));
+        auto &one=*bodies[1],&two=*bodies[0];
+        one.hidden=false;
+        stage::company().gather(500+one.phase*100,-300,20);
+        CHECK(!Mira::StageCommand(std::vector<std::string>{"on"}).error);
+        director.option("blend","0");
+        for (int i=0;i<1500 && known()<2;++i) {play(false);Sleep(1);}
+        const auto begin=[&](const char *set,uint32_t dancers) {
+            CHECK(director.play(set));
+            for (int i=0;i<3000 && (director.status().phase!=stage::Status::Playing || director.status().current<0);++i) {play(false);Sleep(1);}
+            for (int i=0;i<30;++i) play(false);
+            CHECK(director.status().dancers==dancers);
+        };
+        // How far apart two bodies are shown, and a body from the game's pose: the least and the most of their sections.
+        const auto between=[&] {
+            float least=1e9f,most=0;
+            for (size_t s=0;s<one.now.size();++s) {
+                float away=0;
+                for (size_t v=0;v<one.now[s].size();++v) away=std::max(away,math::distance(one.now[s][v],two.now[s][v]));
+                least=std::min(least,away);most=std::max(most,away);
+            }
+            return std::pair{least,most};
+        };
+        const auto dances=[&](const Body &b) {
+            float least=1e9f;
+            for (size_t s=0;s<b.game.size();++s) least=std::min(least,off(b,s,b.now[s],b.game[s].data()));
+            return least>1;
+        };
+        begin("One",1);
+        for (int i=0;i<8;++i) {
+            play(true);
+            CHECK(dances(one) && !dances(two)); // the player's
+        }
+        director.stop();
+        for (int i=0;i<30;++i) play(false);
+        begin("Two",2);
+        float least=1e9f;
+        for (int i=0;i<12;++i) {
+            play(true);
+            CHECK(dances(one) && dances(two));
+            least=std::min(least,between().first);
+        }
+        std::cout<<"two doubles dance a part each, no section of them closer than "<<least<<" cm\n";
+        CHECK(least>1);
+        director.stop();
+        for (int i=0;i<30;++i) play(false);
+        director.option("squad","on");
+        begin("One",2);
+        float most=0;
+        for (int i=0;i<12;++i) {
+            play(true);
+            CHECK(dances(one) && dances(two));
+            most=std::max(most,between().second);
+        }
+        std::cout<<"and one part together, within "<<most<<" cm\n";
+        CHECK(most<.05f);
+        director.stop();
+        for (int i=0;i<30;++i) play(false);
+        stage::company().leave();
+        CHECK(!Mira::StageCommand(switchOff).error);
+        for (int i=0;i<3;++i) play(false);
+        CHECK(!Mira::StageOn());
+    }
     if (messages) {
         const auto count=messages->GetNumStoredMessages();
         int serious=0;

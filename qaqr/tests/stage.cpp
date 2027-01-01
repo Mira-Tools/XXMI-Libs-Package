@@ -3,6 +3,7 @@
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
 #include "synthetic_face.h"
+#include "../../DirectX11/Mira/stage/company.h"
 #include "../../DirectX11/Mira/stage/faces.h"
 #include <iostream>
 #include <stdexcept>
@@ -39,6 +40,7 @@ struct Actor {
     std::vector<std::vector<float>> now,old;
     std::vector<uint64_t> id;
     std::vector<bool> swapped;
+    uint32_t dancer{};         // whom the stage took it for in this frame
     float world[16]{};
 };
 // A player that takes a while to open a file and runs a little fast, as real devices do.
@@ -75,7 +77,10 @@ struct Game {
     int frame=0;
     Tape *tape{};
     uint32_t swaps{};
-    int mismatches{},foreign{},fetches{};
+    int mismatches{},foreign{},fetches{},torn{};
+    // The first pass has no tables of the last frame, every section is drawn for everybody before the next one, and who
+    // comes first changes from frame to frame.
+    bool sorted{};
     // Nobody tells when a table is written, every table is somewhere else in every frame, and draws come in any order.
     bool loose{};
     std::map<const void *,std::pair<const float *,int>> memory;
@@ -118,12 +123,16 @@ struct Game {
                 cast.written(a->tables[s]);
             }
         }
-        for (auto &a:actors) {a->old=a->now;a->now.assign(a->who->ranges.size(),{});a->id.assign(a->who->ranges.size(),0);a->swapped.assign(a->who->ranges.size(),false);}
+        for (auto &a:actors) {a->old=a->now;a->now.assign(a->who->ranges.size(),{});a->id.assign(a->who->ranges.size(),0);a->swapped.assign(a->who->ranges.size(),false);a->dancer=0;}
         swaps=0;
         struct Ask {int pass;Actor *a;size_t s;};
         std::vector<Ask> asks;
         for (int pass=0;pass<4;++pass) for (auto &a:actors) if (a->shown) for (size_t s=0;s<a->tables.size();++s) asks.push_back({pass,a.get(),s});
         if (loose) std::shuffle(asks.begin(),asks.end(),dice);
+        else if (sorted) {
+            if (frame&1) std::reverse(asks.begin(),asks.end());
+            std::stable_sort(asks.begin(),asks.end(),[](const Ask &x,const Ask &y) {return std::pair{(x.pass+1)%4,x.s}<std::pair{(y.pass+1)%4,y.s};});
+        }
         for (const auto &[pass,a,s]:asks) {
             const Actor &mesh=a->same?*a->same:*a;
             stage::Draw d;
@@ -152,6 +161,8 @@ struct Game {
             }
             const auto &current=answer.slots[pass==3?0:1];
             if (!current.id) continue;
+            torn+=a->dancer && a->dancer!=answer.actor;            // all of her sections are one dancer's
+            a->dancer=answer.actor;
             ++swaps;
             a->swapped[s]=true;
             const std::vector<float> rows(current.rows,current.rows+stage::tableFloats);
@@ -227,6 +238,82 @@ static void stand_still(Game &g,Actor &newcomer,Actor &walker) {
     CHECK(g.swaps==0);
     g.run(2);
     CHECK(!d.posing() && g.mismatches==mismatches && g.foreign==foreign && g.rereads==reads);
+}
+
+// Doubles of a character, bone for bone in the same pose. Each dances a part of its own from head to foot, whoever is
+// drawn first and whoever comes and goes beside them, and the character of the player leads.
+static void doubles(Game &g,Actor &player,Actor &twin,Actor &late,Actor &passer) {
+    auto &d=g.director;
+    const auto place=[](const std::unique_ptr<Actor> &p,const Actor &who) {return p.get()==&who;};
+    // The double is drawn before the player, and somebody else before both.
+    std::sort(g.actors.begin(),g.actors.end(),[&](const auto &x,const auto &y) {
+        const auto rank=[&](const auto &p) {return place(p,passer)?0:place(p,twin)?1:place(p,player)?2:place(p,late)?3:4;};
+        return rank(x)<rank(y);
+    });
+    twin.phase=late.phase=player.phase;
+    player.at={0,0,300};twin.at={0,120,300};late.at={0,-120,300};passer.at={400,0,300};
+    const int mismatches=g.mismatches,foreign=g.foreign,torn=g.torn;
+    const auto steady=[&](const char *what) {if (g.mismatches!=mismatches || g.foreign!=foreign || g.torn!=torn) {std::cerr<<what<<": "<<g.mismatches-mismatches<<" "<<g.foreign-foreign<<" "<<g.torn-torn<<"\n";failed=true;}};
+    const auto begin=[&](const char *set,uint32_t dancers) {
+        CHECK(d.play(set) && g.until([&] {return d.status().phase==stage::Status::Playing;},600));
+        g.run(40);
+        CHECK(d.status().dancers==dancers);
+    };
+    for (const auto &[name,value]:{std::pair{"stop_on_move","on"},{"fade","0"},{"squad","off"}}) d.option(name,value);
+    for (auto &a:g.actors) a->shown=false;
+    g.run(95);
+    player.shown=twin.shown=passer.shown=true;
+    stage::company().gather(player.at.x,player.at.y,player.at.z);
+    CHECK(g.until([&] {size_t known{};for (const auto &p:d.crowd()) known+=p.rig!=0;return known==3;},2500));
+    CHECK(!stage::company().dancing);
+    begin("1 Solo",1);
+    CHECK(g.whole(player) && !g.dancing(twin) && !g.dancing(passer) && stage::company().dancing);
+    steady("a solo");
+    // One more comes into view in the middle of the dance, and goes again.
+    late.shown=true;
+    g.run(60);
+    CHECK(g.whole(player) && !g.dancing(twin) && !g.dancing(late));
+    steady("a solo with two doubles");
+    late.shown=false;
+    g.run(60);
+    CHECK(g.whole(player) && !g.dancing(twin));
+    d.option("squad","on");
+    g.run(60);
+    CHECK(g.whole(player) && g.whole(twin) && g.whole(passer) && d.status().dancers==3);
+    late.shown=true;
+    g.run(60);
+    CHECK(g.whole(late) && d.status().dancers==4);
+    steady("a dance of four");
+    // Whose tables came first is gone.
+    passer.shown=false;
+    g.run(60);
+    CHECK(g.whole(player) && g.whole(twin) && g.whole(late) && d.status().dancers==3);
+    steady("one less");
+    d.stop();
+    g.run(30);
+    CHECK(!stage::company().dancing);
+    d.option("squad","off");
+    late.shown=false;
+    g.run(95);
+    // Two parts: the first one is the player's.
+    begin("2 Duet",2);
+    CHECK(g.whole(player) && g.whole(twin) && player.now!=twin.now && math::distance(d.view().origin,player.at)<.01f);
+    const auto hers=d.part(player.dancer);
+    for (int i=0;i<120;++i) {
+        g.run(1);
+        if (d.part(player.dancer)!=hers || !g.whole(twin) || d.part(twin.dancer)==hers) {CHECK(!"everybody keeps the part");break;}
+    }
+    CHECK(hers==size_t(0));
+    steady("a duet");
+    // A tool still gives the lead to whom it wants.
+    d.lead(twin.dancer);
+    g.run(30);
+    CHECK(d.part(twin.dancer)==size_t(0) && d.part(player.dancer)==size_t(1));
+    d.lead(0);
+    d.stop();
+    g.run(30);
+    stage::company().leave();
+    CHECK(g.swaps==0);
 }
 
 int main() {
@@ -718,6 +805,14 @@ int main() {
     other.shown=true;
     stand_still(game,other,copy);
     CHECK(!director.on());
+    CHECK(ask("on").empty());
+    distant.who=&tall;
+    distant.same=&a;
+    for (const bool sorted:{false,true}) {
+        game.sorted=sorted;
+        doubles(game,a,copy,distant,other);
+    }
+    CHECK(ask("off").empty());
 
     // Where tables are read on demand. Two copies and an image that one of them leaves behind, in one place.
     static stage::Director reader(folder,std::make_unique<Tape>(),nullptr,[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});
@@ -773,6 +868,8 @@ int main() {
     for (int i=0;i<3;++i) crowd.actors[size_t(i)]->at={1000,2000+300.f*float(i),300};
     stand_still(crowd,*crowd.actors[3],*crowd.actors[1]);
     CHECK(reader.on() && reader.idle());
+    Actor &first_of_all=*crowd.actors[0],&second_of_all=*crowd.actors[1],&third_of_all=*crowd.actors[2],&fourth_of_all=*crowd.actors[3];
+    doubles(crowd,first_of_all,second_of_all,third_of_all,fourth_of_all);
 
     // A second session reads the rigs from the cache.
     static stage::Director again(folder,stage::make_soundtrack(),nullptr,[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});

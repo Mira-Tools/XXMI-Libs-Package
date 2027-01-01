@@ -11,6 +11,7 @@ constexpr uint32_t staleFrames=90;      // until a character that is not drawn i
 constexpr uint32_t patience=1800;       // frames until a mesh that was refused is looked at again
 constexpr uint32_t leastDetail=3000;    // indices of something worth looking at
 constexpr uint32_t firstSolve=12,solveStep=12;
+constexpr uint32_t looseFrames=600;     // for which an object does not stand for a character after it came with two
 uint64_t hash_ranges(std::vector<rig::Range> ranges) {
     std::sort(ranges.begin(),ranges.end(),[](const auto &a,const auto &b) {return a.first<b.first;});
     uint64_t h=0x51ed270b9f3cab7d;
@@ -173,6 +174,56 @@ uint32_t Cast::bones(const Model &model,int section) {
     return slots.empty()?0:slots.back()+1u;
 }
 
+// The one of last frame in the nearest pose, for tables that come without a predecessor.
+Cast::Member *Cast::nearest(const Table &t,const Mesh &m,const rig::Range &range) const {
+    constexpr size_t few=8;
+    constexpr float same=.01f;
+    const auto part=[&](const Member &a) -> const Member::Part * {
+        for (const auto &p:a.parts) if (p.range==range) return &p;
+        return nullptr;
+    };
+    struct Near {Member *a;float away;uint32_t order;};
+    std::vector<Near> all;
+    float least=60;
+    for (const auto &a:members) if (a->mesh==m.id && a->last!=now) if (const auto *p=part(*a);p && p->table && p->table->rows) {
+        float sum{};
+        for (size_t b=0;b<few;++b) {
+            const auto *x=p->table->rows[b].m,*y=t.rows[b].m;
+            sum+=(std::abs(x[3]-y[3])+std::abs(x[7]-y[7])+std::abs(x[11]-y[11]))/few;
+        }
+        if (sum>=least+same) continue;
+        least=std::min(least,sum);
+        all.push_back({a.get(),sum,p->order});
+    }
+    std::erase_if(all,[&](const Near &n) {return n.away>least+same;});
+    if (all.empty()) return nullptr;
+    // A double has the very same pose in every frame. What tells it apart is the order in which the game fills its tables.
+    size_t used=24;
+    for (const auto &q:m.models) if (const int s=section(q,range);s>=0) used=std::max(size_t(bones(q,s)),few);
+    const auto alike=[&](const Table &x,const Table &y) {return !std::memcmp(x.rows.get(),y.rows.get(),used*sizeof(rig::Affine));};
+    const auto gap=[](uint32_t x,uint32_t y) {return x>y?x-y:y-x;};
+    std::vector<uint32_t> here;
+    for (const auto *w:writes) if (w==&t || (w->rows && alike(*w,t))) here.push_back(w->order);
+    if (const auto mine=std::find(here.begin(),here.end(),t.order);here.size()>1 && mine!=here.end()) {
+        std::vector<std::pair<uint32_t,Member *>> before;
+        const auto &pose=*part(*all[0].a)->table;
+        for (const auto &a:members) if (a->mesh==m.id) if (const auto *p=part(*a)) {
+            const bool drawn=p->frame==now;
+            const auto *table=drawn?p->lastTable:p->table;
+            if ((drawn?p->lastFrame:p->frame)+1==now && table && table->rows && alike(*table,pose)) before.push_back({drawn?p->lastOrder:p->order,a.get()});
+        }
+        // As many as there were: everybody keeps the rank, also when somebody in front of them has gone.
+        if (before.size()==here.size()) {
+            std::sort(before.begin(),before.end());
+            return before[size_t(mine-here.begin())].second;
+        }
+        // One more: it is not taken for somebody whose own table is filled where that always was.
+        std::erase_if(all,[&](const Near &n) {return std::any_of(here.begin(),here.end(),[&](uint32_t o) {return gap(o,n.order)<gap(t.order,n.order);});});
+        if (all.empty()) return nullptr;
+    }
+    return std::min_element(all.begin(),all.end(),[&](const Near &x,const Near &y) {return gap(x.order,t.order)<gap(y.order,t.order);})->a;
+}
+
 // Which character this draw belongs to. The game keeps last frame's table bound beside the current one, so a section
 // leads back to the character that used that table then. That holds for any number of copies of one character.
 Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d,uint32_t &looked) {
@@ -182,11 +233,23 @@ Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d
         return nullptr;
     };
     const auto free=[&](Member &a) {const auto *p=part(a);return !p || p->frame!=now || p->table==&t;};
-    if (previous && previous!=&t && previous->resolved==previous->revision && previous->mesh==m.id && previous->range==d.range)
-        if (auto *a=member(previous->actor);a && free(*a)) found=a;
+    // Doubles have the same bones, so a table can lead to the wrong one of them. What places a character in the world is
+    // its own, if the game has one for all of its sections.
+    bool tells{};
+    if (d.object && !d.world && std::count_if(members.begin(),members.end(),[&](const auto &a) {return a->mesh==m.id && a->last+4>=now;})>1) {
+        Member *sharing{};
+        for (const auto &a:members) if (a->mesh==m.id && a->object==d.object && a->objectFrame==now) {sharing=a.get();break;}
+        if (sharing && !free(*sharing)) m.loose=now+looseFrames;
+        tells=m.solid && m.loose<now;
+        if (tells) found=sharing;
+    }
+    const auto other=[&](const Member &a) {return tells && a.objectFrame==now && a.object!=d.object;};
+    if (!found && previous && previous!=&t && previous->resolved==previous->revision && previous->mesh==m.id && previous->range==d.range)
+        if (auto *a=member(previous->actor);a && free(*a) && !other(*a)) found=a;
     if (!found && !load) {
-        // The same table as before: a character whose bones stood still.
-        if (t.resolved && t.mesh==m.id && t.range==d.range) if (auto *a=member(t.actor);a && a->last+2>=now && free(*a)) found=a;
+        // The same table as before: a character whose bones stood still, or one with tables of its own.
+        if (t.resolved && (t.resolved==t.revision || t.shown+2>=now) && t.mesh==m.id && t.range==d.range)
+            if (auto *a=member(t.actor);a && a->last+2>=now && free(*a) && !other(*a)) found=a;
     }
     if (!found && d.world) {
         // The sections of one character have one placement, and it stands near where it stood.
@@ -196,7 +259,8 @@ Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d
         for (const auto &a:members) if (a->mesh==m.id) {
             const float x=a->world[12]-d.world[12],y=a->world[13]-d.world[13],z=a->world[14]-d.world[14],away=std::sqrt(x*x+y*y+z*z);
             close+=away<50 && a->last+4>=now;
-            if (a->last!=now) {if (a->placed && away<200) others.push_back({a.get(),away});}
+            // One that dances stands still, or nearly so. A double that comes into view beside it must not take the dance.
+            if (a->last!=now) {if (a->placed && away<(a->dancer?50+2*a->step:200)) others.push_back({a.get(),away});}
             else if (!std::memcmp(a->world,d.world,sizeof a->world) && free(*a)) candidates.push_back({a.get(),0});
         }
         // Who is there already comes first.
@@ -231,31 +295,21 @@ Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d
     if (!found && !d.world) {
         // The sections of one character are written one after the other.
         uint32_t least=uint32_t(m.ranges.size())+1;
-        for (const auto &a:members) if (a->mesh==m.id && a->last==now && free(*a))
+        for (const auto &a:members) if (a->mesh==m.id && a->last==now && free(*a) && !other(*a))
             for (const auto &p:a->parts) if (p.frame==now && p.table->frame==t.frame) {
                 const uint32_t gap=p.order>t.order?p.order-t.order:t.order-p.order;
                 if (gap<least) {least=gap;found=a.get();}
             }
     }
-    if (!found && !d.world) {
-        // The nearest one of last frame, for tables that come without a predecessor.
-        float least=60;
-        for (const auto &a:members) if (a->mesh==m.id && a->last!=now) if (const auto *p=part(*a);p && p->table->rows) {
-            float sum{};
-            const size_t count=8;
-            for (size_t b=0;b<count;++b) {
-                const auto *x=p->table->rows[b].m,*y=t.rows[b].m;
-                sum+=std::abs(x[3]-y[3])+std::abs(x[7]-y[7])+std::abs(x[11]-y[11]);
-            }
-            if (sum/count<least) {least=sum/count;found=a.get();}
-        }
-    }
+    if (!found && !d.world) if (auto *a=nearest(t,m,d.range);a && free(*a) && !other(*a)) found=a;
     if (!found) {
         members.push_back(std::make_unique<Member>());
         found=members.back().get();
         found->id=nextActor++;
         found->mesh=m.id;
     }
+    if (d.object && !d.world && found->object==d.object && found->objectFrame==now)
+        m.solid=m.solid || std::any_of(found->parts.begin(),found->parts.end(),[&](const auto &q) {return q.frame==now && !(q.range==d.range);});
     auto *p=part(*found);
     if (!p) {found->parts.push_back({d.range});p=&found->parts.back();}
     if (p->frame!=now) {p->lastFrame=p->frame;p->lastOrder=p->order;p->lastTable=p->table;}
@@ -266,6 +320,7 @@ Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d
     if (d.world && found->last!=now) {
         float world[16];
         std::memcpy(world,d.world,sizeof world);
+        found->step=found->placed?std::hypot(world[12]-found->world[12],world[13]-found->world[13],world[14]-found->world[14]):0;
         std::memcpy(found->world,world,sizeof world);
         found->placed=false;
         place(found->id,world);
@@ -273,6 +328,7 @@ Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d
     found->last=now;
     if (d.object) {found->object=d.object;found->objectFrame=now;}
     t.resolved=t.revision;
+    t.shown=now;
     t.actor=found->id;
     t.mesh=m.id;
     t.range=d.range;
@@ -374,7 +430,7 @@ bool Cast::perform(const Draw &d,Answer &answer) {
         if (it->last!=now) {it->last=now;++it->frames;}
     }
     if (m->state==Mesh::State::Asked) {answer.fetch=m->id;m->state=Mesh::State::Studying;}
-    if (d.object && (a->dancer || a->id==watched) && a->located+16<now) {answer.locate=a->id;a->located=now;}
+    if (d.object && (a->dancer || a->id==watched || surveyed) && a->located+16<now) {answer.locate=a->id;a->located=now;}
     if (load && m->study && m->state==Mesh::State::Studying && a->sampled+6<=now && std::find(m->wanted.begin(),m->wanted.end(),d.range)!=m->wanted.end()) {
         answer.looked=tableBones;
         read(*current,tableBones);

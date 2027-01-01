@@ -100,6 +100,8 @@ public:
     std::vector<Actor> actors(bool all=false) const;
     // Asks for the placement of one that does not dance. Dancers are always asked for theirs. 0 ends it.
     void watch(uint32_t actor) {watched=actor;}
+    // And for that of everybody.
+    void survey(bool on) {surveyed=on;}
     // The placement of one of them. False while it is not known.
     bool where(uint32_t actor,Actor &out) const;
     // Null when the actor is gone or has no rig.
@@ -121,7 +123,8 @@ private:
         uint32_t frame{},order{};           // of the last write
         uint64_t read{};                    // the revision of the rows where they are loaded, and how many
         uint32_t bones{};
-        uint64_t resolved{};                // the revision the next three belong to
+        uint64_t resolved{};                // the revision the next four belong to
+        uint32_t shown{};                   // the frame that was in
         uint32_t actor{},mesh{};
         rig::Range range;
         std::unique_ptr<rig::Affine[]> rows;
@@ -157,6 +160,10 @@ private:
         std::vector<rig::Range> wanted;     // the sections under study
         uint32_t tries{};
         std::string why;
+        // Whether several sections came with one object in a frame, and until when that is not believed, as one object came
+        // with two characters. Together they tell whether another object means another character.
+        bool solid{};
+        uint32_t loose{};
     };
     struct Member {
         uint32_t id{},mesh{},last{};
@@ -166,6 +173,7 @@ private:
         uint32_t objectFrame{},located{};
         bool placed{};
         float world[16]{};
+        float step{};                       // how far it came in the last frame, where every draw has its placement
         int model=-1;
         std::unique_ptr<rig::Dancer> dancer;
         uint32_t gathered{};
@@ -190,6 +198,7 @@ private:
     uint64_t revisions{},outputs{};
     uint32_t studying{};                    // one mesh at a time
     uint32_t watched{};
+    bool surveyed{};
 
     Statues statues;
 
@@ -206,6 +215,7 @@ private:
     const Model *model(const Member &a) const;
     Member *member(uint32_t id) const;
     Member &resolve(Table &t,const Table *previous,Mesh &m,const Draw &d,uint32_t &looked);
+    Member *nearest(const Table &t,const Mesh &m,const rig::Range &range) const;
     void gather(Member &a,const Table &first,const Model &model);
     void study();
     void sample(Member &a,Mesh &m);

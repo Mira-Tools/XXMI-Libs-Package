@@ -101,6 +101,23 @@ int main()
 		}
 	}
 	{
+		// Doubles in the very same pose, which only the place tells apart:
+		const Actor left{-120, 0.0f, {1, 2, 3}}, right{120, 0.0f, {1, 2, 3}};
+		SkelCopyFrames frames;
+		std::set<unsigned> kept[3];
+		for (unsigned f = 0; f < 400; f++) {
+			const Actor *const order[] = {&body, &left, &right};
+			std::set<unsigned> slots[3];
+			for (unsigned i = 0; i < 3; i++)
+				slots[(i + f) % 3] = draw(frames, *order[(i + f) % 3], f);
+			for (unsigned i = 0; i < 3; i++) {
+				check(slots[i].size() == 1 && slots[i] != slots[(i + 1) % 3], "every double on a skeleton of its own", f);
+				check(f < 2 || slots[i] == kept[i], "every double keeps its skeleton", f);
+				kept[i] = slots[i];
+			}
+		}
+	}
+	{
 		SkelCopyFrames frames;
 		for (unsigned f = 0; f < 300; f++) {
 			auto a = draw(frames, body, f);
