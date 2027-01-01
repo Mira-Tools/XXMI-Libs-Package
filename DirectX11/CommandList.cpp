@@ -12275,11 +12275,11 @@ void ResolvedResource::Release()
 			info.view->Release();
 	}
 
+	// The rest is written anew by whoever uses it next, as there are dozens for every draw call:
 	borrowed = false;
-	key = ResolvedResourceKey();
-	info = ResourceCopyInfo();
-	described = false;
-	filtered = false;
+	key.type = ResourceCopyTargetType::INVALID;
+	info.resource = NULL;
+	info.view = NULL;
 }
 
 // A run has a state of its own, so there is never a scope already open on it to share.
@@ -14563,7 +14563,9 @@ void ResourceCopyOperation::RunWithSource(CommandListState *state, ID3D11Resourc
 // False, with nothing done, for everything else.
 bool ResourceCopyOperation::BindHeldView(CommandListState *state)
 {
-	if (src.type != ResourceCopyTargetType::CUSTOM_RESOURCE || dst.type != ResourceCopyTargetType::SHADER_RESOURCE
+	ResourceCopyTarget *slot = dst.type == ResourceCopyTargetType::THIS_RESOURCE ? state->this_target : &dst;
+
+	if (src.type != ResourceCopyTargetType::CUSTOM_RESOURCE || !slot || slot->type != ResourceCopyTargetType::SHADER_RESOURCE
 			|| options != ResourceCopyOptions::REFERENCE || src.evaluation_mode != ResourceCopyTargetEvaluationMode::RESOURCE
 			|| src.custom_resource_pool || src.forbid_view_cache || G->analyse_frame || gLogDebug)
 		return false;
@@ -14573,7 +14575,7 @@ bool ResourceCopyOperation::BindHeldView(CommandListState *state)
 			|| custom_resource->media || custom_resource->device != state->mOrigDevice1)
 		return false;
 
-	ID3D11View *view = Mira::Textures::Held(custom_resource->managed, texture_use_of(state, &dst), custom_resource->format);
+	ID3D11View *view = Mira::Textures::Held(custom_resource->managed, texture_use_of(state, slot), custom_resource->format);
 	if (!view)
 		return false;
 
@@ -14583,7 +14585,7 @@ bool ResourceCopyOperation::BindHeldView(CommandListState *state)
 		deferred->view = view;
 		deferred->assigned = true;
 	} else {
-		dst.SetResource(state, ResourceCopyInfo(NULL, view));
+		slot->SetResource(state, ResourceCopyInfo(NULL, view));
 	}
 	return true;
 }

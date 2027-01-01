@@ -203,6 +203,18 @@ struct SlotCache::Helpers {
 		table.dirty.reset(i);
 	}
 
+	// The same with the reference the value came with, for a slot that has neither:
+	template <typename Slot, unsigned N>
+	static void adopt_both(SlotCache::Table<Slot, N> &table, unsigned i, const Slot &slot)
+	{
+		add_ref(slot);
+		table.current[i] = slot;
+		table.context[i] = slot;
+		table.has.set(i);
+		table.known.set(i);
+		table.dirty.reset(i);
+	}
+
 	// Makes the next set_current mark the slot dirty whatever the context was last known to hold.
 	template <typename Slot, unsigned N>
 	static void forget_context(SlotCache::Table<Slot, N> &table, unsigned i)
@@ -367,9 +379,17 @@ SlotCache::BorrowedView SlotCache::BorrowShaderResource(ID3D11DeviceContext1 *co
 	if (index < 0)
 		return {};
 
-	FillShaderResources(context, index, slot, 1);
-
 	Stage &stage = stages[index];
+
+	// Scripts that check slots mostly check the first few one after the other, and every read is a call of its own.
+	// Once the one in front was read the next ones come along with this one:
+	UINT count = 1;
+	if (slot && !stage.srv.has[slot] && stage.srv.known[slot - 1] && stage.srv_generation[slot - 1] == output_generation) {
+		while (count < READ_AHEAD && slot + count < SRV_SLOT_COUNT && !stage.srv.has[slot + count] && !stage.srv.known[slot + count])
+			count++;
+	}
+	FillShaderResources(context, index, slot, count);
+
 	ID3D11ShaderResourceView *view = stage.srv.current[slot];
 	if (!view)
 		return {};
@@ -504,15 +524,22 @@ void SlotCache::FillShaderResources(ID3D11DeviceContext1 *context, int index, UI
 	}
 
 	Helpers::fill_missing(table, first, count, [&](unsigned run_first, unsigned run_count) {
-		ID3D11ShaderResourceView *views[SRV_SLOT_COUNT] = {};
+		ID3D11ShaderResourceView *views[SRV_SLOT_COUNT];
+		std::fill_n(views, run_count, nullptr);
 
 		context_get_shader_resources(context, index, run_first, run_count, views);
 
 		for (unsigned i = 0; i < run_count; i++) {
-			Helpers::set_both(table, run_first + i, views[i]);
-			stages[index].srv_resource_known.reset(run_first + i);
-			generation[run_first + i] = output_generation;
-			Helpers::release(views[i]);
+			unsigned slot = run_first + i;
+
+			if (table.known[slot]) {
+				Helpers::set_both(table, slot, views[i]);
+				Helpers::release(views[i]);
+			} else {
+				Helpers::adopt_both(table, slot, views[i]);
+			}
+			stages[index].srv_resource_known.reset(slot);
+			generation[slot] = output_generation;
 		}
 	});
 }

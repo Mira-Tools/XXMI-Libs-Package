@@ -87,6 +87,8 @@ private:
 	static const unsigned STAGE_COUNT = 6;
 	static const unsigned SRV_SLOT_COUNT = D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT;
 	static const unsigned CB_SLOT_COUNT = D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
+	// How many shader resources are read at once when they are asked for one after the other:
+	static const unsigned READ_AHEAD = 7;
 
 	struct ConstantBuffer {
 		ID3D11Buffer *buffer;
