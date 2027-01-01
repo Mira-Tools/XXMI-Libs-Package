@@ -129,7 +129,7 @@ bool get_shader_bindings_from_bytecode(const void* data, size_t size, ShaderBind
 				{
 					if (slot < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT)
 					{
-						auto& r = out->resources[slot];
+						auto& r = out->resources.declare(slot);
 						r.type = ShaderResourceType::TYPED;
 						r.dimension = dxbc_dimension_to_srv(DECODE_D3D10_SB_RESOURCE_DIMENSION(token));
 						r.stride = 0;
@@ -160,7 +160,7 @@ bool get_shader_bindings_from_bytecode(const void* data, size_t size, ShaderBind
 				{
 					if (slot < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT)
 					{
-						auto& r = out->resources[slot];
+						auto& r = out->resources.declare(slot);
 						r.type = ShaderResourceType::RAW;
 						r.dimension = D3D_SRV_DIMENSION_BUFFEREX;
 						r.stride = 0;
@@ -193,7 +193,7 @@ bool get_shader_bindings_from_bytecode(const void* data, size_t size, ShaderBind
 				{
 					if (slot < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT)
 					{
-						auto& r = out->resources[slot];
+						auto& r = out->resources.declare(slot);
 						r.type = ShaderResourceType::STRUCTURED;
 						r.dimension = D3D_SRV_DIMENSION_BUFFER;
 						r.stride = stride;
@@ -229,7 +229,7 @@ bool get_shader_bindings_from_bytecode(const void* data, size_t size, ShaderBind
 				{
 					if (slot < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)
 					{
-						auto& cb = out->constant_buffers[slot];
+						auto& cb = out->constant_buffers.declare(slot);
 						cb.size = cb_size;
 						cb.type = DECODE_D3D10_SB_CONSTANT_BUFFER_ACCESS_PATTERN(token) ==
 							D3D10_SB_CONSTANT_BUFFER_DYNAMIC_INDEXED

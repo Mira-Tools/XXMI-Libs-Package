@@ -716,6 +716,7 @@ void HackerContext::DeferredShaderReplacement(ID3D11DeviceChild *shader, UINT64 
 	HRESULT hr;
 	unsigned i;
 	wstring tagline(L"//");
+	Microsoft::WRL::ComPtr<ID3DBlob> original_code;
 	vector<byte_t> patched_bytecode;
 	vector<char> asm_vector;
 	vector<uint32_t> linked_ids;
@@ -778,10 +779,11 @@ void HackerContext::DeferredShaderReplacement(ID3D11DeviceChild *shader, UINT64 
 		else {
 			if (orig_info->shaderModel == "bin") {
 				// Get shader model from bytecode.
-				if (!get_shader_model_from_bytecode(orig_info->byteCode->GetBufferPointer(), orig_info->byteCode->GetBufferSize(), &orig_info->shaderModel)) {
+				if (orig_info->byteCode.Model().empty()) {
 					LogInfo("%S %016I64x shader model detection from bytecode failed.\n", shader_type, hash);
 					goto out_drop;
 				}
+				orig_info->shaderModel = orig_info->byteCode.Model();
 				// Store shader model in cache.
 				G->mShaderModelCache.emplace(hash, ShaderModelCacheEntry{ orig_info->shaderModel });
 				LogInfo("%S %016I64x shader model %s detected from bytecode.\n", shader_type, hash, orig_info->shaderModel.c_str());
@@ -801,17 +803,12 @@ void HackerContext::DeferredShaderReplacement(ID3D11DeviceChild *shader, UINT64 
 		}
 
 		// Disassemble shader bytecode.
-		asm_text = BinaryToAsmText(
-			orig_info->byteCode->GetBufferPointer(),
-			orig_info->byteCode->GetBufferSize(),
-			G->patch_cb_offsets,
-			G->disassemble_undecipherable_custom_data);
-
-		if (asm_text.empty())
+		original_code = orig_info->byteCode.Unpack();
+		if (!original_code)
 			goto out_drop;
 
-		asm_text = BinaryToAsmText(orig_info->byteCode->GetBufferPointer(),
-				orig_info->byteCode->GetBufferSize(),
+		asm_text = BinaryToAsmText(original_code->GetBufferPointer(),
+				original_code->GetBufferSize(),
 				G->patch_cb_offsets,
 				G->disassemble_undecipherable_custom_data);
 		if (asm_text.empty())

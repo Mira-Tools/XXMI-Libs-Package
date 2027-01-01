@@ -678,7 +678,7 @@ static bool ReloadShader(wchar_t *shaderPath, wchar_t *fileName, HackerDevice *d
 	ID3D11DeviceChild* oldShader = NULL;
 	ID3D11DeviceChild* replacement = NULL;
 	ID3D11ClassLinkage* classLinkage;
-	ID3DBlob* shaderCode;
+	Microsoft::WRL::ComPtr<ID3DBlob> shaderCode;
 	string shaderModel;
 	wstring shaderType;		// "vs", "ps", "cs" maybe "gs"
 	wstring headerLine;		// First line of the HLSL file.
@@ -709,7 +709,9 @@ static bool ReloadShader(wchar_t *shaderPath, wchar_t *fileName, HackerDevice *d
 			shaderModel = iter.second.shaderModel;
 			shaderType = iter.second.shaderType;
 			timeStamp = iter.second.timeStamp;
-			shaderCode = iter.second.byteCode;
+			shaderCode = iter.second.byteCode.Unpack();
+			if (!shaderCode)
+				goto err;
 
 			// If we didn't find an original shader, that is OK, because it might not have been loaded yet.
 			// Just skip it in that case, because the new version will be loaded when it is used.
@@ -746,7 +748,7 @@ static bool ReloadShader(wchar_t *shaderPath, wchar_t *fileName, HackerDevice *d
 
 			// Compile anew. If timestamp is unchanged, the code is unchanged, continue to next shader.
 			ID3DBlob *pShaderBytecode = NULL;
-			if (!RegenerateShader(shaderPath, fileName, shaderModel.c_str(), hash, shaderType, shaderCode, &timeStamp, headerLine, &pShaderBytecode, errText))
+			if (!RegenerateShader(shaderPath, fileName, shaderModel.c_str(), hash, shaderType, shaderCode.Get(), &timeStamp, headerLine, &pShaderBytecode, errText))
 				continue;
 
 			// If we compiled but got nothing, that's a fatal error we need to report.
@@ -897,7 +899,10 @@ static bool WriteHLSL(string *asmText, string *hlslText, string *errText,
 	bool ret;
 
 	// Try to decompile the current byte code into HLSL:
-	*hlslText = Decompile(shader_info.byteCode, asmText);
+	auto code = shader_info.byteCode.Unpack();
+	if (!code)
+		return false;
+	*hlslText = Decompile(code.Get(), asmText);
 	if (hlslText->empty())
 		return false;
 
@@ -1011,6 +1016,10 @@ static void CopyToFixes(UINT64 hash, HackerDevice *device)
 	{
 		if (iter.second.hash == hash)
 		{
+			auto code = iter.second.byteCode.Unpack();
+			if (!code)
+				break;
+
 			if (G->marking_actions & MarkingAction::REGEX) {
 				// We don't have the patched assembly saved anywhere, and even if we did save it
 				// off while applying ShaderRegex that would only work when not loading from cache.
@@ -1018,7 +1027,7 @@ static void CopyToFixes(UINT64 hash, HackerDevice *device)
 				// RDEF making it not all that useful to look at. Instead we will disassemble the
 				// original shader now (with RDEF assuming the game didn't strip that), run
 				// ShaderRegex and output that.
-				asmText = BinaryToAsmText(iter.second.byteCode->GetBufferPointer(), iter.second.byteCode->GetBufferSize(), G->patch_cb_offsets);
+				asmText = BinaryToAsmText(code->GetBufferPointer(), code->GetBufferSize(), G->patch_cb_offsets);
 				if (asmText.empty())
 					break;
 				wstring tagline(L"// MANUALLY DUMPED ");
@@ -1038,7 +1047,7 @@ static void CopyToFixes(UINT64 hash, HackerDevice *device)
 			if (G->marking_actions & MarkingAction::HLSL) {
 				// TODO: Allow the decompiler to parse the patched CB offsets
 				// and move this line back to the common code path:
-				asmText = BinaryToAsmText(iter.second.byteCode->GetBufferPointer(), iter.second.byteCode->GetBufferSize(), false);
+				asmText = BinaryToAsmText(code->GetBufferPointer(), code->GetBufferSize(), false);
 				if (asmText.empty())
 					break;
 
@@ -1051,7 +1060,7 @@ static void CopyToFixes(UINT64 hash, HackerDevice *device)
 			}
 
 			if (asm_enabled) {
-				asmText = BinaryToAsmText(iter.second.byteCode->GetBufferPointer(), iter.second.byteCode->GetBufferSize(), G->patch_cb_offsets);
+				asmText = BinaryToAsmText(code->GetBufferPointer(), code->GetBufferSize(), G->patch_cb_offsets);
 				if (asmText.empty())
 					break;
 

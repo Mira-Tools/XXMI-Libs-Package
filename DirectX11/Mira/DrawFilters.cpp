@@ -97,8 +97,10 @@ bool IsInterface(ID3D11DeviceContext1 *context)
 bool LoadShader(ID3D11DeviceChild *handle, Dxbc *shader)
 {
 	auto i = lookup_reloaded_shader(handle);
-	return i != G->mReloadedShaders.end() && i->second.byteCode
-		&& shader->Load(i->second.byteCode->GetBufferPointer(), i->second.byteCode->GetBufferSize());
+	if (i == G->mReloadedShaders.end())
+		return false;
+	const ComPtr<ID3DBlob> code = i->second.byteCode.Unpack();
+	return code && shader->Load(code->GetBufferPointer(), code->GetBufferSize());
 }
 
 // On characters lamps are as bright as on the scenery at 1, and the game's own sun is near 0.3 of that. What wwmi-dx12

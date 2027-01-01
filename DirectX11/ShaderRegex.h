@@ -72,13 +72,46 @@ struct ShaderSlotRange
 	}
 };
 
+// What a shader declares of its slots, up to the last one it declares:
+// there is one for every shader of the game, and most use a few slots of the 128.
+template <typename Slot>
+class ShaderSlotTable
+{
+public:
+	// The slot to describe, for the parser, which has checked that there is such a slot:
+	Slot& declare(uint32_t slot)
+	{
+		if (slot >= slots.size())
+			slots.resize(slot + 1);
+		return slots[slot];
+	}
+
+	// Reads as not declared for anything past the end, whatever the slot:
+	const Slot& operator[](size_t slot) const
+	{
+		static const Slot none{};
+		return slot < slots.size() ? slots[slot] : none;
+	}
+
+	void shrink_to_fit() { slots.shrink_to_fit(); }
+
+private:
+	std::vector<Slot> slots;
+};
+
 struct ShaderBindings
 {
-	std::array<ShaderConstantBuffer, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT> constant_buffers{};
-	std::array<ShaderResource, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT> resources{};
+	ShaderSlotTable<ShaderConstantBuffer> constant_buffers;
+	ShaderSlotTable<ShaderResource> resources;
 
 	ShaderSlotRange constant_buffer_slots{};
 	ShaderSlotRange resource_slots{};
+
+	void shrink_to_fit()
+	{
+		constant_buffers.shrink_to_fit();
+		resources.shrink_to_fit();
+	}
 };
 
 // Each of these can return the indices of the groups that matched and were

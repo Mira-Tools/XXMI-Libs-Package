@@ -18,6 +18,7 @@
 #include "ResourceHash.h"
 #include "ResourceLoading.h"
 #include "ShaderRegex.h"
+#include "ShaderBytecode.h"
 #include "CommandList.h"
 #include "profiling.h"
 #include "lock.h"
@@ -137,7 +138,7 @@ struct OriginalShaderInfo
 	std::wstring shaderType;
 	std::string shaderModel;
 	ID3D11ClassLinkage* linkage;
-	ID3DBlob* byteCode;
+	ShaderBytecode byteCode;
 	FILETIME timeStamp;
 	ID3D11DeviceChild* replacement;
 	bool found;

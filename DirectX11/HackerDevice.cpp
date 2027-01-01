@@ -562,7 +562,7 @@ ID3D11DeviceContext1* HackerDevice::GetPassThroughOrigContext1()
 // Currently, critical lock must be taken BEFORE this is called.
 
 static void RegisterForReload(ID3D11DeviceChild* ppShader, UINT64 hash, wstring shaderType, string shaderModel,
-	ID3D11ClassLinkage* pClassLinkage, ID3DBlob* byteCode, FILETIME timeStamp, wstring text, bool deferred_replacement_candidate)
+	ID3D11ClassLinkage* pClassLinkage, const ShaderBytecode &byteCode, FILETIME timeStamp, wstring text, bool deferred_replacement_candidate)
 {
 	LogInfo("    shader registered for possible reloading: %016llx_%ls as %s - %ls\n", hash, shaderType.c_str(), shaderModel.c_str(), text.c_str());
 
@@ -1315,17 +1315,13 @@ HRESULT HackerDevice::ReplaceShaderFromShaderFixes(UINT64 hash,
 
 	if (G->hunting) {
 		// Hunting mode:  keep byteCode around for possible replacement or marking
-		ID3DBlob* blob;
-		hr = D3DCreateBlob(BytecodeLength, &blob);
-		if (SUCCEEDED(hr)) {
-			// We save the *original* shader bytecode, not the replaced shader,
-			// because we will use this in CopyToFixes and ShaderRegex in the
-			// event that the shader is deleted.
-			memcpy(blob->GetBufferPointer(), pShaderBytecode, blob->GetBufferSize());
-			EnterCriticalSectionPretty(&G->mCriticalSection);
-			RegisterForReload(*ppShader, hash, shaderType, shaderModel, pClassLinkage, blob, ftWrite, headerLine, false);
-			LeaveCriticalSection(&G->mCriticalSection);
-		}
+		// We save the *original* shader bytecode, not the replaced shader,
+		// because we will use this in CopyToFixes and ShaderRegex in the
+		// event that the shader is deleted.
+		ShaderBytecode kept = ShaderBytecode::Keep(hash, pShaderBytecode, BytecodeLength, get_shader_model_from_bytecode);
+		EnterCriticalSectionPretty(&G->mCriticalSection);
+		RegisterForReload(*ppShader, hash, shaderType, shaderModel, pClassLinkage, kept, ftWrite, headerLine, false);
+		LeaveCriticalSection(&G->mCriticalSection);
 	}
 
 	// FIXME: We have some very similar data structures that we should merge together:
@@ -1375,25 +1371,22 @@ HRESULT HackerDevice::ProcessShaderNotFoundInShaderFixes(UINT64 hash,
 	// state analysis we always need to keep a copy of the original bytecode for later analysis. For now the shader
 	// regex engine counts as deferred, though that may change with optimisations in the future.
 	if (G->hunting || !shader_regex_groups.empty() || Mira::DrawFilters::active) {
+		// Before the lock, which the draw calls take as well:
+		ShaderBytecode kept = ShaderBytecode::Keep(hash, pShaderBytecode, BytecodeLength, get_shader_model_from_bytecode);
 		EnterCriticalSectionPretty(&G->mCriticalSection);
-			ID3DBlob* blob;
-			hr = D3DCreateBlob(BytecodeLength, &blob);
-			if (SUCCEEDED(hr)) {
-				memcpy(blob->GetBufferPointer(), pShaderBytecode, blob->GetBufferSize());
-				RegisterForReload(*ppShader, hash, shaderType, "bin", pClassLinkage, blob, {0}, L"", true);
+			RegisterForReload(*ppShader, hash, shaderType, "bin", pClassLinkage, kept, {0}, L"", true);
 
-				// Also add the original shader to the original shaders
-				// map so that if it is later replaced marking_mode =
-				// original and depth buffer filtering will work:
-				if (lookup_original_shader(*ppShader) == end(G->mOriginalShaders)) {
-					// Since we are both returning *and* storing this we need to
-					// bump the refcount to 2, otherwise it could get freed and we
-					// may get a crash later in RevertMissingShaders, especially
-					// easy to expose with the auto shader patching engine
-					// and reverting shaders:
-					(*ppShader)->AddRef();
-					G->mOriginalShaders[*ppShader] = *ppShader;
-				}
+			// Also add the original shader to the original shaders
+			// map so that if it is later replaced marking_mode =
+			// original and depth buffer filtering will work:
+			if (lookup_original_shader(*ppShader) == end(G->mOriginalShaders)) {
+				// Since we are both returning *and* storing this we need to
+				// bump the refcount to 2, otherwise it could get freed and we
+				// may get a crash later in RevertMissingShaders, especially
+				// easy to expose with the auto shader patching engine
+				// and reverting shaders:
+				(*ppShader)->AddRef();
+				G->mOriginalShaders[*ppShader] = *ppShader;
 			}
 		LeaveCriticalSection(&G->mCriticalSection);
 	}
@@ -1465,8 +1458,6 @@ void CleanupShaderMaps(ID3D11DeviceChild *handle)
 				i->second.replacement->Release();
 			if (i->second.regex_shader)
 				i->second.regex_shader->Release();
-			if (i->second.byteCode)
-				i->second.byteCode->Release();
 			if (i->second.linkage)
 				i->second.linkage->Release();
 			G->mReloadedShaders.erase(i);
@@ -2557,6 +2548,7 @@ static void CacheShaderBindings(uint64_t hash, const void* pShaderBytecode, SIZE
 	ShaderBindings bindings{};
 
 	const bool parsed = get_shader_bindings_from_bytecode( pShaderBytecode, BytecodeLength, &bindings);
+	bindings.shrink_to_fit();
 
 	{
 		CriticalSectionGuard(&G->mShaderBindingsLock);
