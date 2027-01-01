@@ -24,6 +24,7 @@
 #include "Mira/EngineHooks.h"
 #include "Mira/StageHost.h"
 #include "Mira/MediaScript.h"
+#include "Mira/ShaderCompiles.h"
 #include <chrono>
 
 #include "vector"
@@ -4901,6 +4902,7 @@ void LoadConfigFile()
 	gLogDebug = gLogVerbosity == LogVerbosity::DEBUG;
 
 	Mira::Scripts::Loading();
+	Mira::ShaderCompiles::Loading();
 	ParseIniFile(iniFile);
 	InsertBuiltInIniSections();
 

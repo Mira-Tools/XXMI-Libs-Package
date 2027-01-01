@@ -196,6 +196,7 @@
     <ClCompile Include="Mira\DxbcFlow.cpp" />
     <ClCompile Include="Mira\OutlineShader.cpp" />
     <ClCompile Include="Mira\MatchCache.cpp" />
+    <ClCompile Include="Mira\ShaderCompiles.cpp" />
     <ClCompile Include="Mira\TextureLook.cpp" />
     <ClCompile Include="Mira\TextureMatches.cpp" />
     <ClCompile Include="Mira\TextureSignature.cpp" />
@@ -340,6 +341,7 @@
     <ClInclude Include="Mira\DxbcFlow.h" />
     <ClInclude Include="Mira\OutlineShader.h" />
     <ClInclude Include="Mira\MatchCache.h" />
+    <ClInclude Include="Mira\ShaderCompiles.h" />
     <ClInclude Include="Mira\TextureFormat.h" />
     <ClInclude Include="Mira\TextureLook.h" />
     <ClInclude Include="Mira\TextureMatches.h" />

@@ -288,6 +288,9 @@
     <ClCompile Include="Mira\MatchCache.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\ShaderCompiles.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
     <ClCompile Include="Mira\TextureLook.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
@@ -637,6 +640,9 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\MatchCache.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\ShaderCompiles.h">
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\TextureFormat.h">
