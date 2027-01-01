@@ -199,6 +199,14 @@
     <ClCompile Include="Mira\TextureSignature.cpp" />
     <ClCompile Include="Mira\LampShader.cpp" />
   </ItemGroup>
+  <!-- Mira's own modules. Their sources are UTF-8, and names that repeat between them need folders of their own. -->
+  <ItemGroup>
+    <ClCompile Include="Mira\motion\*.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
+    </ClCompile>
+    <ClInclude Include="Mira\motion\*.h" />
+  </ItemGroup>
   <ItemGroup>
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d11\d3d11_resource_call_vtable.inl" />
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d12\d3d12_resource_call_vtable.inl" />

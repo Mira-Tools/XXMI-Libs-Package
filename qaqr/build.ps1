@@ -40,23 +40,41 @@ try {
     if ($Test) {
         Import-Module (Join-Path $taskVisualStudio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
         Enter-VsDevShell -VsInstallPath $taskVisualStudio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-        Push-Location $taskWork
-        try {
-            # Every file in tests is a program of its own that prints what failed. Each gets the runtime just built.
-            $taskProbes = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp') {
-                $name = $file.BaseName
-                $build = 'cl.exe /nologo /EHsc /std:c++20 /O2 /MT "{0}" /Fo{1}.obj /Fe{1}.exe && .\{1}.exe "{2}"' -f $file.FullName, $name, (Join-Path $taskWork 'd3d11.dll')
-                $process = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c "' + $build + '"') -WorkingDirectory $taskWork -NoNewWindow -PassThru -RedirectStandardOutput "$name.log" -RedirectStandardError "$name.err"
-                $null = $process.Handle # keeps the exit code readable after the process has ended
-                [pscustomobject]@{ Name = $name; Process = $process }
+        # Every test is one file that passes when its program ends with 0. A line "// with: ..." near its top names the
+        # sources of the runtime it is compiled with. Tests do not depend on each other and run side by side.
+        $taskQueue = [Collections.Generic.Queue[object]]::new()
+        foreach ($taskFile in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp') {
+            $taskFolder = Join-Path $taskWork ('tests/' + $taskFile.BaseName)
+            New-Item -ItemType Directory -Path $taskFolder -Force | Out-Null
+            $taskWith = Get-Content -LiteralPath $taskFile.FullName -TotalCount 8 -Encoding UTF8 | Where-Object { $_ -match '^// with: ' } | ForEach-Object { $_.Substring(9).Trim() -split '\s+' }
+            $taskInputs = @($taskFile.FullName) + @($taskWith | Where-Object { $_ } | ForEach-Object { Join-Path (Join-Path $taskSource 'DirectX11') $_ }) | ForEach-Object { '"' + $_ + '"' }
+            $taskQueue.Enqueue(@{ Name = $taskFile.BaseName; Folder = $taskFolder; Compile = '/nologo /EHsc /std:c++20 /utf-8 /O2 /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ' + ($taskInputs -join ' ') + ' /Fe:test.exe' })
+        }
+        $taskSlots = [Math]::Max(2, [Math]::Min(6, [int]([Environment]::ProcessorCount / 4)))
+        $taskRunning = @()
+        $taskFailures = @()
+        while ($taskQueue.Count -or $taskRunning) {
+            while ($taskQueue.Count -and $taskRunning.Count -lt $taskSlots) {
+                $taskItem = $taskQueue.Dequeue()
+                # Compiling and running are one unit of work, so a test starts as soon as it is built.
+                $taskCommand = '/d /c "cl.exe ' + $taskItem.Compile + ' && .\test.exe"'
+                $taskItem.Process = Start-Process -FilePath $env:ComSpec -ArgumentList $taskCommand -WorkingDirectory $taskItem.Folder -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $taskItem.Folder 'output.txt') -RedirectStandardError (Join-Path $taskItem.Folder 'errors.txt')
+                # Without this the exit code is lost once the process has ended.
+                $null = $taskItem.Process.Handle
+                $taskRunning += $taskItem
             }
-            $taskFailed = @(foreach ($probe in $taskProbes) {
-                $probe.Process.WaitForExit()
-                if ($probe.Process.ExitCode -ne 0) { Get-Content "$($probe.Name).log", "$($probe.Name).err" | Write-Host; $probe.Name }
-            })
-            if ($taskFailed) { throw 'Failed checks: ' + ($taskFailed -join ', ') }
-            Write-Output ('Checks passed: ' + ($taskProbes.Name -join ', '))
-        } finally { Pop-Location }
+            Start-Sleep -Milliseconds 200
+            foreach ($taskItem in @($taskRunning | Where-Object { $_.Process.HasExited })) {
+                $taskLines = @(Get-Content -LiteralPath (Join-Path $taskItem.Folder 'output.txt') -Encoding UTF8) + @(Get-Content -LiteralPath (Join-Path $taskItem.Folder 'errors.txt') -Encoding UTF8) | Where-Object { $_.Trim() }
+                if ($taskItem.Process.ExitCode) {
+                    $taskFailures += $taskItem.Name
+                    Write-Output ('FAIL ' + $taskItem.Name)
+                    $taskLines | Select-Object -Last 40 | Write-Output
+                } else { Write-Output ('PASS ' + $taskItem.Name + ': ' + ($taskLines | Select-Object -Last 1)) }
+            }
+            $taskRunning = @($taskRunning | Where-Object { !$_.Process.HasExited })
+        }
+        if ($taskFailures) { throw ('Tests failed: ' + ($taskFailures -join ', ')) }
     }
     $taskHash = [Security.Cryptography.SHA256]::Create()
     $taskStream = [IO.File]::OpenRead((Join-Path $taskWork 'd3d11.dll'))
