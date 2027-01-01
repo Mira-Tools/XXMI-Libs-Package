@@ -1,5 +1,5 @@
 // A made-up game draws characters the way Unreal does, and the stage makes some of them dance. No graphics API.
-// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
+// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/rig/swing.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
 #include "../../DirectX11/Mira/stage/faces.h"
@@ -189,7 +189,7 @@ int main() {
     save_vmd(folder/"MMD"/"2 Duet"/"view.vmd",film);
     std::ofstream(folder/"MMD"/"2 Duet"/"set.ini")<<"[set]\nname=Duet\nmotion=a.vmd\nmotion2=b.vmd\ncamera=view.vmd\nmusic=song.mp3\naudio_offset=-0.5\n";
     std::ofstream(folder/"MMD"/"2 Duet"/"song.mp3")<<"only its name counts here";
-    std::ofstream(folder/"mira-stage.ini")<<"[stage]\nenabled=on\nfade=0.1\n";
+    std::ofstream(folder/"mira-stage.ini")<<"[stage]\nenabled=on\nfade=0.1\ncloth=live\n";
     static std::vector<std::string> lines;
     auto player=std::make_unique<Tape>();
     auto *const tape=player.get();
@@ -443,7 +443,7 @@ int main() {
     Sleep(1100);
     const auto file=[&] {std::ifstream in(folder/"mira-stage.ini",std::ios::binary);return std::string(std::istreambuf_iterator<char>(in),{});};
     CHECK(game.until([&] {return file().find("place1=0.000,0.000,0.500,0.0")!=std::string::npos;},200));
-    CHECK(file().starts_with("[stage]\r\nenabled=on\r\nfade=0.1\r\n") && stage::parse_settings(file(),nullptr).places[0]==(motion::Spot{1,0,0,90}));
+    CHECK(file().starts_with("[stage]\r\nenabled=on\r\nfade=0.1\r\ncloth=live\r\n") && stage::parse_settings(file(),nullptr).places[0]==(motion::Spot{1,0,0,90}));
     CHECK(ask("place 0 reset").empty() && ask("place 1 reset").empty());
     game.run(60);
     CHECK(close(at(star,"Pelvis"),star.at+hips,.5f));
@@ -574,6 +574,15 @@ int main() {
     std::cout<<"joints turn by up to "<<dance_alone<<" degrees a second in the dance, by "<<seam[1]<<" where it starts over and "<<seam[0]<<" without a blend, by "
         <<change[1]<<" into another work and "<<change[0]<<" without\n";
     CHECK(seam[1]<limit && seam[1]<seam[0]*.5f && change[1]<limit);
+    // Hair and skirts on springs, over starts, jumps and changes of hands, and with everybody at once.
+    director.option("cloth","swing");
+    director.option("squad","on");
+    game.run(200);
+    director.seek(7.8);
+    game.run(60);
+    CHECK(game.whole(a) && game.whole(copy) && game.mismatches==0 && game.foreign==0);
+    director.option("squad","off");
+    director.option("cloth","live");
     director.stop();
     game.run(30);
 
@@ -747,6 +756,7 @@ int main() {
     CHECK(stage::with_places(saved,places)==saved && stage::with_places(saved,{})=="; mine\n[stage]\n# keys\nplay = F7\nfolder=Dances\n");
     for (const char *bad:{"place=1,2","place=6,0,0,0","place0=0,0,0,0","place9=0,0,0,0","place=,0,0,0"}) CHECK(!stage::parse_settings("[stage]\n"+std::string(bad)+"\n",key).valid);
     CHECK(stage::parse_settings("[stage]\nplay=F7\npause=F8\ncloth=frozen\nvolume=0.3\n",key).valid);
+    CHECK(stage::parse_settings("[stage]\n",key).cloth==rig::Cloth::Swing && stage::parse_settings("[stage]\ncloth=live\n",key).cloth==rig::Cloth::Live);
     CHECK(!stage::parse_settings("[stage]\nplay=F7\npause=F7\n",key).valid && !stage::parse_settings("[stage]\nfolder=..\n",key).valid &&
           !stage::parse_settings("[stage]\nloud=1\n",key).valid && !stage::parse_settings("",key).valid);
     if (failed) return 1;

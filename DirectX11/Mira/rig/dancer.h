@@ -1,5 +1,5 @@
 #pragma once
-#include "rig.h"
+#include "swing.h"
 #include "../motion/contact.h"
 #include <memory>
 
@@ -10,7 +10,8 @@ namespace mira::rig {
 enum class Cloth : uint8_t {
     Live,    // as the game simulates it
     Stable,  // a quarter of that, around its slow average
-    Frozen   // stiff, in the shape it had when the dance began
+    Frozen,  // stiff, in the shape it had when the dance began
+    Swing    // on springs of its own around that average, and off the legs
 };
 
 class Dancer {
@@ -49,7 +50,7 @@ public:
     // Where a bone of the body is now, in component space. For tests and for the camera.
     Vec3 place(int bone) const {return targets[size_t(bone)].at;}
 private:
-    struct Target {Quat turn{0,0,0,1};Vec3 at{};};
+    using Target=Swing::Place;
     struct Hang {
         int root=-1;            // the first bone of the skirt chain this one belongs to
         Vec3 out{};             // away from the body, level
@@ -70,6 +71,7 @@ private:
     std::vector<Hang> hang;
     bool skirts{};
     int thigh[2]{-1,-1},calf[2]{-1,-1},pelvis=-1;
+    Swing swing;
 
     std::vector<Affine> live,back,made,madeBefore; // back: the inverse of a body bone's own matrix
     std::vector<Affine> carry,carryBefore;         // what a body bone's followers go through
@@ -78,6 +80,10 @@ private:
     std::vector<char> settled;
     std::vector<Quat> swayed;
     std::vector<Vec3> swayedAt;
+    std::vector<Swing::Goal> goals;
+    std::vector<uint32_t> learnt;                  // the frame `rest` took something from
+    bool swinging{};                               // in this frame
+    int lateness{};                                // frames in which a part of a chain was missing
     uint32_t frame{};
     bool solved{},moving{};
     float mix{};
@@ -88,6 +94,9 @@ private:
     Vec3 to_game(Vec3 v) const;
     Quat to_game(Quat q) const;
     void solve();
+    void learn(int bone,const Affine &own);
+    void lift();
+    void hang_on();
     void follow(int bone);
 };
 }

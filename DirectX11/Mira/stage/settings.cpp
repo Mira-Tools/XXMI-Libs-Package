@@ -70,6 +70,7 @@ bool set_option(Settings &s,std::string_view name,std::string_view value) {
         if (value=="live") s.cloth=rig::Cloth::Live;
         else if (value=="stable") s.cloth=rig::Cloth::Stable;
         else if (value=="frozen") s.cloth=rig::Cloth::Frozen;
+        else if (value=="swing") s.cloth=rig::Cloth::Swing;
         else return false;
         return true;
     }
@@ -88,7 +89,7 @@ std::string describe(const Settings &s) {
     number("volume",s.volume);number("game_volume",s.gameVolume);number("speed",s.speed);number("audio_offset",s.audioOffset);
     number("stride",s.stride);number("spacing",s.spacing);number("blend",s.blend);number("fade",s.fade);
     number("camera_distance",s.cameraDistance);number("camera_height",s.cameraHeight);number("camera_fov",s.cameraFov);
-    add("cloth",s.cloth==rig::Cloth::Live?"\"live\"":s.cloth==rig::Cloth::Stable?"\"stable\"":"\"frozen\"");
+    add("cloth",s.cloth==rig::Cloth::Live?"\"live\"":s.cloth==rig::Cloth::Stable?"\"stable\"":s.cloth==rig::Cloth::Swing?"\"swing\"":"\"frozen\"");
     return out;
 }
 Settings parse_settings(std::string_view text,int (*key)(std::string_view)) {

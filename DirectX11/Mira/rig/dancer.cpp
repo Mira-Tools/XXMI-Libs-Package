@@ -49,11 +49,11 @@ Prepared prepare(const Rig &rig) {
 }
 
 Dancer::Dancer(std::shared_ptr<const Rig> r,const motion::Skeleton &source):rig(std::move(r)),bind(prepare(*rig).bones),map(source,bind),game(prepare(*rig).index),
-    basis(basis_of(*rig)) {
+    basis(basis_of(*rig)),swing(*rig) {
     const size_t n=rig->bones.size();
     live.resize(n);back.resize(n);made.resize(n);madeBefore.resize(n);carry.resize(n);carryBefore.resize(n);
     seen.assign(n,0);done.assign(n,0);
-    targets.resize(n);rest.resize(n);settled.assign(n,0);swayed.assign(n,{0,0,0,1});swayedAt.resize(n);hang.resize(n);
+    targets.resize(n);rest.resize(n);settled.assign(n,0);swayed.assign(n,{0,0,0,1});swayedAt.resize(n);hang.resize(n);goals.resize(n);learnt.assign(n,0);
     pelvis=rig->find(role::pelvis);
     if (const int h=rig->find(role::head);h>=0) headHeight=rig->bones[size_t(h)].joint.z;
     for (const bool left:{true,false}) {
@@ -203,8 +203,15 @@ void Dancer::solve() {
         carry[i]=invert(live[i],back[i])?mul(made[i],back[i]):made[i];
         if (!moving) {madeBefore[i]=made[i];carryBefore[i]=carry[i];}
     }
-    if (!pushing) return;
-    // Legs lift the skirt in front of them.
+    swinging=false;
+    if (pushing) lift();
+    if (cloth!=Cloth::Swing) swing.reset();
+    else if (swing.joints()) hang_on();
+}
+
+// Legs lift the skirt in front of them.
+void Dancer::lift() {
+    const auto &bones=rig->bones;
     const auto &hips=targets[size_t(pelvis)];
     struct Lift {Vec3 way{};float angle{};} lift[2];
     for (int k=0;k<2;++k) {
@@ -219,6 +226,45 @@ void Dancer::solve() {
         const int p=bones[i].parent;
         swayedAt[i]=int(i)==h.root?bones[i].joint:swayedAt[size_t(p)]+rotate(swayed[size_t(p)],bones[i].joint-bones[size_t(p)].joint);
     }
+}
+
+// What the game makes of a follower on average, against its anchor: a turn and the place of its joint.
+void Dancer::learn(int bone,const Affine &own) {
+    const auto i=size_t(bone);
+    if (learnt[i]==frame) return;
+    learnt[i]=frame;
+    const Target now{rotation(own),transform(own,rig->bones[i].joint)};
+    auto &r=rest[i];
+    if (!settled[i]) {
+        r=now;
+        settled[i]=1;
+        return;
+    }
+    const float k=1-std::exp(-elapsed/1.5f);
+    r.turn=math::slerp(r.turn,now.turn,k);
+    r.at=r.at+(now.at-r.at)*k;
+}
+// The chains, once the body stands. Until the game has shown all of them they stay as it has them.
+void Dancer::hang_on() {
+    const auto &bones=rig->bones;
+    bool whole=true;
+    for (size_t i=0;i<bones.size();++i) if (swing.moves(int(i))) {
+        const auto a=size_t(bones[i].anchor);
+        if (seen[i]==frame && seen[a]==frame) learn(int(i),mul(back[a],live[i]));
+        // A section that stays hidden must not keep the others waiting.
+        if (!settled[i] && lateness>20) rest[i]={{0,0,0,1},bones[i].joint};
+        else whole=whole && settled[i];
+        goals[i]={rest[i]};
+        if (pushing && hang[i].root>=0)
+            goals[i]={{math::normalize(swayed[i]*rest[i].turn),swayedAt[i]+rotate(swayed[i],rest[i].at-bones[i].joint)},hang[i].out,2*std::acos(std::min(swayed[i].w,1.f))};
+    }
+    if (!whole) {
+        ++lateness;
+        return;
+    }
+    if (!moving) swing.reset();
+    swing.step(elapsed,targets,goals,pushing);
+    swinging=true;
 }
 
 void Dancer::follow(int bone) {
@@ -249,14 +295,32 @@ void Dancer::follow(int bone) {
     }
     const bool shown=seen[i]==frame && seen[a]==frame;
     const bool chain=b.kind==Kind::Cloth;
-    if (!chain || (cloth==Cloth::Live && hang[i].root<0) || (cloth==Cloth::Live && !pushing)) {
+    if (chain && swinging && swing.moves(bone)) {
+        // Against its anchor, which may have another size than in the reference pose.
+        const auto &hold=targets[a];
+        const auto over=inverse(hold.turn);
+        const auto &at=swing.at(bone);
+        Target to{math::normalize(over*at.turn),rig->bones[a].joint+rotate(over,at.at-hold.at)};
+        if (shown) {
+            const auto own=mul(back[a],live[i]);
+            learn(bone,own);
+            // The fade starts from what the game shows.
+            const auto was=transform(own,b.joint);
+            if (mix<1) to={math::slerp(rotation(own),to.turn,mix),was+(to.at-was)*mix};
+        }
+        made[i]=mul(made[a],placed(to.turn,b.joint,to.at));
+        if (!moving) madeBefore[i]=made[i];
+        return;
+    }
+    const bool game_moves=cloth==Cloth::Live || cloth==Cloth::Swing;
+    if (!chain || (game_moves && hang[i].root<0) || (game_moves && !pushing)) {
         made[i]=mul(carry[a],live[i]);
         if (!moving) madeBefore[i]=made[i];
         return;
     }
     // Against its anchor: a turn and the place of its joint.
     Affine own=mul(back[a],live[i]);
-    if (cloth!=Cloth::Live) {
+    if (!game_moves) {
         const Target now{rotation(own),transform(own,b.joint)};
         auto &r=rest[i];
         if (!settled[i] || !shown) {

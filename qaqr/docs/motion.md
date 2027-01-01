@@ -71,8 +71,8 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `blend` | `0.25` | Seconds to turn from one pose to the next where a performance starts over, jumps, or gives way to another one. `0` jumps. |
 | `squad` | `off` | A motion for one is danced by up to four characters on screen, each in its own place. |
 | `stop_on_move` | `on` | The dance ends when the character is moved by more than 30 cm. |
-| `cloth` | `live` | `live` keeps the game's simulation, `stable` calms it to a quarter around its slow average, `frozen` stiffens it. |
-| `legs` | `on` | Legs lift the skirt in front of them. |
+| `cloth` | `swing` | How hair, skirts and the like move, see below. `swing`, `live`, `stable` or `frozen`. |
+| `legs` | `on` | Legs lift the skirt in front of them, and with `swing` keep it off. |
 | `faces` | `on` | Expressions, see below. |
 | `fade` | `0.4` | Seconds to blend in and out. |
 | `camera_distance`, `camera_height`, `camera_fov` | `1`, `0`, `0` | A factor, metres and degrees on top of the camera. |
@@ -87,6 +87,24 @@ Two parts of one work are placed around the first dancer. With `squad` everyone 
 - `spacing` moves the places of the dancers away from the middle between them, not their steps. While they change places
   their feet slide a little with it. It has no effect with `squad`, where everyone dances where they stand.
 - `blend` bends the body only. The camera cuts, as camera work is made to.
+
+### Hair and clothes
+
+The game moves them for a character who stands there and does not know of the dance. What `cloth` makes of that:
+
+| Value | Meaning |
+|---|---|
+| `swing` | Chains of bones swing on springs of their own, with the dance. Their shape is the slow average of what the game shows. Skirts stay outside the legs and hair outside the head, the trunk and the arms. |
+| `live` | What the game shows, moved along with the body. |
+| `stable` | A quarter of its movement around that average. |
+| `frozen` | Stiff. |
+
+- With all of them a raised leg lifts the skirt in front of it, unless `legs` is `off`.
+- With `swing` some parts stay as with `live`: bones without a second one behind them, such as short strands and the
+  chest, chains whose joints were not worked out to within 3 cm, and those the game bends far from the reference pose,
+  such as a hose or a strap that ends somewhere else.
+- A skirt can still cut a leg right below the waist, where no bone moves it, and for a moment in the wildest kicks.
+- What is shown is the same at every frame rate, and costs about 0.1 ms a frame for a dancer with 150 such bones.
 
 ### The game's own sound
 

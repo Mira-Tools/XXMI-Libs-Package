@@ -1,6 +1,6 @@
 // The Direct3D 11 layer on WARP: a small game skins characters in a vertex shader, and what the shader puts out is
 // compared with the dance worked out on the CPU. Draws nothing on screen.
-// with: Mira/StageD3D11.cpp Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
+// with: Mira/StageD3D11.cpp Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/rig/swing.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
 #include "../../DirectX11/Mira/StageD3D11.h"
@@ -66,7 +66,7 @@ int main() {
         std::ofstream(folder/"MMD"/"faces.ini")<<"[face "<<key<<"]\nあ = 2\n";
     }
     save_vmd(folder/"MMD"/"One"/"motion.vmd",dance);
-    std::ofstream(folder/"mira-stage.ini")<<"[stage]\nfade=0\n";
+    std::ofstream(folder/"mira-stage.ini")<<"[stage]\nfade=0\ncloth=live\n";
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> base;
