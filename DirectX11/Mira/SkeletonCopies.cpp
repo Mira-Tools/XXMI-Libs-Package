@@ -571,22 +571,23 @@ void StopTracking(Mod &mod)
 	StopFollowing();
 }
 
-bool SplitName(const std::wstring &name, std::wstring *ini_namespace, std::wstring *tail)
+// The name a section or variable has in its namespace, and that namespace in lower case.
+std::wstring_view TailOf(std::wstring_view name)
+{
+	return name.substr(name.rfind(L'\\') + 1);
+}
+bool NamespaceOf(const std::wstring &name, std::wstring *ini_namespace)
 {
 	size_t first = name.find(L'\\'), last = name.rfind(L'\\');
 	if (first == std::wstring::npos || first == last)
 		return false;
 
-	*ini_namespace = name.substr(first + 1, last - first - 1);
-	*tail = name.substr(last + 1);
-	for (std::wstring *part : {ini_namespace, tail}) {
-		for (wchar_t &c : *part)
-			c = towlower(c);
-	}
+	ini_namespace->assign(name, first + 1, last - first - 1);
+	lower_text(ini_namespace);
 	return true;
 }
 
-bool IsMergeGate(const std::wstring &name)
+bool IsMergeGate(std::wstring_view name)
 {
 	return name.starts_with(L"merge_status_id") || name.starts_with(L"state_id");
 }
@@ -604,7 +605,7 @@ void Build()
 {
 	std::unordered_map<std::wstring, Mod*> by_namespace;
 	std::unordered_map<Mod*, std::unordered_map<std::wstring, int>> ranges;
-	std::wstring ini_namespace, tail;
+	std::wstring ini_namespace;
 
 	for (auto &mod : mods)
 		mod->tracking = false;
@@ -614,8 +615,10 @@ void Build()
 	if (mode == DisplaySettings::Copies::OFF)
 		return;
 
+	// The names of resources and variables are in lower case. There are thousands of them and of sections,
+	// so what they are called is asked first and whose they are only after that.
 	for (auto &entry : customResources) {
-		if (!SplitName(entry.first, &ini_namespace, &tail) || tail != L"mergedskeletonrw")
+		if (TailOf(entry.first) != L"mergedskeletonrw" || !NamespaceOf(entry.first, &ini_namespace))
 			continue;
 		auto update = explicitCommandListSections.find(L"commandlist\\" + ini_namespace + L"\\updatemergedskeleton");
 		if (update == explicitCommandListSections.end())
@@ -630,34 +633,37 @@ void Build()
 		return;
 
 	auto find = [&](const std::wstring &name) -> Mod* {
-		if (!SplitName(name, &ini_namespace, &tail))
+		if (!NamespaceOf(name, &ini_namespace))
 			return nullptr;
 		auto i = by_namespace.find(ini_namespace);
 		return i == by_namespace.end() ? nullptr : i->second;
 	};
 
 	for (auto &entry : customResources) {
-		Mod *mod = find(entry.first);
-		if (!mod)
+		const std::wstring_view tail = TailOf(entry.first);
+		const bool merged_into = tail == L"mergedskeletonrw" || tail == L"extramergedskeletonrw";
+		if (!merged_into && tail != L"mergedskeleton" && tail != L"extramergedskeleton"
+				&& !tail.starts_with(L"remappedskeletoncomponent") && !tail.starts_with(L"extraremappedskeletoncomponent"))
 			continue;
-		bool merged_into = tail == L"mergedskeletonrw" || tail == L"extramergedskeletonrw";
-		if (merged_into || tail == L"mergedskeleton" || tail == L"extramergedskeleton"
-				|| tail.starts_with(L"remappedskeletoncomponent") || tail.starts_with(L"extraremappedskeletoncomponent"))
+		if (Mod *mod = find(entry.first))
 			mod->resources.push_back({&entry.second, merged_into});
 	}
 	for (auto &entry : command_list_globals) {
-		Mod *mod = find(entry.first);
-		if (mod && IsMergeGate(tail))
+		if (!IsMergeGate(TailOf(entry.first)))
+			continue;
+		if (Mod *mod = find(entry.first))
 			mod->gates.push_back(&entry.second);
 	}
 	for (auto &entry : G->mTextureOverrideMap) {
 		for (TextureOverride &override : entry.second) {
-			Mod *mod = find(override.ini_section);
+			const bool bones = override.filter_index == BONE_DATA_FILTER_INDEX;
+			const bool component = override.has_draw_context_match && !override.command_list.commands.empty();
+			Mod *mod = bones || component ? find(override.ini_section) : nullptr;
 			if (!mod)
 				continue;
-			if (override.filter_index == BONE_DATA_FILTER_INDEX)
+			if (bones)
 				mod->bone_hash = entry.first;
-			if (!override.has_draw_context_match || override.command_list.commands.empty())
+			if (!component)
 				continue;
 
 			auto &indices = ranges[mod];
