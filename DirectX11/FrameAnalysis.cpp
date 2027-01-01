@@ -173,6 +173,15 @@ void FrameAnalysisContext::FrameAnalysisLogW(const wchar_t* fmt, ...)
 	va_end(ap);
 }
 
+// Every call the game makes on a context passes through one of the methods
+// below, so while there is nothing to log not even the call is made. An open
+// log counts as something to log, as it is what closes it after the analysis:
+#define FrameAnalysisLog(...) \
+	do { \
+		if (G->analyse_frame || gLogDebug || frame_analysis_log) \
+			(FrameAnalysisLog)(__VA_ARGS__); \
+	} while (0)
+
 #define FALogInfo(fmt, ...) { \
 	FrameAnalysisLogW("3DMigoto " fmt, __VA_ARGS__); \
 } while (0)

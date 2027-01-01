@@ -45,9 +45,14 @@ std::vector<std::shared_ptr<CommandList>> dynamically_allocated_command_lists;
 // Adds consistent "3DMigoto" prefix to frame analysis log with appropriate
 // level of indentation for the current recursion level. Using a
 // macro instead of a function for this to concatenate static strings:
+//
+// Every command passes here on every run, so nothing is called, and none of the
+// arguments are worked out, unless there is a log for them to go to. A frame
+// analysis log left open is closed by the next call the game makes:
 #define COMMAND_LIST_LOG(state, fmt, ...) \
 	do { \
-		(state)->mHackerContext->FrameAnalysisLog("3DMigoto%*s " fmt, state->recursion + state->extra_indent, "", __VA_ARGS__); \
+		if (G->analyse_frame || gLogDebug) \
+			(state)->mHackerContext->FrameAnalysisLog("3DMigoto%*s " fmt, state->recursion + state->extra_indent, "", __VA_ARGS__); \
 	} while (0)
 
 // %f prints the tiny floats an @ identity encodes to as 0.000000,
