@@ -16,6 +16,7 @@
 #include "ResourceHash.h"
 #include "HackerInputLayout.h"
 #include "Mira/ScriptClock.h"
+#include "Mira/TextureMemory.h"
 
 // Used to prevent typos leading to infinite recursion (or at least overflowing
 // the real stack) due to a section running itself or a circular reference. 64
@@ -103,6 +104,10 @@ public:
 	unsigned resolved_capacity;
 
 	int recursion;
+	// Inside this many custom shaders with a pixel shader of their own:
+	int custom_pixel_shaders = 0;
+	// A resource is resolved for a property of it, not for its contents:
+	bool describing = false;
 	int extra_indent;
 	LARGE_INTEGER profiling_time_recursive;
 
@@ -656,6 +661,13 @@ public:
 	// copies or clears into. Such a resource may not share a GPU resource
 	// loaded from a file with another section, see ShareableFromFile():
 	bool written_by_command_list;
+	// Set while parsing for every resource some command list copies whole:
+	bool copied_by_command_list = false;
+	// Manages the resource if it is a texture that may be reduced or
+	// released while the card is short of memory:
+	Mira::TextureHolder managed{&resource};
+	// What a texture is loaded for, set just before it is:
+	Mira::TextureUse texture_use = Mira::TextureUse::Full;
 
 	// Used to override description when copying or synthesise resources
 	// from scratch:
@@ -707,6 +719,10 @@ private:
 	// bind_flags are the ones the resource is actually created with, which
 	// for buffers are only known once OverrideBufferDesc() has run:
 	bool ShareableFromFile(D3D11_BIND_FLAG effective_bind_flags);
+	// Whether nothing but shaders reading it can tell a texture apart from
+	// another copy of it:
+	bool TextureMayMove();
+	void ManageTexture(std::shared_ptr<Mira::FileTexture> texture, bool may_move);
 	DirectX::DDS_LOADER_FLAGS GetDDSFlags();
 	void LoadFromFile(ID3D11Device *mOrigDevice);
 	void LoadBufferFromFile(ID3D11Device *mOrigDevice);
@@ -1133,6 +1149,9 @@ struct ResourceCopyInfo {
 	UINT offset = 0; // In bytes
 	DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 	UINT size = 0;   // In bytes
+	// A texture handed from one custom resource to another, or one that is
+	// still being loaded, in which case there is no resource yet:
+	Mira::FileTexture *managed = nullptr;
 
 	ResourceCopyInfo() {}
 	ResourceCopyInfo(ID3D11Resource *resource, ID3D11View *view) :

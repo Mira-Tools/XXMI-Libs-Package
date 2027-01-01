@@ -3099,11 +3099,13 @@ void RunCustomShaderCommand::run(CommandListState *state)
 	// The reason for having a post command list is so that people can
 	// write 'ps-t100 = ResourceFoo; post ps-t100 = null' and have it work.
 	saved_post = state->post;
+	state->custom_pixel_shaders += custom_shader->ps_override;
 	state->post = false;
 	_RunCommandList(&custom_shader->command_list, state);
 	state->post = true;
 	_RunCommandList(&custom_shader->post_command_list, state);
 	state->post = saved_post;
+	state->custom_pixel_shaders -= custom_shader->ps_override;
 
 	// Finally restore the original shaders
 	if (custom_shader->vs_override)
@@ -7196,7 +7198,7 @@ void CustomResource::Substantiate(ID3D11Device *mOrigDevice1,
 
 	// If this custom resource has already been set through other means we
 	// won't overwrite it:
-	if (resource || view)
+	if (resource || view || managed)
 		return;
 
 	Profiling::resources_created++;
@@ -7254,6 +7256,12 @@ bool CustomResource::ShareableFromFile(D3D11_BIND_FLAG effective_bind_flags)
 
 	return !(effective_bind_flags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL
 				| D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_STREAM_OUTPUT));
+}
+
+bool CustomResource::TextureMayMove()
+{
+	return !written_by_command_list && !copied_by_command_list && !pool && pool_index == -2
+		&& bind_flags == D3D11_BIND_SHADER_RESOURCE && !(misc_flags & ~D3D11_RESOURCE_MISC_TEXTURECUBE);
 }
 
 void CustomResource::BufferDescForData(D3D11_BUFFER_DESC *desc, DWORD size)
@@ -7418,8 +7426,10 @@ void CustomResource::LoadFromFile(ID3D11Device *mOrigDevice1)
 	SharedResourceKey share_key;
 	DirectX::WIC_LOADER_FLAGS wic_flags = DirectX::WIC_LOADER_DEFAULT;
 	FileIdentity identity;
-	bool dds, share, has_identity = false;
+	bool dds, share, move, wic_flags_known, has_identity = false;
 	DirectX::DDS_LOADER_FLAGS dds_flags;
+	std::shared_ptr<Mira::FileTexture> texture;
+	Mira::TextureFile file_info;
 	size_t dot;
 	HRESULT hr;
 
@@ -7460,22 +7470,31 @@ void CustomResource::LoadFromFile(ID3D11Device *mOrigDevice1)
 	dds = dot != wstring::npos && !_wcsicmp(filename.c_str() + dot, L".dds");
 	dds_flags = GetDDSFlags();
 	share = ShareableFromFile(bind_flags);
+	move = TextureMayMove();
+	wic_flags_known = dds || WICFlagsWithoutData(&wic_flags);
 
 	// The texture kept from before the config was reloaded, if this file
 	// has not changed since and the section loads it the same way. A PNG
 	// whose color space is detected from its contents is not known to load
 	// the same way until it has been read, so that one is read first:
-	if (share && (dds || WICFlagsWithoutData(&wic_flags)) && GetFileIdentity(filename.c_str(), &identity)) {
+	if (share && wic_flags_known && GetFileIdentity(filename.c_str(), &identity)) {
 		TextureShareKey(&share_key, mOrigDevice1, bind_flags, misc_flags, dds, dds_flags, wic_flags);
-		resource = FindRetainedFileResource(share_key, filename, identity);
-		if (resource) {
+		resource = FindRetainedFileResource(share_key, filename, identity, &texture);
+		if (resource || texture) {
 			LogInfoW(L"Kept the texture loaded from unchanged %s before the reload\n", filename.c_str());
 			Profiling::resources_retained++;
 			device = mOrigDevice1;
 			is_null = false;
+			ManageTexture(std::move(texture), move);
 			return;
 		}
 	}
+
+	file_info.path = filename;
+	file_info.dds = dds;
+	file_info.bind_flags = bind_flags;
+	file_info.misc_flags = misc_flags;
+	file_info.load_flags = dds ? static_cast<UINT>(dds_flags) : static_cast<UINT>(wic_flags);
 
 	MappedFile file(filename.c_str());
 	if (!file.valid()) {
@@ -7486,19 +7505,22 @@ void CustomResource::LoadFromFile(ID3D11Device *mOrigDevice1)
 	// while the runtime copies the initial data out of the mapping:
 	file.prefetch();
 
-	if (!dds)
+	if (!dds) {
 		wic_flags = GetWICFlags(file.data, file.size);
+		file_info.load_flags = static_cast<UINT>(wic_flags);
+	}
 
+	has_identity = file.identity(&identity);
 	if (share) {
-		has_identity = file.identity(&identity);
 		TextureShareKey(&share_key, mOrigDevice1, bind_flags, misc_flags, dds, dds_flags, wic_flags);
 		resource = FindSharedFileResource(share_key, file.data, file.size,
-				&filename, has_identity ? &identity : nullptr);
-		if (resource) {
+				&filename, has_identity ? &identity : nullptr, &texture);
+		if (resource || texture) {
 			LogInfoW(L"Sharing the texture already loaded from identical %s\n", filename.c_str());
 			Profiling::resources_shared++;
 			device = mOrigDevice1;
 			is_null = false;
+			ManageTexture(std::move(texture), move);
 			return;
 		}
 	}
@@ -7519,12 +7541,26 @@ void CustomResource::LoadFromFile(ID3D11Device *mOrigDevice1)
 	if (SUCCEEDED(hr)) {
 		device = mOrigDevice1;
 		is_null = false;
+		texture = Mira::Textures::Adopt(file_info, mOrigDevice1, resource, file.data, file.size,
+				has_identity ? &identity : nullptr, move);
 		if (share)
-			ShareFileResource(share_key, filename, resource, has_identity ? &identity : nullptr);
+			ShareFileResource(share_key, filename, resource, has_identity ? &identity : nullptr, texture);
+		managed.Set(std::move(texture));
 		// TODO:
 		// format = ...
 	} else
 		LogOverlayW(LOG_WARNING, L"Failed to load custom texture resource %ls: 0x%x\n", filename.c_str(), hr);
+}
+
+// Shared with a section that loaded the same texture before. If this one has
+// other uses for it than reading it in a shader, it stays as it is:
+void CustomResource::ManageTexture(std::shared_ptr<Mira::FileTexture> texture, bool may_move)
+{
+	if (!texture)
+		return;
+	managed.Set(std::move(texture));
+	if (!may_move)
+		Mira::Textures::Pin(managed);
 }
 
 void CustomResource::SubstantiateBuffer(ID3D11Device *mOrigDevice1, const void *data, DWORD size, const MappedFile *share_file)
@@ -7799,6 +7835,8 @@ void CustomResource::OverrideOutOfBandInfo(DXGI_FORMAT *format, UINT *stride)
 
 void CustomResource::ResetRuntimeState()
 {
+	managed.Reset();
+
 	if (resource) {
 		resource->Release();
 		resource = nullptr;
@@ -8163,6 +8201,16 @@ err:
 void CustomResource::expire(ID3D11Device *mOrigDevice1, ID3D11DeviceContext *mOrigContext1)
 {
 	ID3D11Resource *new_resource = NULL;
+
+	// A texture that may be out has a file to load it from on the new device:
+	if (managed) {
+		if (is_null || device == mOrigDevice1)
+			return;
+		LogInfo("Device mismatch, loading [%S] again\n", name.c_str());
+		ReleaseSharedFileResources(device);
+		ResetRuntimeState();
+		return;
+	}
 
 	if (!resource || is_null)
 		return;
@@ -10276,6 +10324,12 @@ static CommandListCommand* parse_resource_copy_operation(
 			DeferBindFlagsPropagation(src_custom_resource, dst.GetCustomResource(nullptr));
 	}
 
+	if (src.type == ResourceCopyTargetType::CUSTOM_RESOURCE && (options & ResourceCopyOptions::COPY_MASK)) {
+		CustomResource* src_custom_resource = src.GetCustomResource(nullptr);
+		if (src_custom_resource)
+			src_custom_resource->copied_by_command_list = true;
+	}
+
 	if (dst.type == ResourceCopyTargetType::CUSTOM_RESOURCE) {
 		CustomResource* dst_custom_resource = dst.GetCustomResource(nullptr);
 		if (dst_custom_resource)
@@ -11251,6 +11305,29 @@ static ID3D11Resource *share_resource(ID3D11Resource *res, ID3D11View *held_view
 	return res;
 }
 
+// What a texture loaded from a file is wanted for, which is known only where
+// it is bound by reference. A pixel shader of the game's own samples what it
+// is given by texture coordinates, so a smaller copy looks the same from a
+// distance. One a Mod brings, and any other stage, may read texels by position.
+static Mira::TextureUse texture_use_of(CommandListState *state, ResourceCopyTarget *dst)
+{
+	if (!dst && state->describing)
+		return Mira::TextureUse::Describe;
+	if (dst && dst->type == ResourceCopyTargetType::THIS_RESOURCE)
+		dst = state->this_target;
+	if (!dst)
+		return Mira::TextureUse::Full;
+
+	switch (dst->type) {
+	case ResourceCopyTargetType::SHADER_RESOURCE:
+		return dst->shader_type == L'p' && !state->custom_pixel_shaders ? Mira::TextureUse::Material : Mira::TextureUse::View;
+	case ResourceCopyTargetType::CUSTOM_RESOURCE:
+	case ResourceCopyTargetType::POOL:
+		return Mira::TextureUse::Reference;
+	}
+	return Mira::TextureUse::Full;
+}
+
 ID3D11Resource *ResourceCopyTarget::GetResource(CommandListState *state, ResourceCopyInfo *info, ResourceCopyTarget *dst,
 		CustomResource *resolved_custom)
 {
@@ -11348,6 +11425,8 @@ ID3D11Resource *ResourceCopyTarget::GetResource(CommandListState *state, Resourc
 			if (dst)
 				bind_flags = dst->BindFlags(state, &misc_flags);
 
+			if (!custom_resource->substantiated)
+				custom_resource->texture_use = texture_use_of(state, dst);
 			custom_resource->Substantiate(mOrigDevice1, bind_flags, misc_flags);
 
 			info->stride = custom_resource->stride;
@@ -11361,6 +11440,11 @@ ID3D11Resource *ResourceCopyTarget::GetResource(CommandListState *state, Resourc
 				// endlessly create & destroy temporary resources.
 				info->view = NULL;
 				return NULL;
+			}
+
+			if (custom_resource->managed) {
+				info->view = NULL;
+				return Mira::Textures::Use(custom_resource->managed, texture_use_of(state, dst), info->format, &info->view, &info->managed);
 			}
 
 			return share_resource(custom_resource->resource, custom_resource->view, info);
@@ -11499,12 +11583,16 @@ void ResourceCopyTarget::StoreInCustomResource(CommandListState *state, const Re
 	custom_resource->format = binding.format;
 	custom_resource->buf_size = binding.size;
 
-	if (binding.resource == NULL && binding.view == NULL) {
+	if (binding.resource == NULL && binding.view == NULL && !binding.managed) {
 		// Keep the cached resource when the binding is cleared so it can be reused.
 		custom_resource->is_null = true;
 		return;
 	}
 	custom_resource->is_null = false;
+
+	custom_resource->managed.Set(binding.managed);
+	if (binding.managed)
+		custom_resource->device = state->mOrigDevice1;
 
 	// If we are passed our own resource
 	// (might happen if the resource is used directly in the run() function,
@@ -11900,7 +11988,7 @@ float ResourceCopyTarget::GetResourceId(CommandListState* state)
 		return 0.0f;
 
 	// Hash 64-bit pointer to mix bits
-	uint64_t hash = HashPointer(resolved->info.resource);
+	uint64_t hash = HashPointer(Mira::Textures::Identity(resolved->info.resource));
 
 	// Encode 64-bit hash as float30 to preserve as much precision as possible at low cost.
 	return EncodeFloat30((uint32_t)hash);
@@ -11959,6 +12047,7 @@ static ResourceDescInfo describe_resource(ID3D11Resource *resource)
 		{
 			D3D11_TEXTURE2D_DESC desc;
 			static_cast<ID3D11Texture2D*>(resource)->GetDesc(&desc);
+			Mira::Textures::OriginalDesc(resource, &desc);
 			info.width = desc.Width;
 			info.height = desc.Height;
 			info.array_size = desc.ArraySize;
@@ -12085,7 +12174,9 @@ ResolvedResource *ResourceCopyTarget::ResolveForProperty(CommandListState *state
 		}
 	}
 
+	state->describing = true;
 	entry->info.resource = GetResource(state, &entry->info, NULL, custom_resource);
+	state->describing = false;
 	return entry;
 }
 
@@ -13491,6 +13582,7 @@ static void SetViewportFromResource(CommandListState *state, ID3D11Resource *res
 		case D3D11_RESOURCE_DIMENSION_TEXTURE2D:
 			tex2d = (ID3D11Texture2D*)resource;
 			tex2d->GetDesc(&tex2d_desc);
+			Mira::Textures::OriginalDesc(resource, &tex2d_desc);
 			viewport.Width = (float)tex2d_desc.Width;
 			viewport.Height = (float)tex2d_desc.Height;
 			break;
@@ -13919,6 +14011,18 @@ void ResourceCopyOperation::CopyResourceToResource(CommandListState* state, cons
 
 void ResourceCopyOperation::CopyResourceToTarget(CommandListState* state, ResourceCopyTarget& dst_target, ResourceCopyInfo src_info)
 {
+	if (!src_info.resource && src_info.managed) {
+		// Being loaded, or out until a shader reads it. Another custom
+		// resource takes it as it is, and a slot keeps what the game bound:
+		COMMAND_LIST_LOG(state, "  Copy source is not loaded\n");
+		if (texture_use_of(state, &dst_target) == Mira::TextureUse::Reference) {
+			ResourceCopyInfo binding;
+			binding.managed = src_info.managed;
+			SetOrDeferResource(state, dst_target, binding);
+		}
+		return;
+	}
+
 	if (!src_info.resource) {
 		COMMAND_LIST_LOG(state, "  Copy source was NULL\n");
 		if (!(options & ResourceCopyOptions::UNLESS_NULL)) {
@@ -14017,6 +14121,12 @@ bool ResourceCopyOperation::PrepareDestination(CommandListState* state, Resource
 
 	if (!WithinCopyBudget(state, custom_resource))
 		return false;
+
+	// The copy may go into the texture this one refers to:
+	if (custom_resource->managed && (options & ResourceCopyOptions::COPY_MASK)) {
+		Mira::Textures::Pin(custom_resource->managed);
+		custom_resource->managed.Reset();
+	}
 
 	custom_resource->OverrideOutOfBandInfo(&src_info->format, &src_info->stride);
 
@@ -14146,6 +14256,7 @@ void ResourceCopyOperation::ReferenceSource(CommandListState* state, ResourceCop
 		cache.custom_resource->SetHandleInfo(src_info->resource, src_info->offset, dst_info->size ? dst_info->size : src_info->size);
 
 	dst_info->resource = src_info->resource;
+	dst_info->managed = src_info->managed;
 	dst_info->view = UsableRefView(&dst_target, state, src_info->view, dst_info->resource);
 
 	// Failing that, a view this operation cached earlier will do,
@@ -15362,7 +15473,7 @@ void PoolRangeCopyOperation::CopyElement(CommandListState *state, ResourceCopyOp
 
 	// unless_null must leave the element exactly as it was,
 	// so bail before resolving it as an assignment, which postpones its expiration:
-	if (!src_info.resource && (options & ResourceCopyOptions::UNLESS_NULL)) {
+	if (!src_info.resource && !src_info.managed && (options & ResourceCopyOptions::UNLESS_NULL)) {
 		SLOT_RANGE_LOG(state, "  %S = %s %S: source is NULL, keeping current resource\n",
 			dst_name.c_str(), copy_type_name(options), src_name.c_str());
 		if (src_info.view)

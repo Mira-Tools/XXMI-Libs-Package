@@ -497,6 +497,12 @@ void HackerDevice::Create3DMigotoResources()
 
 	UnlockResourceCreationMode();
 
+	wchar_t directory[MAX_PATH];
+	if (GetModuleFileNameW(migoto_handle, directory, MAX_PATH)) {
+		wcsrchr(directory, L'\\')[1] = 0;
+		Mira::Textures::Start(directory);
+	}
+
 	optimise_command_lists(this);
 }
 

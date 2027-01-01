@@ -2,8 +2,11 @@
 
 #include <d3d11_1.h>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_set>
+
+namespace Mira { class FileTexture; }
 
 // What identifies the contents of a file without reading it: the file itself,
 // its size, and the times the file system updates on every write. Renaming
@@ -89,10 +92,17 @@ struct SharedResourceKey
 // has been created from the same data. path_identity is that of the file the
 // data came from, when known, so the next config can find it by
 // FindRetainedFileResource().
+//
+// A texture that may be swapped for a smaller one or released is found along
+// with what manages it (see Mira/TextureMemory.h). While it is released it is
+// found without a resource.
 ID3D11Resource* FindSharedFileResource(SharedResourceKey &key, const void *data, size_t size,
-		const std::wstring *path = nullptr, const FileIdentity *path_identity = nullptr);
+		const std::wstring *path = nullptr, const FileIdentity *path_identity = nullptr,
+		std::shared_ptr<Mira::FileTexture> *texture = nullptr);
 void ShareFileResource(const SharedResourceKey &key, const std::wstring &path, ID3D11Resource *resource,
-		const FileIdentity *path_identity = nullptr);
+		const FileIdentity *path_identity = nullptr, std::shared_ptr<Mira::FileTexture> texture = nullptr);
+// The resource a managed texture is now, or NULL. The size is that of its file:
+void UpdateSharedFileResource(uint64_t size, const Mira::FileTexture *texture, ID3D11Resource *resource);
 
 // The resources survive a config reload, so a Mod that has not changed keeps
 // its textures and buffers instead of loading them from disk again. Given the
@@ -100,7 +110,7 @@ void ShareFileResource(const SharedResourceKey &key, const std::wstring &path, I
 // finds the resource created from this very file, unchanged since, without
 // reading it. A hit is AddRef()ed for the caller.
 ID3D11Resource* FindRetainedFileResource(const SharedResourceKey &key, const std::wstring &path,
-		const FileIdentity &identity);
+		const FileIdentity &identity, std::shared_ptr<Mira::FileTexture> *texture = nullptr);
 
 // Called once a reloaded config has parsed every [Resource] section, with the
 // lower case path of each file they load: keeps the resources used since the

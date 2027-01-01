@@ -20,6 +20,9 @@
     <ClCompile Include="Input.cpp">
       <Filter>Input</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\TextureMemory.cpp">
+      <Filter>Utilities</Filter>
+    </ClCompile>
     <ClCompile Include="lock.cpp">
       <Filter>Utilities</Filter>
     </ClCompile>
@@ -319,6 +322,9 @@
     </ClInclude>
     <ClInclude Include="Input.h">
       <Filter>Input</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\TextureMemory.h">
+      <Filter>Utilities</Filter>
     </ClInclude>
     <ClInclude Include="lock.h">
       <Filter>Utilities</Filter>

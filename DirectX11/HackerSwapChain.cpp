@@ -288,8 +288,10 @@ void HackerSwapChain::RunFrameActions()
 	// The config file is not safe to reload from within the input handler
 	// since it needs to change the key bindings, so it sets this flag
 	// instead and we handle it now.
-	if (G->gReloadConfigPending)
+	if (G->gReloadConfigPending) {
+		Mira::Textures::Configure();
 		ReloadConfig(mHackerDevice);
+	}
 
 	// Regular LoadConfigFile() on startup fails to properly load all resources in some edge cases 
 	// So, as bandaid solution, it has some sense to force ReloadConfig() after DLL is fully initialized
@@ -310,6 +312,8 @@ void HackerSwapChain::RunFrameActions()
 
 	if (Mira::media_in_use)
 		Mira::MediaFrame();
+
+	Mira::Textures::Tick(mHackerContext->GetPassThroughOrigContext1());
 
 	// Draw the on-screen overlay text with hunting and informational
 	// messages, before final Present. We now do this after the shader and

@@ -10,7 +10,6 @@
 
 #include "log.h"
 #include "util.h"
-#include "globals.h"
 
 #pragma region MappedFile
 
@@ -194,6 +193,7 @@ struct SharedEntry
 	ID3D11Resource *resource;
 	// The config generation that last used it:
 	unsigned generation;
+	std::shared_ptr<Mira::FileTexture> texture;
 };
 
 static std::mutex shared_resources_lock;
@@ -227,14 +227,17 @@ static void RememberSharedFile(SharedEntry &entry, const std::wstring &path, con
 }
 
 ID3D11Resource* FindSharedFileResource(SharedResourceKey &key, const void *data, size_t size,
-		const std::wstring *path, const FileIdentity *path_identity)
+		const std::wstring *path, const FileIdentity *path_identity, std::shared_ptr<Mira::FileTexture> *texture)
 {
 	struct Candidate {
 		ID3D11Resource *resource;
 		std::vector<std::wstring> paths;
+		std::shared_ptr<Mira::FileTexture> texture;
 	};
 	std::vector<Candidate> candidates;
 	ID3D11Resource *match = nullptr;
+	std::shared_ptr<Mira::FileTexture> match_texture;
+	bool found = false;
 
 	// Hashed from the data the caller is about to upload, never from the
 	// file at some later point, so an entry always describes what its
@@ -251,10 +254,11 @@ ID3D11Resource* FindSharedFileResource(SharedResourceKey &key, const void *data,
 
 		for (const SharedEntry &entry : bucket->second) {
 			if (entry.key == key) {
-				Candidate candidate{entry.resource};
+				Candidate candidate{entry.resource, {}, entry.texture};
 				for (const SharedFile &file : entry.files)
 					candidate.paths.push_back(file.path);
-				entry.resource->AddRef();
+				if (entry.resource)
+					entry.resource->AddRef();
 				candidates.push_back(std::move(candidate));
 			}
 		}
@@ -265,7 +269,7 @@ ID3D11Resource* FindSharedFileResource(SharedResourceKey &key, const void *data,
 	// all since changed or disappeared is simply not shared with:
 	for (const Candidate &candidate : candidates) {
 		bool equal = false;
-		if (!match) {
+		if (!found) {
 			for (const std::wstring &candidate_path : candidate.paths) {
 				if (FileContentsEqual(candidate_path, data, size)) {
 					equal = true;
@@ -273,21 +277,25 @@ ID3D11Resource* FindSharedFileResource(SharedResourceKey &key, const void *data,
 				}
 			}
 		}
-		if (equal)
+		if (equal) {
+			found = true;
 			match = candidate.resource;
-		else
+			match_texture = candidate.texture;
+		} else if (candidate.resource)
 			candidate.resource->Release();
 	}
+	if (texture)
+		*texture = match_texture;
 
 	// Known by this file too from now on, so the next config finds it by
 	// identity, and keeps it while any of its files is still in use:
-	if (match && path) {
+	if (found && path) {
 		std::lock_guard<std::mutex> lock(shared_resources_lock);
 
 		auto bucket = shared_resources.find(key.size);
 		if (bucket != shared_resources.end()) {
 			for (SharedEntry &entry : bucket->second) {
-				if (entry.resource == match && entry.key == key) {
+				if ((match_texture ? entry.texture == match_texture : entry.resource == match) && entry.key == key) {
 					RememberSharedFile(entry, *path, path_identity);
 					entry.generation = shared_generation;
 					break;
@@ -300,22 +308,50 @@ ID3D11Resource* FindSharedFileResource(SharedResourceKey &key, const void *data,
 }
 
 void ShareFileResource(const SharedResourceKey &key, const std::wstring &path, ID3D11Resource *resource,
-		const FileIdentity *path_identity)
+		const FileIdentity *path_identity, std::shared_ptr<Mira::FileTexture> texture)
 {
 	std::lock_guard<std::mutex> lock(shared_resources_lock);
-	SharedEntry entry{key, {}, resource, shared_generation};
+	SharedEntry entry{key, {}, resource, shared_generation, std::move(texture)};
 
 	RememberSharedFile(entry, path, path_identity);
 	resource->AddRef();
 	shared_resources[key.size].push_back(std::move(entry));
 }
 
+void UpdateSharedFileResource(uint64_t size, const Mira::FileTexture *texture, ID3D11Resource *resource)
+{
+	ID3D11Resource *previous = nullptr;
+
+	{
+		std::lock_guard<std::mutex> lock(shared_resources_lock);
+
+		auto bucket = shared_resources.find(size);
+		if (bucket == shared_resources.end())
+			return;
+		for (SharedEntry &entry : bucket->second) {
+			if (entry.texture.get() != texture)
+				continue;
+			if (resource)
+				resource->AddRef();
+			previous = entry.resource;
+			entry.resource = resource;
+			break;
+		}
+	}
+
+	// Released outside the lock: the final Release() calls into the driver.
+	if (previous)
+		previous->Release();
+}
+
 ID3D11Resource* FindRetainedFileResource(const SharedResourceKey &key, const std::wstring &path,
-		const FileIdentity &identity)
+		const FileIdentity &identity, std::shared_ptr<Mira::FileTexture> *texture)
 {
 	std::vector<ID3D11Resource*> released;
 	std::wstring lower = LowerPath(path);
 	ID3D11Resource *match = nullptr;
+	std::shared_ptr<Mira::FileTexture> match_texture;
+	bool found = false;
 
 	{
 		std::lock_guard<std::mutex> lock(shared_resources_lock);
@@ -329,9 +365,12 @@ ID3D11Resource* FindRetainedFileResource(const SharedResourceKey &key, const std
 
 			for (auto file = entry->files.begin(); file != entry->files.end(); ) {
 				if (file->has_identity && file->identity == identity) {
-					if (!match && SameCreation(entry->key, key)) {
+					if (!found && SameCreation(entry->key, key)) {
+						found = true;
 						match = entry->resource;
-						match->AddRef();
+						if (match)
+							match->AddRef();
+						match_texture = entry->texture;
 						entry->generation = shared_generation;
 					}
 					file++;
@@ -356,9 +395,9 @@ ID3D11Resource* FindRetainedFileResource(const SharedResourceKey &key, const std
 		}
 
 		// Found through a renamed folder, for instance:
-		if (match) {
+		if (found) {
 			for (SharedEntry &entry : bucket->second) {
-				if (entry.resource == match) {
+				if (match_texture ? entry.texture == match_texture : entry.resource == match) {
 					RememberSharedFile(entry, path, &identity);
 					break;
 				}
@@ -371,8 +410,11 @@ ID3D11Resource* FindRetainedFileResource(const SharedResourceKey &key, const std
 
 	// Released outside the lock: the final Release() calls into the driver.
 	for (ID3D11Resource *resource : released)
-		resource->Release();
+		if (resource)
+			resource->Release();
 
+	if (texture)
+		*texture = match_texture;
 	return match;
 }
 
@@ -417,7 +459,8 @@ void RetainSharedFileResources(const std::unordered_set<std::wstring> &lower_pat
 
 	// Released outside the lock: the final Release() calls into the driver.
 	for (ID3D11Resource *resource : released)
-		resource->Release();
+		if (resource)
+			resource->Release();
 }
 
 void ReleaseSharedFileResources(ID3D11Device *device)
@@ -446,7 +489,8 @@ void ReleaseSharedFileResources(ID3D11Device *device)
 
 	// Released outside the lock: the final Release() calls into the driver.
 	for (ID3D11Resource *resource : released)
-		resource->Release();
+		if (resource)
+			resource->Release();
 }
 
 #pragma endregion SharedFileResources

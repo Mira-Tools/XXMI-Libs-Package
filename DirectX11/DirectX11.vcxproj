@@ -152,6 +152,7 @@
     <ClCompile Include="IniHandler.cpp" />
     <ClCompile Include="Input.cpp" />
     <ClCompile Include="lock.cpp" />
+    <ClCompile Include="Mira\TextureMemory.cpp" />
     <ClCompile Include="Overlay.cpp" />
     <ClCompile Include="Mira\Animation.cpp" />
     <ClCompile Include="Mira\Commands.cpp" />
@@ -289,6 +290,7 @@
     <ClInclude Include="IniHandler.h" />
     <ClInclude Include="Input.h" />
     <ClInclude Include="lock.h" />
+    <ClInclude Include="Mira\TextureMemory.h" />
     <ClInclude Include="Overlay.h" />
     <ClInclude Include="CommandList.h" />
     <ClInclude Include="Mira\Animation.h" />
