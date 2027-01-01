@@ -1,7 +1,8 @@
 // Offline bench for the runtime: drives a real DLL on a WARP device on a desktop of its own.
 //   bench.exe <mode> key=value...      with the DLL, d3dx.ini and scripts next to bench.exe
 // Modes: load (config load and F10 reloads), frame (timed frames), check (state digests for comparing two DLLs),
-// session (many shaders and buffers, as a game leaves them behind), native (frames without the DLL).
+// session (many shaders and buffers, as a game leaves them behind), native (frames without the DLL),
+// control (what requests over the control pipe cost the frames they are answered in).
 // Nothing here prints anything read from the scripts: only counts, times and function names of the DLL itself.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -116,10 +117,20 @@ struct LeakTracer {
 		b.frames = RtlCaptureStackBackTrace(3, DEPTH, b.stack, nullptr);
 		AcquireSRWLockExclusive(&lock); blocks[p] = b; ReleaseSRWLockExclusive(&lock);
 	}
+	// short=1: those that are freed within the reload instead
+	static inline bool brief = false;
+	static inline std::unordered_map<void*, size_t> counts;
+	static inline std::map<std::vector<void*>, std::pair<size_t, size_t>> gone;
 	static void Remove(void *p)
 	{
 		if (!p || !tracing) return;
-		AcquireSRWLockExclusive(&lock); blocks.erase(p); ReleaseSRWLockExclusive(&lock);
+		AcquireSRWLockExclusive(&lock);
+		auto i = blocks.find(p);
+		if (i != blocks.end()) {
+			if (brief && on) { auto &g = gone[std::vector<void*>(i->second.stack, i->second.stack + std::min<int>(i->second.frames, 9))]; g.first++; g.second += i->second.size; }
+			blocks.erase(i);
+		}
+		ReleaseSRWLockExclusive(&lock);
 	}
 	static LPVOID WINAPI Alloc(HANDLE heap, DWORD flags, SIZE_T size) { void *p = alloc(heap, flags, size); Add(p, size); return p; }
 	static LPVOID WINAPI ReAlloc(HANDLE heap, DWORD flags, LPVOID old, SIZE_T size) { Remove(old); void *p = realloc(heap, flags, old, size); Add(p, size); return p; }
@@ -155,10 +166,15 @@ struct LeakTracer {
 		struct Sum { size_t count = 0, bytes = 0; };
 		std::map<std::string, Sum> sums;
 		size_t total = 0, n = 0;
+		if (brief) {
+			blocks.clear();
+			char *fake = nullptr;
+			for (auto &[stack, sum] : gone) { Block b = {}; b.frames = (USHORT)stack.size(); std::copy(stack.begin(), stack.end(), b.stack); b.size = sum.second; blocks[fake += 16] = b; counts[fake] = sum.first; }
+		}
 		MODULEINFO ours = {}; GetModuleInformation(process, dll, &ours, sizeof(ours));
 		for (auto &[p, b] : blocks) {
 			std::string key; int named = 0;
-			for (int i = 0; i < b.frames && named < 5; i++) {
+			for (int i = 0; i < b.frames && named < opt("depth", 5); i++) {
 				if ((BYTE*)b.stack[i] < (BYTE*)ours.lpBaseOfDll || (BYTE*)b.stack[i] >= (BYTE*)ours.lpBaseOfDll + ours.SizeOfImage) {
 					HMODULE module; wchar_t path[MAX_PATH] = L"?";
 					if (!named && key.empty() && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)b.stack[i], &module)) {
@@ -176,11 +192,13 @@ struct LeakTracer {
 				key += (named++ ? " < " : "") + name.substr(0, 70);
 				if (SymGetLineFromAddr64(process, (DWORD64)b.stack[i], &col, &line)) key += ":" + std::to_string(line.LineNumber);
 			}
-			auto &sum = sums[key]; sum.count++; sum.bytes += b.size; total += b.size; n++;
+			const size_t times = brief ? counts[p] : 1;
+			auto &sum = sums[key]; sum.count += times; sum.bytes += b.size; total += b.size; n += times;
 		}
-		printf("left of the reload: %zu blocks, %.1f KB\n", n, total / 1024.0);
+		printf(brief ? "freed within the reload: %zu blocks, %.1f KB\n" : "left of the reload: %zu blocks, %.1f KB\n", n, total / 1024.0);
 		std::vector<std::pair<std::string, Sum>> list(sums.begin(), sums.end());
-		std::sort(list.begin(), list.end(), [](auto &a, auto &b) { return a.second.bytes > b.second.bytes; });
+		const bool by_count = opt("bycount", 0) != 0;
+		std::sort(list.begin(), list.end(), [&](auto &a, auto &b) { return by_count ? a.second.count > b.second.count : a.second.bytes > b.second.bytes; });
 		for (size_t i = 0; i < list.size() && i < (size_t)top; i++) printf("  %8.1f KB in %6zu  %s\n", list[i].second.bytes / 1024.0, list[i].second.count, list[i].first.c_str());
 	}
 };
@@ -305,11 +323,27 @@ struct Sampler {
 			return names.emplace(pc, text).first->second;
 		};
 		std::map<std::string, unsigned> self, inclusive, module_self, owner;
+		// under=<part of a name>: who calls that, by the DLL's functions above it
+		const std::string under = opts("under", "");
+		std::map<std::string, unsigned> callers;
 		unsigned total = 0;
 		for (size_t i = 0; i < used; i++) {
 			auto &s = samples[i];
 			if (!s.n) continue;
 			total++;
+			if (!under.empty()) {
+				int at = -1;
+				for (int k = s.n; k--;) if (name(k ? s.pc[k] - 1 : s.pc[k]).find(under) != std::string::npos) { at = k; break; }
+				if (at >= 0) {
+					std::string path; int named = 0;
+					for (int k = at + 1; k < s.n && named < opt("depth", 6); k++) {
+						const std::string &n = name(s.pc[k] - 1);
+						if (n.find('!') != std::string::npos || n.rfind("std::", 0) == 0) continue;
+						path += (named++ ? " < " : "") + n.substr(0, 60);
+					}
+					callers[path]++;
+				}
+			}
 			self[name(s.pc[0])]++;
 			std::map<std::string, bool> seen;
 			bool owned = false;
@@ -333,6 +367,7 @@ struct Sampler {
 			printf("-- %s (%u samples)\n", title, total);
 			for (int i = 0; i < count && i < (int)rows.size(); i++) printf("%6.2f%%  %s\n", rows[i].first * 100.0 / total, rows[i].second.c_str());
 		};
+		if (!under.empty()) { print(("callers of " + under).c_str(), callers, top); return; }
 		print("module, self", module_self, 12);
 		print("owner: DLL function with the system calls it makes", owner, top);
 		print("self", self, top);
@@ -952,10 +987,40 @@ static void RunLoad(Game &g, LONGLONG create_ticks)
 	sampler.on = false;
 	printf("first load %.1f ms\n", Ms(t1 - t0));
 	PrintMemory("after the first load");
+	if (opt("regions", 0)) {
+		HEAP_SUMMARY h = { sizeof(h) };
+		HeapSummary(GetProcessHeap(), 0, &h);
+		printf("process heap: allocated %.1f MB, committed %.1f MB, reserved %.1f MB\n", h.cbAllocated / 1048576.0, h.cbCommitted / 1048576.0, h.cbReserved / 1048576.0);
+		HANDLE heaps[64]; DWORD n = GetProcessHeaps(64, heaps);
+		for (DWORD i = 1; i < n; i++) { HEAP_SUMMARY o = { sizeof(o) }; HeapSummary(heaps[i], 0, &o); printf("another heap: allocated %.1f MB, committed %.1f MB\n", o.cbAllocated / 1048576.0, o.cbCommitted / 1048576.0); }
+		std::map<void*, std::pair<size_t, DWORD>> by;
+		size_t image = 0, priv = 0;
+		MEMORY_BASIC_INFORMATION m;
+		for (char *at = nullptr; VirtualQuery(at, &m, sizeof(m)); at = (char*)m.BaseAddress + m.RegionSize) {
+			if (m.State != MEM_COMMIT) continue;
+			if (m.Type == MEM_PRIVATE) { by[m.AllocationBase].first += m.RegionSize; by[m.AllocationBase].second = m.AllocationProtect; priv += m.RegionSize; }
+			if (m.Type == MEM_IMAGE && (m.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))) image += m.RegionSize;
+		}
+		printf("private %.1f MB, written image pages %.1f MB\n", priv / 1048576.0, image / 1048576.0);
+		std::vector<std::pair<size_t, void*>> list;
+		for (auto &b : by) list.push_back({ b.second.first, b.first });
+		std::sort(list.rbegin(), list.rend());
+		for (int i = 0; i < 16 && i < (int)list.size(); i++) printf("  region %p %.2f MB protect %x\n", list[i].second, list[i].first / 1048576.0, by[list[i].second].second);
+	}
+	if (opt("optimize", 0)) {
+		HEAP_OPTIMIZE_RESOURCES_INFORMATION info = { HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0 };
+		LONGLONG a = Now();
+		HeapSetInformation(nullptr, HeapOptimizeResources, &info, sizeof(info));
+		printf("heap optimised in %.2f ms\n", Ms(Now() - a));
+		PrintMemory("after that");
+		a = Now(); HeapCompact(GetProcessHeap(), 0);
+		printf("heap compacted in %.2f ms\n", Ms(Now() - a));
+		PrintMemory("after that");
+	}
 	std::vector<double> times;
 	double first_private = 0, last_private = 0;
 	const bool leaks = opt("leaks", 0) != 0;
-	if (leaks) LeakTracer::Hook();
+	if (leaks) { LeakTracer::brief = opt("brief", 0) != 0; LeakTracer::Hook(); }
 	for (int i = 0; i < reloads; i++) {
 		for (int k = 0; k < 3; k++) g.Present();
 		f10_down = true;
@@ -985,6 +1050,79 @@ static void RunLoad(Game &g, LONGLONG create_ticks)
 	for (int i = 0; i < 200; i++) { LONGLONG a = Now(); g.Present(); tp.push_back(Ms(Now() - a)); }
 	PrintStat("present after load", tp, 1e3, "us");
 	if (sample) { sampler.Stop(); sampler.Report(g.dll, opt("top", 40)); }
+}
+
+// What a tool that asks over the control pipe costs the frames its answers are made in.
+static void RunControl(Game &g)
+{
+	const int rounds = opt("rounds", 60);
+	no_draws = no_present = true;
+	for (int i = 0; i < 10; i++) g.Present();
+
+	HANDLE pipe = INVALID_HANDLE_VALUE;
+	const std::wstring name = L"\\\\.\\pipe\\XXMI.Control." + std::to_wstring(GetCurrentProcessId());
+	for (int i = 0; i < 100 && pipe == INVALID_HANDLE_VALUE; i++) {
+		pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+		if (pipe == INVALID_HANDLE_VALUE) Sleep(20);
+	}
+	if (pipe == INVALID_HANDLE_VALUE) { printf("no control pipe\n"); return; }
+	DWORD message = PIPE_READMODE_MESSAGE;
+	SetNamedPipeHandleState(pipe, &message, nullptr, nullptr);
+
+	std::atomic<int> state{ 0 }; // 1: a request is on its way, 2: answered
+	std::atomic<bool> quit{ false };
+	std::string request, answer;
+	std::thread client([&] {
+		std::string buffer(2 << 20, 0);
+		while (!quit) {
+			if (state != 1) { YieldProcessor(); continue; }
+			DWORD n = 0;
+			WriteFile(pipe, request.data(), (DWORD)request.size(), &n, nullptr);
+			n = 0;
+			ReadFile(pipe, buffer.data(), (DWORD)buffer.size(), &n, nullptr);
+			answer.assign(buffer.data(), n);
+			state = 2;
+		}
+	});
+	auto ask = [&](const std::string &words, std::vector<double> *frames, int *took) {
+		request = "xxmi/1 a " + words;
+		state = 1;
+		for (int i = 0; state != 2 && i < 2000000; i++) {
+			LONGLONG a = Now();
+			g.Present();
+			double ms = Ms(Now() - a);
+			if (frames) frames->push_back(ms);
+			if (took) ++*took;
+			if (ms < 0.05) { LONGLONG until = Now() + clock_rate.QuadPart / 2000; while (Now() < until && state != 2) YieldProcessor(); }
+		}
+		return answer;
+	};
+	auto field = [](const std::string &text, const char *name) {
+		size_t at = text.find("\"" + std::string(name) + "\":");
+		return at == text.npos ? std::string("?") : text.substr(at + strlen(name) + 3, text.find_first_of(",}", at) - at - strlen(name) - 3);
+	};
+	const std::string status = ask("status", nullptr, nullptr);
+	printf("scripts %s, generation %s\n", field(status, "scripts").c_str(), field(status, "generation").c_str());
+	const std::string generation = field(status, "generation");
+
+	std::vector<double> idle;
+	for (int i = 0; i < 400; i++) { LONGLONG a = Now(); g.Present(); idle.push_back(Ms(Now() - a)); }
+	PrintStat("idle frame", idle, 1e3, "us");
+	for (const std::string &words : { std::string("status"), std::string("matches"), std::string("list"), std::string("hotkeys"), "files " + generation + " 0", "matches " + generation + " " + opts("script", "1") + " 0" }) {
+		std::vector<double> worst; // of each request
+		double first = 0; size_t bytes = 0; int took = 0;
+		for (int i = 0; i < rounds; i++) {
+			std::vector<double> frames;
+			bytes = ask(words, &frames, &took).size();
+			double w = frames.empty() ? 0 : *std::max_element(frames.begin(), frames.end());
+			if (!i) first = w; else worst.push_back(w);
+			for (int k = 0; k < 3; k++) g.Present();
+		}
+		printf("%-22s worst frame: first %8.1f us, then median %8.1f us, p90 %8.1f us, answer %zu bytes, %.1f frames each\n", words.c_str(), first * 1e3, Median(worst) * 1e3, Quantile(worst, 0.9) * 1e3, bytes, (double)took / rounds);
+	}
+	quit = true;
+	client.join();
+	CloseHandle(pipe);
 }
 
 // What a long session leaves behind: the shaders, buffers and textures a game creates as it goes.
@@ -1102,6 +1240,7 @@ int main(int argc, char **argv)
 		LONGLONG t1 = Now();
 		if (mode == "check") { QueryPerformanceCounter(&fake_clock); fake_clock.QuadPart -= fake_clock.QuadPart % clock_rate.QuadPart; use_fake_clock = true; g.NextTick(opt("clock", 40) * 1000.0); }
 		if (mode == "load") RunLoad(g, t1 - t0);
+		else if (mode == "control") RunControl(g);
 		else if (mode == "frame" || mode == "native") {
 			no_present = true; no_draws = true;
 			g.Present();

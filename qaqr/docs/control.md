@@ -182,7 +182,7 @@ Control settings request=<id> read=<names> failed=<files> reload=<0 or 1>
  "menus":[]}
 ```
 
-`keys` lists every `[Key…]` section in the order in which the engine handles them.
+`keys` lists every `[Key…]` section in the order in which the engine handles them. The first request after a load can take a few frames more, as a large library has thousands of them.
 
 | Field | Meaning |
 |---|---|

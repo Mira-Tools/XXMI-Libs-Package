@@ -30,6 +30,8 @@ A `Map` of a buffer is passed on as it is unless `cache_resource_data` or `track
 
 `GetAsyncKeyState` is asked once a frame for each key that any binding uses. All bindings see that one answer.
 
+Requests over the control pipe are answered between frames. What takes long is not done there: the pipe's own thread formats `list`, `hotkeys` and `matches`, the texts of all keys are put together once per load, and going through the keys or sections of a large library stops after 250 µs (`Control::Share`) and goes on in the next frame. A command of another module can do the same: return nothing to be called again, and a function in place of the text.
+
 ## Loading and reloading
 
 - The lower case of characters past ASCII comes from a table filled in from the C runtime as they are met. It is only used between `enter_config_locale()` and `leave_config_locale()`.
@@ -37,6 +39,7 @@ A `Map` of a buffer is passed on as it is unless `cache_resource_data` or `track
 - A key is looked for among the lines of its section, after one bit per key has told whether it can be there at all.
 - The last section found is remembered, as it is asked for every key it could have, and so is that the next one is asked for after it. Code that removes sections from `ini_sections` has to reset `last_section_found`.
 - The folders and files of an `include_recursive` are listed, read and decoded ahead of the parser by up to three threads of the pool Windows keeps for a process (`Mira/ScriptFiles`). There are none outside a load. The parser takes them in the same order as before, and reads itself what no thread has got to, so it never waits for a thread that cannot start.
+- Nothing is made for a line before it is known to be what it is made for, and the strings used to look names up are kept for the next line. They are static, as everything that parses runs under the engine lock.
 - What `dynamic_cast` comes to is remembered per class (`Mira/KnownCast.h`), as the parser and the optimiser ask it several times for every line.
 - Whether a `[Resource]` file exists is answered from the listing of its folder, which for the folders of scripts is the one they were found with.
 - What the HLSL of a `[CustomShader]` was compiled to is given again while the source, its name, the macros, entry, target and flags, and every file it includes are the same (`Mira/ShaderCompiles`). Includes are read again through the include handler each time. With `recursive_include = -1` the compiler opens them itself, so a source with includes is then always compiled. What three loads in a row had no use for is let go of.
@@ -61,6 +64,10 @@ run.ps1 -Fixture small -Dll new -Mode frame                     time per draw ca
 run.ps1 -Fixture small -Dll new -Mode frame -Options "sample=1 section=chars"    where it goes, by function
 run.ps1 -Fixture small -Dll new -Mode load -Options "reloads=20 census=20"       load, reload, memory
 run.ps1 -Fixture small -Dll new -Mode load -Options "reloads=8 leaks=1"          what one reload leaves behind in any module, by caller
+run.ps1 -Fixture small -Dll new -Mode load -Options "reloads=1 leaks=1"          all that one load keeps, by who allocated it
+run.ps1 -Fixture small -Dll new -Mode load -Options "reloads=1 leaks=1 brief=1"  what it allocates only to free it again
+run.ps1 -Fixture small -Dll new -Mode load -Options "sample=1 section=reload under=NtCreateFile"   who calls something
+run.ps1 -Fixture small -Dll new -Mode control                   the longest frame each request over the control pipe makes
 run.ps1 -Fixture small -Dll new -Mode session                   memory and time for thousands of shaders and buffers
 measure.ps1 -Dlls base,new -Rounds 5                            alternating runs, medians and ranges
 compare.ps1 base new                                            the state of every draw call, images, variables, settings and logs of two DLLs
