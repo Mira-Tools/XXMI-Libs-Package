@@ -3,7 +3,6 @@
 //   texture_memory            every check
 //   texture_memory --card     what it saves and costs on the graphics card
 #define CRC32C_STATIC
-#define NOMINMAX
 #define UNICODE
 #define _UNICODE
 // This is built without the paths and libraries the runtime has. The library
@@ -20,8 +19,10 @@
 #endif
 
 #include "../../DirectX11/Mira/TextureMemory.cpp"
+#include "../../DirectX11/Mira/TextureMips.cpp"
 #include "../../DirectX11/ResourceLoading.cpp"
 #include "../../ThirdPartyLibs/CRC32C/crc32c.cpp"
+#include "block_pictures.h"
 
 #include <cassert>
 #include <filesystem>
@@ -30,6 +31,7 @@
 #include <psapi.h>
 #include <random>
 
+#pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "user32.lib")
@@ -75,6 +77,19 @@ static void TestTrim(ID3D11Device*)
 	test_trims++;
 }
 
+// The folder this runs in has the runtime just built, under the same name as
+// the system's own:
+static HRESULT CreateDevice(D3D_DRIVER_TYPE type)
+{
+	wchar_t path[MAX_PATH];
+
+	GetSystemDirectoryW(path, MAX_PATH);
+	wcscat_s(path, L"\\d3d11.dll");
+	const HMODULE module = LoadLibraryW(path);
+	const auto create = module ? (PFN_D3D11_CREATE_DEVICE)GetProcAddress(module, "D3D11CreateDevice") : nullptr;
+	return create ? create(nullptr, type, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, device.ReleaseAndGetAddressOf(), nullptr, context.ReleaseAndGetAddressOf()) : E_FAIL;
+}
+
 #pragma region Files
 
 static std::vector<uint8_t> Dds(DXGI_FORMAT format, UINT width, UINT height, UINT mips, UINT faces = 1)
@@ -106,6 +121,37 @@ static std::vector<uint8_t> Dds(DXGI_FORMAT format, UINT width, UINT height, UIN
 		const uint32_t value = noise();
 		memcpy(&file[i], &value, 4);
 	}
+	return file;
+}
+
+// A picture that can be compressed, without mips:
+static std::vector<uint8_t> Dds(const pictures::Picture &picture, DXGI_FORMAT format, int codec = 7)
+{
+	std::vector<uint8_t> file = Dds(format, picture.width, picture.height, 1);
+	const std::vector<uint8_t> blocks = pictures::Encode(picture, codec);
+	CHECK(file.size() == 148 + blocks.size());
+	memcpy(&file[148], blocks.data(), blocks.size());
+	return file;
+}
+
+// The same, of one picture over and over. `number` makes it a file of its own:
+static std::vector<uint8_t> Dds(const pictures::Picture &tile, DXGI_FORMAT format, UINT width, UINT height, UINT number)
+{
+	const std::vector<uint8_t> blocks = pictures::Encode(tile, 7);
+	const size_t row = (size_t)tile.width * 4;
+	std::vector<uint8_t> file = Dds(format, 4, 4, 1);
+	const uint32_t size[2] = { height, width };
+
+	memcpy(&file[12], size, sizeof(size));
+	file.resize(148);
+	file.reserve(148 + (size_t)width * height);
+	for (UINT y = 0; y < height / 4; y++) {
+		for (UINT x = 0; x < width / tile.width; x++)
+			file.insert(file.end(), &blocks[y % (tile.height / 4) * row], &blocks[y % (tile.height / 4) * row] + row);
+	}
+	memset(&file[148], 0, 16);
+	pictures::Put(&file[148], 0, 7, 0x40);
+	pictures::Put(&file[148], 7, 7, number);
 	return file;
 }
 
@@ -271,6 +317,22 @@ static bool Same(ID3D11Resource *resource, const std::vector<uint8_t> &file, UIN
 	return true;
 }
 
+static void FinishOthers()
+{
+	// The thread, if all it has to do is to create textures for levels:
+	for (bool over = false; !over && !s.making.empty(); ) {
+		Sleep(0);
+		std::lock_guard lock(s.lock);
+		over = s.results.size() == s.outstanding;
+	}
+	const D3D11_QUERY_DESC query{ D3D11_QUERY_EVENT };
+	ComPtr<ID3D11Query> done;
+	CHECK(SUCCEEDED(device->CreateQuery(&query, &done)));
+	context->End(done.Get());
+	while (context->GetData(done.Get(), nullptr, 0, 0) == S_FALSE)
+		Sleep(0);
+}
+
 static void Frames(unsigned count, uint64_t ms = 16, const std::function<void()> &each = nullptr)
 {
 	for (unsigned i = 0; i < count; i++) {
@@ -278,6 +340,9 @@ static void Frames(unsigned count, uint64_t ms = 16, const std::function<void()>
 		if (each)
 			each();
 		Textures::Tick(context.Get());
+		// So that the next one finds what this one had made:
+		if (!s.making.empty())
+			FinishOthers();
 	}
 }
 
@@ -315,6 +380,7 @@ static void Drop()
 	Frames(8, 1000);
 	context->ClearState();
 	context->Flush();
+	CHECK(s.making.empty() && !s.freeing && !s.going);
 	CHECK(s.all.empty() && counters.texture_bytes == 0 && counters.textures == 0 && counters.smaller == 0 && counters.out == 0);
 }
 
@@ -324,6 +390,7 @@ static void Squeeze()
 	Frames(40, 1000);
 	test_budget = counters.texture_bytes / 64 + 32768; // A texture takes 64 KiB at least
 	Frames(200, 250);
+	context->Flush(); // A copy of a texture may still hold it
 }
 
 static void Relax() { test_budget = 1ull << 40; Frames(8, 1000); }
@@ -351,7 +418,7 @@ static void RestoresEveryShape()
 		const std::wstring path = Write(L"shapes/a.dds", file);
 		for (int exact = 0; exact < 2; exact++) {
 			Section section(path);
-			CHECK(section.managed && section.managed.get()->deepest == shape.deepest);
+			CHECK(section.managed && section.managed.get()->stored == shape.deepest);
 			ID3D11Resource *const original = section.Use(TextureUse::Material).Get();
 			const void *const identity = Textures::Identity(original);
 			CHECK(Same(original, file, 0));
@@ -882,6 +949,223 @@ static void IgnoresPredication()
 	printf("PASS copies are made whatever the game predicates\n");
 }
 
+#pragma region Made levels
+
+// What a texture without mips becomes, checked against averages made here:
+struct Plain {
+	std::vector<uint8_t> file;
+	pictures::Picture first;
+	std::vector<pictures::Picture> levels;
+	int codec;
+
+	Plain(pictures::Kind kind, DXGI_FORMAT format, UINT width, UINT height, int codec = 7, uint32_t seed = 1) : codec(codec)
+	{
+		file = Dds(pictures::Make(kind, width, height, seed), format, codec);
+		first = pictures::Decode(&file[148], width / 4 * pictures::BlockSize(codec), width, height, codec);
+		levels = pictures::Levels(first, 12, format == DXGI_FORMAT_BC7_UNORM_SRGB || format == DXGI_FORMAT_BC3_UNORM_SRGB);
+	}
+
+	// In decibels, all levels of a resource that starts at `level` together.
+	// The first one of them all has to be that of the file:
+	double Closeness(ID3D11Resource *resource, UINT level) const
+	{
+		D3D11_TEXTURE2D_DESC desc = Desc(resource);
+		const UINT size = pictures::BlockSize(codec);
+		ComPtr<ID3D11Texture2D> copy;
+		double sum = 0, texels = 0;
+
+		CHECK(desc.Width == first.width >> level && desc.Height == first.height >> level);
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		CHECK(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &copy)));
+		context->CopyResource(copy.Get(), resource);
+		for (UINT mip = 0; mip < desc.MipLevels; mip++) {
+			D3D11_MAPPED_SUBRESOURCE map;
+			const UINT width = std::max(desc.Width >> mip, 1u), height = std::max(desc.Height >> mip, 1u);
+			CHECK(SUCCEEDED(context->Map(copy.Get(), mip, D3D11_MAP_READ, 0, &map)));
+			if (!level && !mip) {
+				for (UINT y = 0; y < height / 4; y++)
+					CHECK(!memcmp((const uint8_t*)map.pData + (size_t)y * map.RowPitch, &file[148 + (size_t)y * width / 4 * size], width / 4 * size));
+			} else {
+				const pictures::Picture made = pictures::Decode((const uint8_t*)map.pData, map.RowPitch, width, height, codec);
+				CHECK(!made.texels.empty());
+				sum += made.texels.size() / std::pow(10, pictures::Psnr(levels[level + mip], made, 0, codec == 5 ? 1 : 3) / 10);
+				texels += made.texels.size();
+			}
+			context->Unmap(copy.Get(), mip);
+		}
+		return -10 * std::log10(sum / texels);
+	}
+};
+
+static bool SaysItIs(ID3D11Resource *resource, UINT width, UINT height, UINT mips)
+{
+	D3D11_TEXTURE2D_DESC desc = Desc(resource);
+	Textures::OriginalDesc(resource, &desc);
+	return desc.Width == width && desc.Height == height && desc.MipLevels == mips;
+}
+
+static void GoesDownWithoutMips()
+{
+	const struct { const char *name; pictures::Kind kind; DXGI_FORMAT format; int codec; } cases[] = {
+		{ "BC7 sRGB", pictures::Kind::Cloth, DXGI_FORMAT_BC7_UNORM_SRGB, 7 },
+		{ "BC7", pictures::Kind::Mask, DXGI_FORMAT_BC7_UNORM, 7 },
+		{ "BC5", pictures::Kind::Normal, DXGI_FORMAT_BC5_UNORM, 5 },
+		{ "BC3 sRGB", pictures::Kind::Cutout, DXGI_FORMAT_BC3_UNORM_SRGB, 3 },
+	};
+	for (const auto &test : cases) {
+		const Plain plain(test.kind, test.format, 2048, 512, test.codec);
+		const std::wstring path = Write(L"plain/a.dds", plain.file);
+		{
+			// On screen, one level at a time. The game leaves no room for it:
+			Section section(path);
+			auto use = [&] { section.Use(TextureUse::Material); };
+			const FileTexture &texture = *section.managed.get();
+			const void *const identity = Textures::Identity(section.resource);
+			const unsigned shrunk = counters.shrunk, reduced = counters.reduced;
+			const uint64_t whole = counters.texture_bytes;
+
+			Frames(20, 50, use);
+			s.settings.game_share = 80;
+			test_budget = whole * 3;
+			test_game = test_budget - whole;
+			Frames(50, 50, use);
+			CHECK(!texture.level && !texture.making); // Not before it has been short for 3 seconds
+			for (int i = 0; i < 100 && !texture.level; i++)
+				Frames(1, 50, use);
+			CHECK(texture.level == 1 && texture.made && counters.shrunk == shrunk + 1 && counters.reduced == reduced + 1);
+			CHECK(SaysItIs(section.resource, 2048, 512, 1) && Textures::Identity(section.resource) == identity);
+			const double close = plain.Closeness(section.resource, 1);
+			printf("  %-8s one level down %.1f dB, %.1f MiB instead of %.1f\n", test.name, close,
+					texture.BytesNow() / (double)kMiB, whole / (double)kMiB);
+			CHECK(close > kMinDecibels && Desc(section.resource).MipLevels == 11);
+			context->Flush();
+			CHECK(counters.texture_bytes == texture.BytesNow()); // What it was is gone
+
+			// Still short: the next one is there already. And no further:
+			test_game = test_budget = whole;
+			Frames(300, 50, use);
+			CHECK(texture.level == 2 && texture.made && counters.shrunk == shrunk + 1 && counters.reduced == reduced + 2);
+			CHECK(plain.Closeness(section.resource, 2) > kMinDecibels - 4); // Passed along with the one above it
+
+			// Room again. It comes from its file:
+			test_game = 0;
+			test_budget = 1ull << 40;
+			Settle(use);
+			CHECK(!texture.level && !texture.made && Same(section.Use(TextureUse::Material).Get(), plain.file, 0));
+			CHECK(counters.texture_bytes == whole && Textures::Identity(section.resource) == identity);
+
+			// Off screen, two levels at once, and in use again at once:
+			Frames(6, 1000);
+			test_budget = whole + 1;
+			s.settings.game_share = 50;
+			Frames(3, 250);
+			CHECK(texture.level == 2 && counters.shrunk == shrunk + 2);
+			CHECK(plain.Closeness(section.resource, 2) > kMinDecibels - 4);
+			CHECK(section.Use(TextureUse::Material) && texture.level == 2);
+			test_budget = 1ull << 40;
+			// Read by position, it does not wait for anything:
+			if (test.codec == 7)
+				CHECK(Same(section.Use(TextureUse::View).Get(), plain.file, 0) && texture.whole);
+			Settle(use);
+			CHECK(Same(section.Use(TextureUse::Material).Get(), plain.file, 0));
+
+			// Unused for long it goes out, without being made smaller first:
+			Frames(30, 1000);
+			const unsigned released = counters.released;
+			test_budget = whole + 1;
+			Frames(3, 250);
+			CHECK(!section.resource && counters.released == released + 1 && counters.shrunk == shrunk + 2);
+			test_budget = 1ull << 40;
+			CHECK(Same(section.Use(TextureUse::Material).Get(), plain.file, 0));
+		}
+		Drop();
+	}
+	printf("PASS textures without mips go down like the others, and come back bit for bit\n");
+}
+
+static void LeavesWhatItWouldSpoil()
+{
+	const std::vector<uint8_t> random = Dds(pictures::Make(pictures::Kind::Random, 1024, 1024), DXGI_FORMAT_BC7_UNORM);
+	const Plain narrow(pictures::Kind::Cloth, DXGI_FORMAT_BC7_UNORM, 2048, 128);
+	{
+		// Nothing can compress it: it is tried once, and stays what it was.
+		Section section(Write(L"spoil/a.dds", random)), table(Write(L"spoil/b.dds", narrow.file));
+		ID3D11Resource *const original = section.resource;
+		const unsigned refused = counters.refused, shrunk = counters.shrunk;
+		auto use = [&] { table.Use(TextureUse::Material); };
+		Frames(6, 1000, use);
+		test_budget = counters.texture_bytes + 1;
+		Frames(20, 250, use);
+		CHECK(counters.refused == refused + 1 && counters.shrunk == shrunk);
+		CHECK((section.resource == original && Same(original, random, 0)) || !section.resource);
+		CHECK(!section.managed.get()->deepest && !table.managed.get()->deepest && Same(table.resource, narrow.file, 0));
+		Frames(20, 1000, use);
+		CHECK(!section.resource);
+		Relax();
+		CHECK(Same(section.Use(TextureUse::Material).Get(), random, 0));
+	}
+	Drop();
+	printf("PASS what would come out badly is left alone\n");
+}
+
+// Many of them at random, with the card coming and going:
+static void MadeLevelsHoldUpUnderChurn()
+{
+	constexpr int count = 24, kinds = 6;
+	std::vector<Plain> plains;
+	std::vector<std::unique_ptr<Section>> sections;
+	std::mt19937 random(11);
+
+	for (int i = 0; i < kinds; i++)
+		plains.emplace_back(i % 3 == 0 ? pictures::Kind::Cloth : i % 3 == 1 ? pictures::Kind::Mask : pictures::Kind::Cutout,
+				i % 2 ? DXGI_FORMAT_BC7_UNORM : DXGI_FORMAT_BC7_UNORM_SRGB, i < 3 ? 1024 : 512, i % 2 ? 1024 : 512, 7, i + 1);
+	for (int i = 0; i < count; i++) {
+		// The last block is one of its own, so no two files are the same:
+		std::vector<uint8_t> file = plains[i % kinds].file;
+		uint8_t *const block = &file[file.size() - 16];
+		memset(block, 0, 16);
+		pictures::Put(block, 0, 7, 0x40);
+		pictures::Put(block, 7, 7, i);
+		sections.push_back(std::make_unique<Section>(Write(L"made/" + std::to_wstring(i) + L".dds", file)));
+	}
+	const uint64_t all = counters.texture_bytes;
+	const unsigned shrunk = counters.shrunk;
+	unsigned checked = 0;
+	for (int frame = 0; frame < 4000; frame++) {
+		if (frame % 300 == 0)
+			test_budget = all / 6 + random() % (all * 2);
+		for (int k = 0; k < 6; k++) {
+			const int which = (frame / 40 * 7 + k * 5) % count;
+			Section &section = *sections[which];
+			const ComPtr<ID3D11Resource> resource = section.Use(random() % 400 ? TextureUse::Material : TextureUse::Full);
+			if (random() % 50 || !resource)
+				continue;
+			const D3D11_TEXTURE2D_DESC desc = Desc(resource.Get());
+			const FileTexture &texture = *section.managed.get();
+			CHECK(desc.Width == texture.width >> texture.level && desc.MipLevels == (texture.made ? texture.full : 1) - texture.level);
+			CHECK(!texture.whole || (!texture.made && !texture.level));
+			if (texture.level && !(random() % 8))
+				CHECK(plains[which % kinds].Closeness(resource.Get(), texture.level) > kMinDecibels - 4);
+			checked++;
+		}
+		Frames(1, 50);
+	}
+	Relax();
+	Settle([&] { for (auto &section : sections) section->Use(TextureUse::Material); });
+	for (int i = 0; i < count; i++) {
+		const ComPtr<ID3D11Resource> resource = sections[i]->Use(TextureUse::Material);
+		CHECK(Desc(resource.Get()).MipLevels == 1 && Desc(resource.Get()).Width == plains[i % kinds].first.width);
+	}
+	CHECK(s.making.empty() && !s.freeing && !s.going && counters.texture_bytes == all && counters.smaller == 0 && counters.out == 0);
+	sections.clear();
+	Drop();
+	printf("PASS churn without mips: %u bindings compared, %u made smaller\n", checked, counters.shrunk - shrunk);
+}
+
+#pragma endregion Made levels
+
 #pragma region Card
 
 static uint64_t Used()
@@ -901,6 +1185,51 @@ static double PrivateMiB()
 	PROCESS_MEMORY_COUNTERS_EX process{};
 	GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&process, sizeof(process));
 	return process.PrivateUsage / (double)kMiB;
+}
+
+// Forty textures without mips on screen while the card runs short, at the pace
+// of a game:
+static void MeasureMade()
+{
+	constexpr int count = 40;
+	constexpr UINT side = 4096;
+	const pictures::Picture tile = pictures::Make(pictures::Kind::Cloth, 1024, 1024);
+	std::vector<std::unique_ptr<Section>> sections;
+	const uint64_t empty = Used();
+	for (int i = 0; i < count; i++) {
+		const std::vector<uint8_t> file = Dds(tile, DXGI_FORMAT_BC7_UNORM_SRGB, side, side, i);
+		sections.push_back(std::make_unique<Section>(Write(L"card/made" + std::to_wstring(i) + L".dds", file)));
+	}
+	auto use = [&] { for (auto &section : sections) section->Use(TextureUse::Material); };
+	auto run = [&](const char *what, const std::function<bool()> &until) {
+		LARGE_INTEGER start;
+		double longest = 0, sum = 0;
+		unsigned frames = 0;
+		QueryPerformanceCounter(&start);
+		for (; frames < 6000 && !until(); frames++) {
+			LARGE_INTEGER frame;
+			use();
+			test_clock += 16;
+			QueryPerformanceCounter(&frame);
+			Textures::Tick(context.Get());
+			const double took = MsSince(frame);
+			longest = std::max(longest, took);
+			sum += took;
+			context->Flush();
+			Sleep(8);
+		}
+		printf("%s: %u frames, each %.3f ms of the thread that renders, %.2f at most; counted %.0f MiB, card %.0f MiB\n", what, frames,
+				sum / std::max(frames, 1u), longest, counters.texture_bytes / (double)kMiB, (Used() - empty) / (double)kMiB);
+	};
+	test_game = 0;
+	run("40 textures of 4096x4096 without mips", [&] { static int frames = 0; return ++frames > 300; });
+	test_budget = counters.texture_bytes / 2;
+	run("Room for half of that", [&] { return counters.texture_bytes < test_budget && s.making.empty(); });
+	test_budget = 1ull << 40;
+	run("Room again", [&] { return !counters.smaller; });
+	printf("%u made smaller, %u not good enough\n", counters.shrunk.load(), counters.refused.load());
+	sections.clear();
+	Drop();
 }
 
 static void MeasureCard()
@@ -1059,19 +1388,6 @@ static void MeasureCard()
 
 #pragma endregion Card
 
-// The folder this runs in has the runtime just built, under the same name as
-// the system's own:
-static HRESULT CreateDevice(D3D_DRIVER_TYPE type)
-{
-	wchar_t path[MAX_PATH];
-
-	GetSystemDirectoryW(path, MAX_PATH);
-	wcscat_s(path, L"\\d3d11.dll");
-	const HMODULE module = LoadLibraryW(path);
-	const auto create = module ? (PFN_D3D11_CREATE_DEVICE)GetProcAddress(module, "D3D11CreateDevice") : nullptr;
-	return create ? create(nullptr, type, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context) : E_FAIL;
-}
-
 int main(int argc, char **argv)
 {
 #ifdef _DEBUG
@@ -1093,7 +1409,16 @@ int main(int argc, char **argv)
 	s.trim_memory = TestTrim;
 	Textures::Start(folder.wstring() + L"\\");
 	CHECK(Textures::Active() && s.settings.budget && !s.settings.max_size && !s.settings.background_load && s.settings.game_share == 50);
+	// The rest does not depend on how long the compiler takes:
+	TextureMips::driver_ms = 0;
+	for (const DXGI_FORMAT format : { DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC7_UNORM }) {
+		TextureMips::Answer answer;
+		while ((answer = s.mips.Prepare(device.Get(), format)) == TextureMips::Answer::Pending)
+			Sleep(1);
+		CHECK(answer == TextureMips::Answer::There);
+	}
 	if (card) {
+		MeasureMade();
 		MeasureCard();
 	} else {
 		LeavesThingsAloneWithRoom();
@@ -1110,6 +1435,9 @@ int main(int argc, char **argv)
 		HoldsUpUnderChurn(false);
 		HoldsUpUnderChurn(true);
 		IgnoresPredication();
+		GoesDownWithoutMips();
+		LeavesWhatItWouldSpoil();
+		MadeLevelsHoldUpUnderChurn();
 	}
 	std::error_code ignored;
 	fs::remove_all(folder, ignored);

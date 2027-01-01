@@ -3,8 +3,8 @@
 // Keeps the textures Mods load from files within the video memory the game
 // leaves them. While there is room, every texture stays exactly as its file
 // has it. When the card runs short, the ones unused for longest go down to a
-// smaller stored mip level, then out, and come back from their file when they
-// are used again. See qaqr/docs/video-memory.md.
+// smaller mip level, then out, and come back from their file when they are used
+// again. Levels the file does not have are made on the card. See qaqr/docs/video-memory.md.
 //
 // Everything here runs on the thread that renders and presents, except for
 // GetStats() and the thread that reads files. Nothing runs before Start(),
@@ -84,6 +84,11 @@ struct TextureStats
 	unsigned released = 0;
 	unsigned restored = 0;
 	unsigned loaded_later = 0;
+	// Made on the card: textures that were `reduced` to levels their file does
+	// not have and what that freed, and those left alone as it would show:
+	unsigned shrunk = 0;
+	unsigned refused = 0;
+	uint64_t shrunk_bytes = 0;
 	// The longest a draw waited for one to come back, and the longest one
 	// took to come back behind the scenes:
 	float longest_restore_ms = 0;

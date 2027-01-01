@@ -32,7 +32,8 @@
     "A fifth less time for the draw calls of characters: the texture slots that scripts check are read together, and the resource of a view is remembered while the view exists",
     "A reload compiles a [CustomShader] again only when its source, an include or a setting of it changed, whatever cache_shaders says",
     "Less memory: shader bytecode is kept compressed and once, commands keep only what they use, and the history of resource hashes is only collected with hunting or dump_usage set",
-    "The key bindings of the scripts are only gone through in frames in which one of their keys changed or one of them is due"
+    "The key bindings of the scripts are only gone through in frames in which one of their keys changed or one of them is due",
+    "Textures of Mods without mips can get smaller too when video memory runs short: a compute shader makes the levels their file does not have (qaqr/docs/video-memory.md)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [
