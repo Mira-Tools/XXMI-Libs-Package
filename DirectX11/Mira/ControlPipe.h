@@ -17,11 +17,24 @@
 
 namespace Mira::Control {
 
+// The text of a reply, or how to make it from what the frame thread has put
+// together. The session does that on its own thread, as formatting a long one
+// takes longer than looking up what is in it.
+class Reply {
+	std::string text;
+	std::function<std::string()> make;
+public:
+	Reply(std::string text = {}) : text(std::move(text)) {}
+	Reply(std::function<std::string()> make) : make(std::move(make)) {}
+	// Once:
+	std::string take() { return make ? make() : std::move(text); }
+};
+
 // One request handed to the frame thread. The session waits for its reply.
 struct Exchange {
 	enum class State : uint8_t { Queued, Running, Done, Abandoned };
 	Request request;
-	std::string reply;
+	Reply reply;
 	State state = State::Queued;
 };
 
@@ -60,7 +73,7 @@ public:
 	// False if the session has given up on the request.
 	bool begin(Exchange &exchange);
 	bool abandoned(const Exchange &exchange) const;
-	void complete(Exchange &exchange, std::string reply);
+	void complete(Exchange &exchange, Reply reply);
 	void publish(const Status &status);
 	void set_features(std::vector<std::string> features);
 	Status status() const;

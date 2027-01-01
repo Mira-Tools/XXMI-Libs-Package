@@ -38,14 +38,21 @@ class Source {
 public:
 	virtual ~Source() = default;
 	virtual Overview overview() = 0;
+	// Of a script, by its index in the command. Nothing for one that does not exist.
+	virtual std::optional<std::string> path(uint32_t script) = 0;
+	// A large library has too many sections to go through in one frame. Both are null until that is done, and have
+	// to be asked again in the next one. This comes before the first time a request asks:
+	virtual void begin() = 0;
+	using Scripts = std::shared_ptr<const std::vector<ScriptMatches>>;
+	using Sections = std::shared_ptr<const std::vector<SectionMatches>>;
 	// Their places are the script's index in the command.
-	virtual std::vector<ScriptMatches> scripts() = 0;
+	virtual Scripts scripts() = 0;
 	// Always in the same order within a generation.
-	virtual std::vector<SectionMatches> sections(uint32_t script) = 0;
+	virtual Sections sections(uint32_t script) = 0;
 	// Starts over without anything that was found out before. Returns how many meshes went by a new hash.
 	virtual uint32_t forget() = 0;
 };
 
-std::string matches_reply(const Control::Call &call, Source &source);
+std::optional<Control::Reply> matches_reply(const Control::Call &call, Source &source);
 
 }

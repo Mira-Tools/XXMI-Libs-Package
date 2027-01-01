@@ -22,10 +22,21 @@ struct Call {
 	bool hidden;                         // all Mods are hidden
 	bool again;                          // the handler was called before for this request
 };
+// What the answers to requests may take of one frame. An answer that is not
+// done by then goes on in the next one.
+class Share {
+	LARGE_INTEGER until;
+public:
+	static constexpr int MICROSECONDS = 250;
+	Share();
+	bool used() const;
+};
+
 // Runs on the render thread before the scripts of a frame and returns the whole
 // reply: reply_head(call.id, true) with fields and closed, done_reply or
-// error_reply. Returning nothing asks to be called again next frame.
-using Handler = std::function<std::optional<std::string>(const Call &)>;
+// error_reply, or a function that makes it on another thread. Returning nothing
+// asks to be called again next frame.
+using Handler = std::function<std::optional<Reply>(const Call &)>;
 
 // False for a word that is taken or not one printable word.
 bool add_command(std::string word, Handler handler, uint32_t timeout_ms = 10000);
@@ -54,8 +65,10 @@ class ScriptEngine {
 public:
 	virtual ~ScriptEngine() = default;
 	virtual Status status() = 0;
-	virtual void describe(Snapshot &out) = 0; // keys only
-	virtual void hotkeys(Hotkeys &out) = 0;
+	// Both with the keys only, or null for as long as it takes more frames to
+	// put them together. Nobody writes to one that somebody else still has.
+	virtual std::shared_ptr<Snapshot> describe(const Share &share) = 0;
+	virtual std::shared_ptr<Hotkeys> hotkeys(const Share &share) = 0;
 	virtual const std::vector<std::string> &files() = 0;
 	virtual Error press(uint32_t key, bool back) = 0;
 	// All or none of them.
@@ -83,6 +96,7 @@ public:
 
 private:
 	void accept(ScriptEngine &engine, const std::shared_ptr<Exchange> &exchange, const Status &status);
+	void describe(ScriptEngine &engine);
 	void run_custom(const Status &status);
 	void publish(ScriptEngine &engine);
 	void answer(ScriptEngine &engine, Exchange &exchange, Error error);
@@ -91,8 +105,9 @@ private:
 	Status published;
 	uint32_t features_seen = 0;
 	// Requests that wait for a reload to settle, for the place of keys in
-	// their frame, or for another module's handler, once it was called.
-	std::vector<std::shared_ptr<Exchange>> reloads, actions;
+	// their frame, for everything they ask for to be put together, or for
+	// another module's handler, once it was called.
+	std::vector<std::shared_ptr<Exchange>> reloads, actions, described;
 	std::vector<std::pair<std::shared_ptr<Exchange>, bool>> custom;
 };
 

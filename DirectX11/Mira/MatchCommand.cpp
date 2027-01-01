@@ -55,48 +55,26 @@ std::string page(JsonWriter w, std::string_view id, std::string_view name, const
 	return w.close('}').take();
 }
 
+// The pipe makes these two on its own thread:
+std::string sections_reply(const std::string &id, uint32_t generation, const Overview &all, uint32_t script, const std::string &path, const std::vector<SectionMatches> &sections, uint32_t offset)
+{
+	auto w = reply_head(id, true);
+	w.field("generation", generation).field("frame", all.frame).field("script", script);
+	text_field(w, "path", path);
+	return page(std::move(w), id, "sections", sections, offset, [](JsonWriter &to, size_t, const SectionMatches &s) {
+		to.field("section", std::string_view(s.section)).field("type", s.mesh ? "mesh" : "texture");
+		hash_field(to, "hash", s.hash);
+		hash_field(to, "current", s.target ? s.target : s.hash);
+		doubt_field(to, s.doubt);
+		frame_field(to, "first", s.first_frame);
+		frame_field(to, "last", s.last_frame);
+	});
 }
 
-std::string matches_reply(const Call &call, Source &source)
+std::string scripts_reply(const std::string &id, uint32_t generation, const Overview &all, const std::vector<ScriptMatches> &scripts, uint32_t offset)
 {
-	// Nothing, forget, <generation> <offset>, or <generation> <script> <offset>:
-	uint32_t generation = call.generation, script = 0, offset = 0;
-	const auto &args = call.args;
-	if (args.size() == 1 && args.front() == "forget") {
-		const uint32_t undone = source.forget();
-		return reply_head(call.id, true).field("generation", generation).field("undone", undone).close('}').take();
-	}
-	const bool one = args.size() == 3;
-	if (!(args.empty() || ((one || args.size() == 2) && whole(args.front(), generation) && whole(args.back(), offset) && (!one || whole(args[1], script)))))
-		return error_reply(call.id, Error::Malformed);
-	if (generation != call.generation)
-		return error_reply(call.id, Error::Stale);
-
-	const auto scripts = source.scripts();
-	const Overview all = source.overview();
-	auto w = reply_head(call.id, true);
+	auto w = reply_head(id, true);
 	w.field("generation", generation).field("frame", all.frame);
-
-	if (one) {
-		if (script >= scripts.size())
-			return error_reply(call.id, Error::NotFound);
-		const auto sections = source.sections(script);
-		if (offset && offset >= sections.size())
-			return error_reply(call.id, Error::Range);
-		w.field("script", script);
-		text_field(w, "path", scripts[script].path);
-		return page(std::move(w), call.id, "sections", sections, offset, [](JsonWriter &to, size_t, const SectionMatches &s) {
-			to.field("section", std::string_view(s.section)).field("type", s.mesh ? "mesh" : "texture");
-			hash_field(to, "hash", s.hash);
-			hash_field(to, "current", s.target ? s.target : s.hash);
-			doubt_field(to, s.doubt);
-			frame_field(to, "first", s.first_frame);
-			frame_field(to, "last", s.last_frame);
-		});
-	}
-
-	if (offset && offset >= scripts.size())
-		return error_reply(call.id, Error::Range);
 	const auto counts = [](JsonWriter &to, const ScriptMatches &s) {
 		to.field("meshes", s.meshes).field("meshHits", s.mesh_hits).field("remapped", s.remapped).field("suspected", s.suspected)
 		  .field("textures", s.textures).field("textureHits", s.texture_hits);
@@ -114,11 +92,45 @@ std::string matches_reply(const Call &call, Source &source)
 	text_field(w, "disabled", all.disabled ? all.disabled : "");
 	counts(w, sum);
 	w.key("bones").open('{').field("agree", all.bones.agree).field("compared", all.bones.compared).field("usable", all.bones.usable()).close('}');
-	return page(std::move(w), call.id, "scripts", scripts, offset, [&](JsonWriter &to, size_t index, const ScriptMatches &s) {
+	return page(std::move(w), id, "scripts", scripts, offset, [&](JsonWriter &to, size_t index, const ScriptMatches &s) {
 		to.field("index", index);
 		text_field(to, "path", s.path);
 		counts(to, s);
 		doubt_field(to, s.doubt);
+	});
+}
+
+}
+
+std::optional<Reply> matches_reply(const Call &call, Source &source)
+{
+	// Nothing, forget, <generation> <offset>, or <generation> <script> <offset>:
+	uint32_t generation = call.generation, script = 0, offset = 0;
+	const auto &args = call.args;
+	if (args.size() == 1 && args.front() == "forget") {
+		const uint32_t undone = source.forget();
+		return reply_head(call.id, true).field("generation", generation).field("undone", undone).close('}').take();
+	}
+	const bool one = args.size() == 3;
+	if (!(args.empty() || ((one || args.size() == 2) && whole(args.front(), generation) && whole(args.back(), offset) && (!one || whole(args[1], script)))))
+		return error_reply(call.id, Error::Malformed);
+	if (generation != call.generation)
+		return error_reply(call.id, Error::Stale);
+
+	if (!call.again)
+		source.begin();
+	const auto path = one ? source.path(script) : std::nullopt;
+	if (one && !path)
+		return error_reply(call.id, Error::NotFound);
+	const auto sections = one ? source.sections(script) : nullptr;
+	const auto scripts = one ? nullptr : source.scripts();
+	if (!sections && !scripts)
+		return std::nullopt;
+	if (offset && offset >= (one ? sections->size() : scripts->size()))
+		return error_reply(call.id, Error::Range);
+
+	return std::function([=, id = std::string(call.id), all = source.overview()] {
+		return one ? sections_reply(id, generation, all, script, *path, *sections, offset) : scripts_reply(id, generation, all, *scripts, offset);
 	});
 }
 

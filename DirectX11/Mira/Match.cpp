@@ -437,30 +437,46 @@ void tell_bones()
 		LogInfo("Match: bone counts agree for %u of %u meshes the scripts know\n", check.agree, check.compared);
 }
 
-std::vector<ScriptMatches> count_scripts()
-{
-	std::vector<ScriptMatches> out(engine.scripts.size());
-	for (const auto &[hash, list] : G->mTextureOverrideMap) {
-		for (const TextureOverride &t : list) {
-			if (t.tally.script >= out.size())
-				continue;
-			ScriptMatches &s = out[t.tally.script];
-			if (!names_mesh(t)) {
-				s.textures++;
-				s.texture_hits += t.tally.first != 0;
-				continue;
-			}
-			s.meshes++;
-			s.mesh_hits += t.tally.first != 0;
-			const Rules::State state = rules.state(hash, t.tally.script);
-			s.remapped += state.remapped;
-			if (!state.remapped && state.doubt != Doubt::None && state.doubt != Doubt::Watching) {
-				s.suspected++;
-				s.doubt = state.doubt;
-			}
+// Goes through the sections of all scripts, up to where the frame's share ends and on from there the next time.
+class Walk {
+	TextureOverrideMap::const_iterator at;
+	bool begun = false;
+public:
+	void stop() { begun = false; }
+	bool under_way() const { return begun; }
+	template <class Visit> bool go(const Control::Share *share, Visit &&visit)
+	{
+		if (!std::exchange(begun, true))
+			at = G->mTextureOverrideMap.begin();
+		for (unsigned n = 1; at != G->mTextureOverrideMap.end(); ++at, ++n) {
+			if (share && n % 32 == 0 && share->used())
+				return false;
+			for (const TextureOverride &t : at->second)
+				visit(at->first, t);
 		}
+		begun = false;
+		return true;
 	}
-	return out;
+};
+
+void count(std::vector<ScriptMatches> &out, uint32_t hash, const TextureOverride &t)
+{
+	if (t.tally.script >= out.size())
+		return;
+	ScriptMatches &s = out[t.tally.script];
+	if (!names_mesh(t)) {
+		s.textures++;
+		s.texture_hits += t.tally.first != 0;
+		return;
+	}
+	s.meshes++;
+	s.mesh_hits += t.tally.first != 0;
+	const Rules::State state = rules.state(hash, t.tally.script);
+	s.remapped += state.remapped;
+	if (!state.remapped && state.doubt != Doubt::None && state.doubt != Doubt::Watching) {
+		s.suspected++;
+		s.doubt = state.doubt;
+	}
 }
 
 std::vector<std::filesystem::path> settings_files() { return folder.empty() ? std::vector<std::filesystem::path>() : std::vector<std::filesystem::path>{folder + SettingsFile}; }
@@ -511,31 +527,66 @@ const bool settings_known = SettingsFiles::Add("match", settings_files, read_set
 
 // For the control channel, which asks on the render thread.
 class Answers final : public Source {
+	Walk walk;
+	bool walked = false;
+	std::vector<ScriptMatches> counted;
+	std::vector<std::pair<uint32_t, const TextureOverride*>> found;
+	std::vector<SectionMatches> named;
+	std::vector<std::string> paths; // of the scripts, until the next load
+
+	static std::string path_of(size_t script) { return engine.scripts[script].empty() ? "d3dx.ini" : Mira::Scripts::ClientPath(engine.scripts[script]); }
 public:
-	Overview overview() override { return {G->frame_no + 1, rules.settings().remap, disabled, rules.bone_check()}; }
-	std::vector<ScriptMatches> scripts() override
+	void begin() override
 	{
-		std::vector<ScriptMatches> out = count_scripts();
-		for (size_t i = 0; i < out.size(); i++)
-			out[i].path = engine.scripts[i].empty() ? "d3dx.ini" : Mira::Scripts::ClientPath(engine.scripts[i]);
-		return out;
+		walk.stop();
+		walked = false;
+		found.clear();
+		named.clear();
 	}
-	std::vector<SectionMatches> sections(uint32_t script) override
+	void unload()
 	{
-		std::vector<std::pair<uint32_t, const TextureOverride*>> found;
-		for (const auto &[hash, list] : G->mTextureOverrideMap)
-			for (const TextureOverride &t : list)
+		begin();
+		paths.clear();
+	}
+
+	Overview overview() override { return {G->frame_no + 1, rules.settings().remap, disabled, rules.bone_check()}; }
+	std::optional<std::string> path(uint32_t script) override { return script < engine.scripts.size() ? std::optional(path_of(script)) : std::nullopt; }
+	Scripts scripts() override
+	{
+		const Control::Share share;
+		if (!walked && !walk.under_way())
+			counted.assign(engine.scripts.size(), {});
+		if (!walked && !(walked = walk.go(&share, [&](uint32_t hash, const TextureOverride &t) { count(counted, hash, t); })))
+			return nullptr;
+		for (; paths.size() < counted.size(); paths.push_back(path_of(paths.size())))
+			if (share.used())
+				return nullptr;
+		for (size_t i = 0; i < counted.size(); i++)
+			counted[i].path = paths[i];
+		return std::make_shared<std::vector<ScriptMatches>>(std::move(counted));
+	}
+	Sections sections(uint32_t script) override
+	{
+		const Control::Share share;
+		if (!walked) {
+			const auto visit = [&](uint32_t hash, const TextureOverride &t) {
 				if (t.tally.script == script)
 					found.push_back({hash, &t});
-		std::ranges::sort(found, {}, [](const auto &s) -> const std::wstring& { return s.second->ini_section; });
-		const std::wstring name_space = script < engine.scripts.size() ? Mira::Scripts::Namespace(engine.scripts[script]) : std::wstring();
-		std::vector<SectionMatches> out;
-		for (const auto &[hash, t] : found) {
+			};
+			if (!(walked = walk.go(&share, visit)))
+				return nullptr;
+			std::ranges::sort(found, {}, [](const auto &s) -> const std::wstring& { return s.second->ini_section; });
+		}
+		const std::wstring name_space = Mira::Scripts::Namespace(engine.scripts[script]);
+		while (named.size() < found.size()) {
+			if (share.used())
+				return nullptr;
+			const auto &[hash, t] = found[named.size()];
 			const Rules::State state = names_mesh(*t) ? rules.state(hash, script) : Rules::State();
-			out.push_back({Mira::Scripts::ClientSection(t->ini_section, wcslen(L"TextureOverride"), name_space), hash, state.remapped ? rules.target(hash) : 0,
+			named.push_back({Mira::Scripts::ClientSection(t->ini_section, wcslen(L"TextureOverride"), name_space), hash, state.remapped ? rules.target(hash) : 0,
 				names_mesh(*t), state.doubt, t->tally.first, t->tally.last});
 		}
-		return out;
+		return std::make_shared<std::vector<SectionMatches>>(std::move(named));
 	}
 	uint32_t forget() override
 	{
@@ -548,26 +599,30 @@ public:
 	}
 };
 
+Answers &answers = *new Answers;
+
 void offer_command()
 {
 	static bool offered;
 	if (std::exchange(offered, true))
 		return;
-	static Answers &answers = *new Answers;
 	Control::add_feature("matches");
 	Control::add_feature("matches_forget");
-	Control::add_command("matches", [](const Control::Call &call) { return std::optional(matches_reply(call, answers)); });
+	Control::add_command("matches", [](const Control::Call &call) { return matches_reply(call, answers); });
 }
 
 }
 
 void Unloading()
 {
+	answers.unload();
 	if (!loaded)
 		return;
 	EnterCriticalSectionPretty(&G->mCriticalSection);
 	uint32_t remapped = 0, suspected = 0;
-	for (const ScriptMatches &s : count_scripts()) {
+	std::vector<ScriptMatches> counted(engine.scripts.size());
+	Walk().go(nullptr, [&](uint32_t hash, const TextureOverride &t) { count(counted, hash, t); });
+	for (const ScriptMatches &s : counted) {
 		remapped += s.remapped;
 		suspected += s.suspected;
 	}

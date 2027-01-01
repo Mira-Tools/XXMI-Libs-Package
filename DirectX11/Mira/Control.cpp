@@ -36,6 +36,24 @@ Registry &registry()
 
 }
 
+Share::Share()
+{
+	static const LONGLONG share = [] {
+		LARGE_INTEGER frequency;
+		QueryPerformanceFrequency(&frequency);
+		return frequency.QuadPart * MICROSECONDS / 1000000;
+	}();
+	QueryPerformanceCounter(&until);
+	until.QuadPart += share;
+}
+
+bool Share::used() const
+{
+	LARGE_INTEGER now;
+	QueryPerformanceCounter(&now);
+	return now.QuadPart >= until.QuadPart;
+}
+
 bool add_command(std::string word, Handler handler, uint32_t timeout_ms)
 {
 	const bool printable = !word.empty() && word.size() <= MaxId &&
@@ -106,6 +124,7 @@ void Service::stop()
 	server.stop(); // which answers whoever still waits
 	reloads.clear();
 	actions.clear();
+	described.clear();
 	custom.clear();
 }
 
@@ -131,6 +150,8 @@ void Service::begin(ScriptEngine &engine)
 		for (const auto &exchange : server.take())
 			if (server.begin(*exchange))
 				accept(engine, exchange, engine.status());
+	if (!described.empty())
+		describe(engine);
 	if (!custom.empty())
 		run_custom(engine.status());
 	publish(engine);
@@ -150,7 +171,7 @@ void Service::publish(ScriptEngine &engine)
 void Service::accept(ScriptEngine &engine, const std::shared_ptr<Exchange> &exchange, const Status &status)
 {
 	const auto &request = exchange->request;
-	auto reply = [&](std::string text) { server.complete(*exchange, std::move(text)); };
+	auto reply = [&](Reply made) { server.complete(*exchange, std::move(made)); };
 	if (const auto error = admit(request, status); error != Error::None)
 		return answer(engine, *exchange, error);
 	try {
@@ -172,32 +193,10 @@ void Service::accept(ScriptEngine &engine, const std::shared_ptr<Exchange> &exch
 		case Command::Files:
 			reply(files_reply(request.id, status.generation, request.target, engine.files()));
 			break;
-		case Command::Hotkeys: {
-			Hotkeys snapshot;
-			engine.hotkeys(snapshot);
-			auto &r = registry();
-			if (auto *menus = r.menus.load()) {
-				snapshot.menu = menus->enabled();
-				menus->bindings(snapshot.menus);
-			}
-			{
-				std::lock_guard hold(r.lock);
-				for (const auto &source : r.shortcuts)
-					source(snapshot.shortcuts);
-			}
-			reply(hotkeys_reply(request.id, status.generation, engine.status().hidden, snapshot));
+		case Command::Hotkeys:
+		case Command::List:
+			described.push_back(exchange);
 			break;
-		}
-		case Command::List: {
-			Snapshot snapshot;
-			engine.describe(snapshot);
-			for (const auto &t : engine.animations().tracks())
-				snapshot.animations.push_back({t.source, t.name, t.group, t.active, t.paused, t.speed, t.driven, t.stopped, t.finished});
-			if (auto *menus = registry().menus.load())
-				menus->list(snapshot.menus);
-			reply(list_reply(request.id, status.generation, snapshot));
-			break;
-		}
 		case Command::Play:
 		case Command::Pause:
 		case Command::Stop:
@@ -216,6 +215,60 @@ void Service::accept(ScriptEngine &engine, const std::shared_ptr<Exchange> &exch
 	}
 }
 
+// Answers the requests for all keys, once the engine has them together. There
+// may be thousands, and a client asks again every few seconds.
+void Service::describe(ScriptEngine &engine)
+{
+	const auto status = engine.status();
+	const Share share;
+	std::erase_if(described, [&](const auto &exchange) {
+		const auto &request = exchange->request;
+		if (server.abandoned(*exchange))
+			return true;
+		if (const auto error = admit(request, status); error != Error::None) {
+			answer(engine, *exchange, error);
+			return true;
+		}
+		try {
+			auto &r = registry();
+			if (request.command == Command::List) {
+				const auto snapshot = engine.describe(share);
+				if (!snapshot)
+					return false;
+				snapshot->animations.clear();
+				for (const auto &t : engine.animations().tracks())
+					snapshot->animations.push_back({t.source, t.name, t.group, t.active, t.paused, t.speed, t.driven, t.stopped, t.finished});
+				snapshot->menus.clear();
+				if (auto *menus = r.menus.load())
+					menus->list(snapshot->menus);
+				server.complete(*exchange, std::function([id = request.id, generation = status.generation, snapshot] {
+					return list_reply(id, generation, *snapshot);
+				}));
+				return true;
+			}
+			const auto snapshot = engine.hotkeys(share);
+			if (!snapshot)
+				return false;
+			snapshot->menus.clear();
+			auto *menus = r.menus.load();
+			snapshot->menu = menus && menus->enabled();
+			if (menus)
+				menus->bindings(snapshot->menus);
+			{
+				std::lock_guard hold(r.lock);
+				for (const auto &source : r.shortcuts)
+					source(snapshot->shortcuts);
+			}
+			server.complete(*exchange, std::function([id = request.id, generation = status.generation, hidden = status.hidden, snapshot] {
+				return hotkeys_reply(id, generation, hidden, *snapshot);
+			}));
+		} catch (...) {
+			answer(engine, *exchange, Error::Failed);
+		}
+		return true;
+	});
+}
+
 // Calls the handlers of all requests they have not answered yet.
 void Service::run_custom(const Status &status)
 {
@@ -225,17 +278,15 @@ void Service::run_custom(const Status &status)
 		if (server.abandoned(*exchange))
 			return true;
 		const auto entry = registry().find(request.words.front());
-		std::optional<std::string> text;
+		std::optional<Reply> reply;
 		try {
-			text = entry->handler({request.id, std::span(request.words).subspan(1), status.generation, status.hidden, std::exchange(again, true)});
+			reply = entry->handler({request.id, std::span(request.words).subspan(1), status.generation, status.hidden, std::exchange(again, true)});
 		} catch (...) {
-			text = error_reply(request.id, Error::Failed);
+			reply = error_reply(request.id, Error::Failed);
 		}
-		if (!text)
+		if (!reply)
 			return false;
-		if (text->size() > MaxReply)
-			text = error_reply(request.id, Error::TooLarge);
-		server.complete(*exchange, std::move(*text));
+		server.complete(*exchange, std::move(*reply));
 		return true;
 	});
 }

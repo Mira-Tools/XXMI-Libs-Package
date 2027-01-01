@@ -3,6 +3,7 @@
 #include "Commands.h"
 #include "Control.h"
 #include "Host.h"
+#include "KnownCast.h"
 #include "MediaScript.h"
 #include "Options.h"
 
@@ -133,10 +134,16 @@ struct State {
 	std::string mods_key_lost; // the shortcut that has the key instead, or
 	uint32_t mods_key_owner = None; // the script key
 
-	// What clients ask for, built for the first request of a generation.
+	// What clients ask for, built for the first request of a generation. The
+	// keys with their texts are put together over as many frames as it takes,
+	// and only brought up to date for the next request.
 	std::vector<std::string> paths;
 	std::vector<CommandListVariable *> variables;
 	std::unordered_map<const CommandListVariable *, uint32_t> variable_index;
+	size_t numbered = 0; // keys whose variables have their index
+	std::shared_ptr<Control::Snapshot> list;
+	std::shared_ptr<Control::Hotkeys> hotkeys;
+	std::unordered_map<uint32_t, uint32_t> hotkey_files; // places of scripts in it
 
 	const wchar_t *section = nullptr; // where the parser is
 	const void *lines = nullptr;
@@ -289,12 +296,14 @@ std::string script_scope(uint32_t script)
 	return script == None ? std::string() : utf8(lower(space_of(state().files[script])));
 }
 
-void number_variables()
+// False when this frame's share ends before the last of them.
+bool number_variables(const Control::Share *share = nullptr)
 {
 	auto &s = state();
-	if (!s.variables.empty())
-		return;
-	for (const auto &key : s.keys) {
+	for (; s.numbered < s.keys.size(); ++s.numbered) {
+		if (share && share->used())
+			return false;
+		const auto &key = s.keys[s.numbered];
 		std::vector<CommandListVariable *> own;
 		MiraKeyAccess::variables(*key.key, [&](CommandListVariable *variable) {
 			if (s.variable_index.try_emplace(variable, 0).second)
@@ -307,6 +316,18 @@ void number_variables()
 			s.variables.push_back(variable);
 		}
 	}
+	return true;
+}
+
+// The one that is kept, to be written to. Whoever still reads the last one, as
+// the pipe does while it formats it, keeps that.
+template <class Made> Made &writable(std::shared_ptr<Made> &kept)
+{
+	if (!kept)
+		kept = std::make_shared<Made>();
+	else if (kept.use_count() > 1)
+		kept = std::make_shared<Made>(*kept);
+	return *kept;
 }
 
 // A script's path, or nothing for one that would tell a client about folders
@@ -338,15 +359,25 @@ Control::KeyItem describe(const KeySection &section)
 		if (section.type == KeyOverrideType::CYCLE)
 			out.back = section.back;
 	}
-	if (auto *cycle = dynamic_cast<KeyOverrideCycle *>(section.key.get())) {
+	if (auto *cycle = known_cast<KeyOverrideCycle *>(section.key.get()))
 		out.steps = uint32_t(MiraKeyAccess::steps(*cycle));
-		out.current = MiraKeyAccess::current(*cycle, s.device);
-	} else if (auto *key = dynamic_cast<KeyOverride *>(section.key.get())) {
+	else if (known_cast<KeyOverride *>(section.key.get()))
 		out.steps = 1;
+	return out;
+}
+
+// What changes of it while the scripts run:
+void update(Control::KeyItem &out, const KeySection &section)
+{
+	auto &s = state();
+	if (auto *cycle = known_cast<KeyOverrideCycle *>(section.key.get())) {
+		out.current = MiraKeyAccess::current(*cycle, s.device);
+	} else if (auto *key = known_cast<KeyOverride *>(section.key.get())) {
 		out.on = MiraKeyAccess::active(*key);
 		out.current = out.on ? 0 : -1;
 	}
-	return out;
+	for (auto &variable : out.variables)
+		variable.value = s.variables[variable.index]->fval;
 }
 
 // The adapter for the control channel.
@@ -358,36 +389,52 @@ public:
 		return {true, hidden, s.options.menu_only, G->gReloadConfigPending, s.generation, uint32_t(s.files.size()), s.warnings};
 	}
 
-	void describe(Control::Snapshot &out) override
+	std::shared_ptr<Control::Snapshot> describe(const Control::Share &share) override
 	{
 		auto &s = state();
-		number_variables();
-		for (const auto &section : s.keys) {
+		if (!number_variables(&share))
+			return nullptr;
+		auto &out = writable(s.list);
+		out.keys.reserve(s.keys.size());
+		while (out.keys.size() < s.keys.size()) {
+			if (share.used())
+				return nullptr;
+			const auto &section = s.keys[out.keys.size()];
 			auto &item = out.keys.emplace_back(Scripts::describe(section));
 			std::set<uint32_t> own;
 			MiraKeyAccess::variables(*section.key, [&](CommandListVariable *variable) { own.insert(s.variable_index[variable]); });
 			for (const uint32_t index : own)
-				item.variables.push_back({index, utf8(s.variables[index]->name), s.variables[index]->fval});
+				item.variables.push_back({index, utf8(s.variables[index]->name)});
 		}
+		for (size_t i = 0; i < out.keys.size(); ++i)
+			update(out.keys[i], s.keys[i]);
+		return s.list;
 	}
 
-	void hotkeys(Control::Hotkeys &out) override
+	std::shared_ptr<Control::Hotkeys> hotkeys(const Control::Share &share) override
 	{
 		auto &s = state();
-		out.menuOnly = s.options.menu_only;
-		out.hunting = G->hunting == HUNTING_MODE_ENABLED;
-		std::unordered_map<uint32_t, uint32_t> places;
-		for (const auto &section : s.keys) {
+		auto &out = writable(s.hotkeys);
+		out.keys.reserve(s.keys.size());
+		while (out.keys.size() < s.keys.size()) {
+			if (share.used())
+				return nullptr;
+			const auto &section = s.keys[out.keys.size()];
 			auto &item = out.keys.emplace_back(Scripts::describe(section));
 			item.scope = relative(std::move(item.scope));
 			auto path = section.script == None ? std::string() : relative(utf8(s.files[section.script].path));
 			if (path.empty())
 				continue;
-			const auto [place, added] = places.try_emplace(section.script, uint32_t(out.files.size()));
+			const auto [place, added] = s.hotkey_files.try_emplace(section.script, uint32_t(out.files.size()));
 			if (added)
 				out.files.push_back(std::move(path));
 			item.file = place->second;
 		}
+		for (size_t i = 0; i < out.keys.size(); ++i)
+			update(out.keys[i], s.keys[i]);
+		out.menuOnly = s.options.menu_only;
+		out.hunting = G->hunting == HUNTING_MODE_ENABLED;
+		out.shortcuts.clear();
 		auto &mods = out.shortcuts.emplace_back(Control::Shortcut{"framework:mods_key", shown(s.options.mods_key)});
 		mods.row = s.mods_key_lost;
 		if (s.mods_key_owner != None)
@@ -397,6 +444,7 @@ public:
 		out.shortcuts.push_back({"framework:capture", shown(setting(L"Hunting", L"analyse_frame"))});
 		for (const auto &bind : s.binds)
 			out.shortcuts.push_back({"bind:" + bind.name, shown(bind.key)});
+		return s.hotkeys;
 	}
 
 	const std::vector<std::string> &files() override
@@ -685,6 +733,10 @@ void Loading()
 	s.paths.clear();
 	s.variables.clear();
 	s.variable_index.clear();
+	s.numbered = 0;
+	s.list.reset();
+	s.hotkeys.reset();
+	s.hotkey_files.clear();
 	s.warnings = 0;
 	s.section = nullptr;
 	s.lines = nullptr;

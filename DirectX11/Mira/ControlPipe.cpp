@@ -261,8 +261,16 @@ std::string Server::handle(std::string_view message)
 	queue.push_back(exchange);
 	queued.store(true, std::memory_order_relaxed);
 	changed.wait_for(hold, std::chrono::milliseconds(limit), [&] { return exchange->state == Exchange::State::Done || stopping; });
-	if (exchange->state == Exchange::State::Done)
-		return std::move(exchange->reply);
+	if (exchange->state == Exchange::State::Done) {
+		auto reply = std::move(exchange->reply);
+		hold.unlock();
+		try {
+			auto text = reply.take();
+			return text.size() > MaxReply ? error_reply(exchange->request.id, Error::TooLarge) : text;
+		} catch (...) {
+			return error_reply(exchange->request.id, Error::Failed);
+		}
+	}
 	// A request still queued never runs. One already running finishes, but
 	// its reply is lost.
 	exchange->state = Exchange::State::Abandoned;
@@ -293,7 +301,7 @@ bool Server::abandoned(const Exchange &exchange) const
 	return exchange.state == Exchange::State::Abandoned;
 }
 
-void Server::complete(Exchange &exchange, std::string reply)
+void Server::complete(Exchange &exchange, Reply reply)
 {
 	{
 		std::lock_guard hold(lock);

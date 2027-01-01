@@ -351,20 +351,31 @@ struct Scripts final : ScriptEngine {
 	Animations tracks;
 	std::vector<std::string> paths{"Mods\\a.ini"}, lines;
 	float values[3]{};
-	int pressed = 0, reloads = 0;
+	int pressed = 0, reloads = 0, slow = 0; // frames until the keys are together
 	bool throws = false;
 
 	Status status() override { return now; }
-	void describe(Snapshot &out) override
+	std::shared_ptr<Snapshot> describe(const Share &) override
 	{
 		if (throws)
 			throw 1;
-		auto &key = out.keys.emplace_back();
+		if (slow && slow--)
+			return nullptr;
+		auto made = std::make_shared<Snapshot>();
+		auto &key = made->keys.emplace_back();
 		key.type = "toggle";
 		for (uint32_t i = 0; i < 3; ++i)
 			key.variables.push_back({i, "$v" + std::to_string(i), values[i]});
+		return made;
 	}
-	void hotkeys(Hotkeys &out) override { out.shortcuts.push_back({"framework:reload", "f10"}); }
+	std::shared_ptr<Hotkeys> hotkeys(const Share &) override
+	{
+		if (slow && slow--)
+			return nullptr;
+		auto made = std::make_shared<Hotkeys>();
+		made->shortcuts.push_back({"framework:reload", "f10"});
+		return made;
+	}
 	const std::vector<std::string> &files() override { return paths; }
 	Error press(uint32_t key, bool back) override
 	{
@@ -478,6 +489,10 @@ int service()
 	// Other modules' commands, over several frames or not at all.
 	CHECK(has(ask("motion a b"), R"("ok":true,"words":2,"generation":2)") && !frames_until_done);
 	CHECK(fails("motion throw", Error::Failed) && fails("motion never", Error::Timeout));
+	scripts.slow = 3;
+	CHECK(has(ask("list"), "$v2") && !scripts.slow);
+	scripts.slow = 3;
+	CHECK(has(ask("hotkeys"), "framework:reload") && !scripts.slow);
 	scripts.throws = true;
 	CHECK(fails("list", Error::Failed));
 	channel.stop();
@@ -491,16 +506,22 @@ struct Counted : Match::Source {
 	std::vector<Match::SectionMatches> lines;
 	Match::Overview all{5000, true, nullptr, {2, 3}};
 	Match::Overview overview() override { return all; }
-	std::vector<Match::ScriptMatches> scripts() override { return rows; }
+	int frames = 0, begun = 0; // until everything is counted, and how often that began
+	std::optional<std::string> path(uint32_t script) override { return script < rows.size() ? std::optional(rows[script].path) : std::nullopt; }
+	void begin() override { ++begun; }
+	Scripts scripts() override { return frames && frames-- ? nullptr : std::make_shared<std::vector<Match::ScriptMatches>>(rows); }
 	uint32_t forget() override { return uint32_t(rows.size() + forgotten++); }
 	uint32_t forgotten = 0;
-	std::vector<Match::SectionMatches> sections(uint32_t script) override { return script ? std::vector<Match::SectionMatches>() : lines; }
+	Sections sections(uint32_t script) override
+	{
+		return frames && frames-- ? nullptr : std::make_shared<std::vector<Match::SectionMatches>>(script ? std::vector<Match::SectionMatches>() : lines);
+	}
 };
 
 int matches()
 {
 	Counted source;
-	const auto ask = [&](std::vector<std::string> args) { return Match::matches_reply({"m", args, 7, false, false}, source); };
+	const auto ask = [&](std::vector<std::string> args) { return Match::matches_reply({"m", args, 7, false, false}, source).value().take(); };
 	const auto fails = [&](std::vector<std::string> args, Error error) { return ask(std::move(args)) == error_reply("m", error); };
 	const std::string none = R"({"protocol":1,"id":"m","ok":true,"generation":7,"frame":5000,"remap":true,"disabled":null,"meshes":0,"meshHits":0,"remapped":0,"suspected":0,)"
 		R"("textures":0,"textureHits":0,"bones":{"agree":2,"compared":3,"usable":true},"scripts":[],"next":null})";
@@ -525,6 +546,15 @@ int matches()
 		R"({"section":"textureoverrideface","type":"texture","hash":"000000ab","current":"000000ab","doubt":null,"first":null,"last":null},)"
 		R"({"section":"textureoverridecomponent1","type":"mesh","hash":"1a2b3c4d","current":"1a2b3c4d","doubt":"ambiguous","first":null,"last":null}],"next":null})");
 	CHECK(has(ask({"7", "1", "0"}), R"("script":1,"path":null,"sections":[],"next":null})") && fails({"7", "0", "3"}, Error::Range) && fails({"7", "2", "0"}, Error::NotFound));
+
+	// One that takes several frames starts once, and is not answered before it is done.
+	for (const auto &args : std::vector<std::vector<std::string>>{{}, {"7", "0", "0"}}) {
+		const auto at_once = ask(args);
+		source.frames = 2;
+		source.begun = 0;
+		CHECK(!Match::matches_reply({"m", args, 7, false, false}, source) && !Match::matches_reply({"m", args, 7, false, true}, source));
+		CHECK(Match::matches_reply({"m", args, 7, false, true}, source).value().take() == at_once && source.begun == 1);
+	}
 
 	// Every page fits, and together they have everything once.
 	source.rows.assign(1300, {std::string(900, 'p'), 1, 0, 0, 0, 0, 0});
