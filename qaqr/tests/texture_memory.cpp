@@ -170,8 +170,9 @@ struct Section {
 			CHECK(data.valid() && data.identity(&identity));
 			resource = FindSharedFileResource(key, data.data, data.size, &path, &identity, &texture);
 			if (!resource && !texture) {
-				CHECK(SUCCEEDED(CreateTexture(device.Get(), file, data.data, data.size, 0, &resource)));
-				texture = Textures::Adopt(file, device.Get(), resource, data.data, data.size, &identity, may_move);
+				const size_t limit = file.dds && may_move ? Textures::SizeLimit(use, data.data, data.size) : 0;
+				CHECK(SUCCEEDED(CreateTexture(device.Get(), file, data.data, data.size, limit, &resource)));
+				texture = Textures::Adopt(file, device.Get(), resource, data.data, data.size, limit, &identity, may_move);
 				ShareFileResource(key, path, resource, &identity, texture);
 			}
 		}
@@ -522,6 +523,69 @@ static void KeepsToTheShareOnScreen()
 	printf("PASS textures on screen are reduced only beyond their share, and come back\n");
 }
 
+static void LimitsTheSize()
+{
+	const struct { Shape shape; UINT level; } cases[] = {
+		{ { "BC7", DXGI_FORMAT_BC7_UNORM, 4096, 2048, 13, 1, 4 }, 2 },
+		{ { "within", DXGI_FORMAT_BC7_UNORM, 1024, 1024, 11, 1, 3 }, 0 },
+		{ { "without mips", DXGI_FORMAT_BC1_UNORM, 4096, 4096, 1, 1, 0 }, 0 },
+		{ { "not whole blocks", DXGI_FORMAT_BC1_UNORM, 2056, 2056, 12, 1, 1 }, 0 },
+		{ { "thin", DXGI_FORMAT_BC7_UNORM, 4096, 8, 13, 1, 1 }, 0 },
+		{ { "RGBA8", DXGI_FORMAT_R8G8B8A8_UNORM, 2048, 2048, 12, 1, 4 }, 1 },
+	};
+	Configure("; comment\r\n[VideoMemory]\r\ntexture_max_size = 1024\r\n");
+	CHECK(s.settings.max_size == 1024 && s.settings.budget);
+	for (const auto &test : cases) {
+		const std::vector<uint8_t> file = Dds(test.shape.format, test.shape.width, test.shape.height, test.shape.mips);
+		const std::wstring path = Write(L"limit/a.dds", file);
+		{
+			Section section(path);
+			CHECK(section.managed.get()->level == test.level && !section.managed.get()->behind);
+			CHECK(Same(section.Use(TextureUse::Material).Get(), file, test.level));
+			D3D11_TEXTURE2D_DESC desc = Desc(section.resource);
+			Textures::OriginalDesc(section.resource, &desc);
+			CHECK(desc.Width == test.shape.width && desc.Height == test.shape.height && desc.MipLevels == test.shape.mips);
+			// A section that copies the same file gets all of it, and so does
+			// everything that shares the texture with it:
+			Section copies(path, TextureUse::Full, false);
+			CHECK(Same(copies.resource, file, 0) && copies.resource == section.resource);
+			CHECK(Same(section.Use(TextureUse::Material).Get(), file, 0));
+		}
+		Drop();
+		Configure("texture_max_size=1024");
+	}
+
+	// Read by position elsewhere: full size from the first use on.
+	const std::vector<uint8_t> file = Dds(DXGI_FORMAT_BC7_UNORM, 4096, 2048, 13);
+	const std::wstring path = Write(L"limit/a.dds", file);
+	{
+		Section section(path);
+		CHECK(section.managed.get()->level == 2);
+		CHECK(Same(section.Use(TextureUse::View).Get(), file, 0));
+		CHECK(Same(section.Use(TextureUse::Material).Get(), file, 0));
+		Section other(Write(L"limit/b.dds", Dds(DXGI_FORMAT_BC7_UNORM, 4096, 2048, 13)), TextureUse::View);
+		CHECK(other.managed.get()->level == 0);
+	}
+	Drop();
+
+	// Changed while loaded, as F10 does:
+	{
+		Section section(path);
+		auto use = [&] { section.Use(TextureUse::Material); };
+		Configure("texture_max_size=2048");
+		Settle(use);
+		CHECK(section.managed.get()->level == 1 && Same(section.resource, file, 1));
+		Configure("texture_max_size=1024");
+		Settle(use);
+		CHECK(section.managed.get()->level == 2 && Same(section.resource, file, 2));
+		Configure("texture_max_size=off");
+		Settle(use);
+		CHECK(section.managed.get()->level == 0 && Same(section.resource, file, 0));
+	}
+	Drop();
+	printf("PASS texture_max_size starts at a stored level and leaves the rest alone\n");
+}
+
 static void HandsTexturesOn()
 {
 	const std::vector<uint8_t> file = Dds(DXGI_FORMAT_BC7_UNORM, 2048, 2048, 12);
@@ -824,6 +888,19 @@ static void MeasureCard()
 	sections.clear();
 	Drop();
 
+	for (const char *limit : { "texture_max_size=off", "texture_max_size=2048", "texture_max_size=1024", "texture_max_size=off",
+			"texture_max_size=2048", "texture_max_size=1024" }) {
+		TrimMemory(device.Get());
+		Configure(limit);
+		QueryPerformanceCounter(&start);
+		for (const std::wstring &path : paths)
+			sections.push_back(std::make_unique<Section>(path));
+		printf("%s: loaded in %.0f ms\n", limit, MsSince(start));
+		line("  ");
+		sections.clear();
+		Drop();
+	}
+
 	// What a binding costs while nothing moves:
 	{
 		Section section(paths[0]);
@@ -884,7 +961,7 @@ int main(int argc, char **argv)
 	s.read_memory = TestMemory;
 	s.trim_memory = TestTrim;
 	Textures::Start(folder.wstring() + L"\\");
-	CHECK(Textures::Active() && s.settings.budget && s.settings.game_share == 50);
+	CHECK(Textures::Active() && s.settings.budget && !s.settings.max_size && s.settings.game_share == 50);
 	if (card) {
 		MeasureCard();
 	} else {
@@ -894,6 +971,7 @@ int main(int argc, char **argv)
 		ReleasesLongestUnusedFirst();
 		TakesBackWhatTheDriverKeeps();
 		KeepsToTheShareOnScreen();
+		LimitsTheSize();
 		HandsTexturesOn();
 		SurvivesItsFile();
 		ReloadsWithoutLeaking();

@@ -102,10 +102,13 @@ void Configure();
 void Tick(ID3D11DeviceContext *context);
 TextureStats GetStats();
 
-// Manages a texture just created from the data.
+// Loading. The size to pass to CreateDDSTextureFromMemoryEx() so that it
+// starts at the first stored mip level within texture_max_size, or 0:
+size_t SizeLimit(TextureUse use, const uint8_t *data, size_t size);
+// Manages a texture just created from the data, with the size given above.
 // Returns nothing for one that is better left alone, which it only counts:
 std::shared_ptr<FileTexture> Adopt(const TextureFile &file, ID3D11Device *device, ID3D11Resource *resource,
-		const uint8_t *data, size_t size, const FileIdentity *identity, bool may_move);
+		const uint8_t *data, size_t size, size_t limit, const FileIdentity *identity, bool may_move);
 // Something may write to the texture, copy it whole or keep a view of its own
 // on it: brings it back to full size, and leaves it alone from now on.
 void Pin(TextureHolder &holder);

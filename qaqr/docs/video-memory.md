@@ -7,6 +7,7 @@ The DX11 runtime loads every texture and buffer a Mod uses at full size. `mira-v
 budget = on
 game_share = 50
 card_limit = off
+texture_max_size = off
 log = on
 ```
 
@@ -15,6 +16,7 @@ log = on
 | `budget` | `on`, `off` | `on` |
 | `game_share` | 10 to 80, percent of the budget | 50 |
 | `card_limit` | `off`, or MiB | `off` |
+| `texture_max_size` | `off`, `1024`, `2048`, `4096` | `off` |
 | `log` | `on`, `off` | `on` |
 
 ## budget
@@ -31,6 +33,10 @@ The driver keeps some released textures for later use. If more than 64 MiB do no
 
 A texture that is used again comes back at once. If it has mip levels, the draw waits only for those up to 1024 texels, and the rest follows from another thread. A texture without mip levels is read whole before the draw, as it is the first time. Textures on screen return to full size as soon as they fit.
 
+## texture_max_size
+
+Limits the longest edge of Mod textures. A DDS file starts at its first stored mip level that fits. Nothing is decoded or resampled. The file loads unchanged if it has no such level, if that level is not made of whole 4x4 blocks, or if it is a PNG, a JPG, an array, a cube map or an integer format.
+
 ## What is left alone
 
 Only textures that come from a file and are read by shaders are ever changed. A texture is left alone if
@@ -39,7 +45,7 @@ Only textures that come from a file and are read by shaders are ever changed. A 
 - its section asks for bind flags or misc flags beyond a shader resource,
 - it is bound with another format than its own.
 
-The smaller levels apply only where a pixel shader of the game reads the texture. A Mod's own `[CustomShader]` with a pixel shader, and every vertex, hull, domain, geometry or compute slot may read texels by position, so a texture bound there is always whole. It can still be released while unused, and is read again before it is used.
+`texture_max_size` and the smaller levels apply only where a pixel shader of the game reads the texture. A Mod's own `[CustomShader]` with a pixel shader, and every vertex, hull, domain, geometry or compute slot may read texels by position, so a texture bound there is always whole. It can still be released while unused, and is read again before it is used.
 
 `->Width`, `->Height`, `->Mips`, `->Format` and comparisons of resources answer as if the texture had never been changed. `GetDimensions()` in a shader of the game, or in a patched one, reports the smaller size while it is bound.
 

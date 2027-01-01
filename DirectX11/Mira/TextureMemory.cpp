@@ -182,8 +182,20 @@ bool CanBeTop(UINT width, UINT height, UINT level)
 	return width >= 4 && height >= 4 && !(width % 4) && !(height % 4);
 }
 
+// The largest stored level within a limit, or 0 to keep them all when that
+// one cannot be the largest:
+UINT LevelWithin(UINT width, UINT height, UINT mips, UINT limit)
+{
+	for (UINT level = 0; level < mips; level++) {
+		if (std::max(width, height) >> level <= limit)
+			return CanBeTop(width, height, level) ? level : 0;
+	}
+	return 0;
+}
+
 struct DdsInfo {
 	UINT width = 0, height = 0, mips = 0;
+	DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // Only when the file names one
 	bool plain = false; // Not a cube map, an array or a volume
 };
 
@@ -199,11 +211,24 @@ bool ReadDds(const uint8_t *data, size_t size, DdsInfo *info)
 	if ((field(80) & 0x4) && field(84) == MAKEFOURCC('D', 'X', '1', '0')) {
 		if (size < 148)
 			return false;
+		info->format = (DXGI_FORMAT)field(128);
 		info->plain = field(132) == D3D11_RESOURCE_DIMENSION_TEXTURE2D && !(field(136) & 0x4) && field(140) <= 1;
 	} else {
 		info->plain = !(field(8) & 0x800000) && !(field(112) & 0x200200);
 	}
 	return info->width && info->height && info->mips <= 16;
+}
+
+// The size DirectXTK takes for a limit: that of the first stored level within
+// it, or 0 for the whole file:
+size_t SizeWithin(UINT limit, const uint8_t *data, size_t size)
+{
+	DdsInfo info;
+
+	if (!limit || !ReadDds(data, size, &info) || !info.plain || (info.format != DXGI_FORMAT_UNKNOWN && !Sampled(info.format)))
+		return 0;
+	const UINT level = LevelWithin(info.width, info.height, info.mips, limit);
+	return level ? std::max(info.width, info.height) >> level : 0;
 }
 
 HRESULT CreateTexture(ID3D11Device *device, const TextureFile &file, const uint8_t *data, size_t size, size_t limit, ID3D11Resource **resource)
@@ -355,6 +380,7 @@ struct Settings {
 	unsigned game_share = 50;
 	// In MiB, 0 for what Windows allows:
 	unsigned card_limit = 0;
+	UINT max_size = 0;
 	bool log = true;
 };
 
@@ -362,7 +388,7 @@ struct Reading {
 	uint64_t budget = 0, used = 0;
 };
 
-enum class StepKind { Reduce, Release, ReduceShown };
+enum class StepKind { Limit, Reduce, Release, ReduceShown };
 
 struct Step {
 	std::weak_ptr<FileTexture> texture;
@@ -393,6 +419,7 @@ struct State {
 	uint64_t high = 0, low = 0, tight_since = 0, next_sample = 0, quiet_until = 0;
 	std::deque<Step> steps;
 	uint64_t goal = 0, freed = 0;
+	bool planned = false;
 	// What should be in use once the last pass shows:
 	uint64_t expected = 0, next_trim = 0;
 
@@ -467,8 +494,11 @@ public:
 
 	uint64_t BytesAt(UINT at) const { return TextureBytes(format, width >> at, height >> at, mips - at, array); }
 	UINT SideAt(UINT at) const { return std::max(width, height) >> at; }
+	// The level it should have while in use:
+	UINT Floor() const { return whole || !deepest || !s.settings.max_size ? 0 : LevelWithin(width, height, mips, s.settings.max_size); }
+
 	// Keeps `behind`, the one thing Use() looks at, in step with the rest:
-	void Refresh() { behind = !lost && (!current || level > 0); }
+	void Refresh() { behind = !lost && (!current || level > Floor()); }
 
 	// Takes over the reference, and hands the resource to everything that
 	// holds the previous one:
@@ -491,7 +521,7 @@ public:
 	}
 
 	// What the texture was created as. False for one better left alone:
-	bool Describe(ID3D11Resource *resource, const DdsInfo *info)
+	bool Describe(ID3D11Resource *resource, const DdsInfo *info, UINT at)
 	{
 		D3D11_RESOURCE_DIMENSION dimension;
 		D3D11_TEXTURE2D_DESC desc;
@@ -512,12 +542,17 @@ public:
 		array = desc.ArraySize;
 		format = desc.Format;
 		deepest = 0;
-		if (info && info->plain && !cube && width == info->width && height == info->height && mips == info->mips) {
+		if (info && info->plain && !cube && desc.Width == std::max(info->width >> at, 1u)
+				&& desc.Height == std::max(info->height >> at, 1u) && desc.MipLevels == info->mips - at) {
+			width = info->width;
+			height = info->height;
+			mips = info->mips;
 			for (UINT down = 1; down <= kMaxDown && down < mips; down++) {
 				if (!CanBeTop(width, height, down) || SideAt(down) < kMinSide)
 					break;
 				deepest = down;
 			}
+			deepest = std::max(deepest, at);
 		}
 		Mark(resource);
 		return true;
@@ -798,7 +833,7 @@ bool FileTexture::Load(UINT to)
 // What can be read while a draw waits:
 bool FileTexture::LoadQuick()
 {
-	UINT quick = 0;
+	UINT quick = Floor();
 
 	while (quick < deepest && SideAt(quick) > kQuickSide)
 		quick++;
@@ -815,15 +850,17 @@ void FileTexture::LoadBehind(UINT to)
 // often again until it has caught up:
 void FileTexture::CatchUp(TextureUse use)
 {
+	const UINT floor = Floor();
+
 	if (use != TextureUse::Material || whole) {
-		Load(0);
+		Load(floor);
 		return;
 	}
 	if (!current) {
 		if (!LoadQuick())
 			return;
 	}
-	if (level > 0 && !wanted && !loading) {
+	if (level > floor && !wanted && !loading) {
 		wanted = true;
 		s.wanted.push_back(weak_from_this());
 	}
@@ -996,7 +1033,8 @@ void Plan(uint64_t goal)
 	s.goal = goal;
 	s.freed = 0;
 	s.expected = s.memory.used;
-	if (s.steps.empty()) // There is more to choose from once it has been short for long
+	s.planned = !s.steps.empty();
+	if (!s.planned) // There is more to choose from once it has been short for long
 		s.quiet_until = s.now + (s.tight && !all ? kSettleMs : kQuietMs);
 }
 
@@ -1064,12 +1102,17 @@ void Take(ID3D11DeviceContext *context)
 		if (!texture || !Idle(texture.get(), step.unused) || !SameDevice(texture->current, context))
 			continue;
 
+		const UINT floor = texture->Floor();
 		const uint64_t before = texture->BytesAt(texture->level);
 		bool done = false;
 		switch (step.kind) {
+		case StepKind::Limit:
+			if (texture->level < floor)
+				done = texture->Reduce(context, floor);
+			break;
 		case StepKind::Reduce:
 			if (!texture->whole && texture->level < texture->deepest)
-				done = texture->Reduce(context, std::min(texture->level + 2, texture->deepest));
+				done = texture->Reduce(context, std::min(std::max(texture->level, floor) + 2, texture->deepest));
 			break;
 		case StepKind::Release:
 			done = texture->Evict(context);
@@ -1079,7 +1122,7 @@ void Take(ID3D11DeviceContext *context)
 				done = texture->Reduce(context, texture->level + 1);
 			break;
 		}
-		if (!done)
+		if (!done || step.kind == StepKind::Limit)
 			continue;
 		const uint64_t freed = before - (texture->current ? texture->BytesAt(texture->level) : 0);
 		s.freed += freed;
@@ -1088,9 +1131,10 @@ void Take(ID3D11DeviceContext *context)
 			s.steps.clear();
 	} while (!s.steps.empty() && MsSince(start) < kStepBudgetMs);
 
-	if (s.steps.empty()) {
+	if (s.steps.empty() && s.planned) {
 		s.quiet_until = s.now + (s.freed ? kSettleMs : kQuietMs);
 		s.expected = s.freed ? s.expected - std::min(s.expected, s.freed) : 0;
+		s.planned = false;
 	}
 }
 
@@ -1109,7 +1153,8 @@ void Raise()
 			texture->wanted = false;
 			continue;
 		}
-		const uint64_t cost = texture->BytesAt(0);
+		const UINT floor = texture->Floor();
+		const uint64_t cost = texture->BytesAt(floor);
 		if (s.known && (s.tight || s.memory.used + s.in_flight + cost > s.low)) {
 			s.ask = std::min(s.ask + cost, kMaxInFlight);
 			waiting.push_back(std::move(item));
@@ -1121,9 +1166,9 @@ void Raise()
 		}
 		texture->wanted = false;
 		if (CreatesOnAnyThread(texture->device))
-			texture->LoadBehind(0);
+			texture->LoadBehind(floor);
 		else
-			texture->Load(0);
+			texture->Load(floor);
 	}
 	s.wanted.swap(waiting);
 }
@@ -1204,6 +1249,8 @@ Settings ReadSettings(const std::wstring &path)
 			settings.game_share = std::clamp(number, 10u, 80u);
 		else if (!_stricmp(key.c_str(), "card_limit"))
 			settings.card_limit = number;
+		else if (!_stricmp(key.c_str(), "texture_max_size"))
+			settings.max_size = number == 1024 || number == 2048 || number == 4096 ? number : 0;
 		else if (!_stricmp(key.c_str(), "log"))
 			settings.log = on;
 		else
@@ -1239,8 +1286,13 @@ bool Active()
 void Configure()
 {
 	s.settings = ReadSettings(s.path);
-	LogInfo("Mod video memory: budget=%s game_share=%u card_limit=%u\n",
-			s.settings.budget ? "on" : "off", s.settings.game_share, s.settings.card_limit);
+	LogInfo("Mod video memory: budget=%s game_share=%u card_limit=%u texture_max_size=%u\n",
+			s.settings.budget ? "on" : "off", s.settings.game_share, s.settings.card_limit, s.settings.max_size);
+	for (FileTexture *texture : s.all) {
+		texture->Refresh();
+		if (texture->level < texture->Floor())
+			s.steps.push_back({ texture->weak_from_this(), StepKind::Limit });
+	}
 }
 
 void Tick(ID3D11DeviceContext *context)
@@ -1281,10 +1333,16 @@ TextureStats GetStats()
 	return stats;
 }
 
+size_t SizeLimit(TextureUse use, const uint8_t *data, size_t size)
+{
+	return use == TextureUse::Full || use == TextureUse::View ? 0 : SizeWithin(s.settings.max_size, data, size);
+}
+
 std::shared_ptr<FileTexture> Adopt(const TextureFile &file, ID3D11Device *device, ID3D11Resource *resource,
-		const uint8_t *data, size_t size, const FileIdentity *identity, bool may_move)
+		const uint8_t *data, size_t size, size_t limit, const FileIdentity *identity, bool may_move)
 {
 	DdsInfo info;
+	UINT level = 0;
 
 	if (!s.active)
 		return nullptr;
@@ -1300,9 +1358,11 @@ std::shared_ptr<FileTexture> Adopt(const TextureFile &file, ID3D11Device *device
 		return nullptr;
 	}
 	const bool dds = file.dds && ReadDds(data, size, &info);
+	while (limit && std::max(info.width, info.height) >> level > limit)
+		level++;
 
 	const auto texture = std::make_shared<FileTexture>(file, device);
-	if (!texture->Describe(resource, dds ? &info : nullptr))
+	if (!texture->Describe(resource, dds ? &info : nullptr, level))
 		return nullptr;
 	if (identity) {
 		texture->identity = *identity;
@@ -1310,8 +1370,14 @@ std::shared_ptr<FileTexture> Adopt(const TextureFile &file, ID3D11Device *device
 	}
 	resource->AddRef();
 	texture->current = resource;
+	texture->level = level;
 	texture->file_size = size;
 	texture->shared = true;
+	texture->Refresh();
+	if (level) {
+		counters.smaller++;
+		s.altered = true;
+	}
 	return texture;
 }
 

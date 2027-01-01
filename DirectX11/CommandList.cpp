@@ -7430,7 +7430,7 @@ void CustomResource::LoadFromFile(ID3D11Device *mOrigDevice1)
 	DirectX::DDS_LOADER_FLAGS dds_flags;
 	std::shared_ptr<Mira::FileTexture> texture;
 	Mira::TextureFile file_info;
-	size_t dot;
+	size_t dot, size_limit = 0;
 	HRESULT hr;
 
 	switch (override_type) {
@@ -7527,8 +7527,10 @@ void CustomResource::LoadFromFile(ID3D11Device *mOrigDevice1)
 
 	if (dds) {
 		LogInfoW(L"Loading custom resource %s as DDS, bind_flags=0x%03x\n", filename.c_str(), bind_flags);
+		if (move)
+			size_limit = Mira::Textures::SizeLimit(texture_use, file.data, file.size);
 		hr = DirectX::CreateDDSTextureFromMemoryEx(mOrigDevice1,
-				file.data, file.size, 0,
+				file.data, file.size, size_limit,
 				D3D11_USAGE_DEFAULT, bind_flags, 0, misc_flags,
 				dds_flags, &resource, NULL, NULL);
 	} else {
@@ -7541,7 +7543,7 @@ void CustomResource::LoadFromFile(ID3D11Device *mOrigDevice1)
 	if (SUCCEEDED(hr)) {
 		device = mOrigDevice1;
 		is_null = false;
-		texture = Mira::Textures::Adopt(file_info, mOrigDevice1, resource, file.data, file.size,
+		texture = Mira::Textures::Adopt(file_info, mOrigDevice1, resource, file.data, file.size, size_limit,
 				has_identity ? &identity : nullptr, move);
 		if (share)
 			ShareFileResource(share_key, filename, resource, has_identity ? &identity : nullptr, texture);
