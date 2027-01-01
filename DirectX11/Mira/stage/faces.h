@@ -1,6 +1,7 @@
 #pragma once
 #include "director.h"
 #include "expressions.h"
+#include <array>
 #include <map>
 #include <set>
 
@@ -79,6 +80,9 @@ private:
     uint32_t now{};
     std::map<const void *,uint32_t> results;    // what the shader writes, by the frame of the last time
     std::map<const void *,size_t> owners;       // the part danced by the one it belongs to
+    // While everybody stands still: the weights a face had, by what the shader writes and the batch.
+    bool held{};
+    std::map<std::pair<const void *,uint64_t>,std::array<float,128>> kept;
     // Shared with tools.
     std::mutex guard;
     struct Seen {uint32_t frame{};FaceBlock block{};};

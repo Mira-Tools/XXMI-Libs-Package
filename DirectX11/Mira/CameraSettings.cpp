@@ -49,7 +49,7 @@ int key_code(std::string_view name) {
 // hears the same keys. So the defaults stay away from those it uses.
 constexpr const char *defaults[KeyCount]={"numpad8","numpad5","numpad4","numpad6","numpad9","numpad7","numpad1","numpad3",
 	"left","right","up","down","add","subtract","numpad0","decimal","home","","",
-	"insert","end","delete","","","multiply"};
+	"insert","end","delete","","","multiply",""};
 
 bool number(std::string_view text,float low,float high,float &out) {
 	float value{};

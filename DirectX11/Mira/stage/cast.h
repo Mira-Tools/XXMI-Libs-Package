@@ -1,5 +1,6 @@
 #pragma once
 #include "../rig/dancer.h"
+#include "statue.h"
 #include "worker.h"
 #include <functional>
 #include <memory>
@@ -77,8 +78,13 @@ public:
     void geometry(uint32_t mesh,std::function<rig::Mesh()> read);
     std::vector<rig::Range> wanted(uint32_t mesh) const; // the draws of it that count
     void place(uint32_t actor,const float (&world)[16]);
-    // The end of a frame.
-    void frame();
+    // The end of a frame. `studies`: skeletons that are not known may be worked out.
+    void frame(bool studies=true);
+    // After a while without draws and frames: nobody is known to be where they were.
+    void wake() {members.clear();++now;}
+    // Keeps everybody on screen in the pose of the next frame, and lets them go on.
+    void hold(bool on) {statues.want(on);}
+    bool holding() const {return statues.holding() || statues.busy();}
 
     struct Actor {
         uint32_t id{};
@@ -185,6 +191,10 @@ private:
     uint32_t studying{};                    // one mesh at a time
     uint32_t watched{};
 
+    Statues statues;
+
+    bool perform(const Draw &draw,Answer &answer);
+    bool stand(const Draw &draw,Answer &answer);
     Table *find(const void *id) const {return index.find(id);}
     Table *table(const void *id);
     Table *meet(const void *id);

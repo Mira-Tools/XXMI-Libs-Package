@@ -57,13 +57,21 @@ public:
     // Reads the settings and the library again. Drawing thread.
     void reload();
     // False: no hook has anything to do, and tick needs no call. Any thread.
-    bool on() const {return switchedOn.load(std::memory_order_relaxed);}
+    bool on() const {return switchedOn.load(std::memory_order_relaxed) || posing();}
     // The end of a frame. Drawing thread. `looked` is false when the draws of this frame were not handed over, which
     // is allowed while `idle`.
     void tick(double seconds,bool focused,bool looked=true);
     // Nobody dances, nobody is about to, and no skeleton is being worked out. A look at every fourth frame is enough
     // to know who is there.
-    bool idle() const {return !show && !waiting && !people.busy();}
+    bool idle() const {return !show && !waiting && !people.busy() && !posing();}
+    // Keeps the characters on screen in the pose they have, also while the stage is switched off. Drawing thread.
+    void hold(bool on) {
+        if (on!=poseWanted) log(on?"Stage: everybody on screen stands still":"Stage: everybody goes on");
+        poseWanted=on;
+        if (on) posed=true;
+    }
+    // From that request until nothing of it is needed any more. Any thread.
+    bool posing() const {return posed.load(std::memory_order_relaxed);}
     Cast &cast() {return people;}
     const Settings &settings() const {return active;}
     std::filesystem::path performances() const;
@@ -138,7 +146,8 @@ private:
     std::filesystem::path folder;
     int (*keyOf)(std::string_view);
     std::function<void(const std::string &)> log;
-    std::atomic<bool> switchedOn{},scanned{};
+    std::atomic<bool> switchedOn{},scanned{},posed{};
+    bool poseWanted{},asleep{};                 // asleep: no draws are handed over
     Worker worker;
     Cast people;
 

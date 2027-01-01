@@ -12,10 +12,11 @@
 // efmr-camera.ini where the two cameras do the same thing.
 namespace Mira::Camera {
 enum Key : unsigned {Forward,Back,Left,Right,Up,Down,RollLeft,RollRight,TurnLeft,TurnRight,TurnUp,TurnDown,
-	ZoomIn,ZoomOut,Fast,Slow,Reset,Hold,Toggle,PathAdd,PathPlay,PathClear,PathSave,PathLoad,ShotKey,KeyCount};
+	ZoomIn,ZoomOut,Fast,Slow,Reset,Hold,Toggle,PathAdd,PathPlay,PathClear,PathSave,PathLoad,ShotKey,
+	FreezePose,KeyCount};
 inline constexpr std::string_view keyNames[KeyCount]={"forward","back","left","right","up","down","roll_left","roll_right",
 	"turn_left","turn_right","turn_up","turn_down","zoom_in","zoom_out","fast","slow","reset","hold","toggle",
-	"path_add","path_play","path_clear","path_save","path_load","shot_key"};
+	"path_add","path_play","path_clear","path_save","path_load","shot_key","freeze_pose"};
 // Bound only with path=on.
 inline constexpr Key pathKeys[]={PathAdd,PathPlay,PathClear,PathSave,PathLoad};
 

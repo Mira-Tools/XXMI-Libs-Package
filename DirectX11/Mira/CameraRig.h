@@ -15,7 +15,7 @@ struct Buttons {
 	Input input;
 	unsigned switches{}; // Switch bits held now
 	bool away{};         // another program has the keyboard
-	bool reset{},pathAdd{},pathPlay{},pathClear{},pathSave{},pathLoad{},shot{}; // held now
+	bool reset{},pathAdd{},pathPlay{},pathClear{},pathSave{},pathLoad{},shot{},pose{}; // held now
 };
 
 class Rig {

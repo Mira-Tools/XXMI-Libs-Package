@@ -91,9 +91,11 @@ Performed StageNow()
 void StageLeads(bool on)
 {
 	static PerformanceCamera camera;
-	static bool leads = false, known = false;
+	static bool leads = false, known = false, posed = false;
 	static unsigned asked = 0;
 
+	if (Stage() && posed != Camera::HoldsPose())
+		Stage()->hold(posed = !posed);
 	// How the game keeps its camera has to be learnt before a performance begins. After that it costs something to
 	// look at, and is only needed while one plays.
 	if (on && Stage() && !Stage()->playing()) {

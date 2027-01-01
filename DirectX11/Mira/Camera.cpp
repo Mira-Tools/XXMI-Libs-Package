@@ -121,7 +121,7 @@ struct Module final : Pilot {
 	std::atomic<size_t> viewBytes{minView};
 	std::atomic<bool> carrying{};
 	std::atomic<Take> takes{};
-	std::atomic<bool> flying{};
+	std::atomic<bool> flying{},posing{};
 	std::atomic<Fade> fade{};
 	std::atomic<unsigned> fadeCleared{},fadeLeft{};
 	bool focused{};
@@ -149,9 +149,14 @@ struct Module final : Pilot {
 		viewBytes.store(learner.layout()?learner.layout()->rows*16:presents%4?maxBytes+1:minView,std::memory_order_relaxed);
 		carrying.store(carrier.active(),std::memory_order_relaxed);
 		flying.store(rig.on(),std::memory_order_relaxed);
+		// Whoever is played has to move.
+		if (!rig.driving()) posing.store(false,std::memory_order_relaxed);
 		publish_fade();
 		takes.store(rig.driving() && focused?settings.take:Take::Nothing,std::memory_order_relaxed);
 		watching.store(now,std::memory_order_relaxed);
+	}
+	void pose(bool still) {
+		if (posing.exchange(still)!=still) say(still?"Characters stand still":"Characters go on");
 	}
 	void publish_fade() {
 		const auto when=settings.enabled?settings.noFade:NoFade::Off;
@@ -263,6 +268,7 @@ struct Module final : Pilot {
 		b.pathSave=down(PathSave);
 		b.pathLoad=down(PathLoad);
 		b.shot=down(ShotKey);
+		b.pose=down(FreezePose);
 		return b;
 	}
 
@@ -289,6 +295,7 @@ struct Module final : Pilot {
 		constexpr bool Buttons::*once[]={&Buttons::reset,&Buttons::pathAdd,&Buttons::pathPlay,&Buttons::pathClear,
 			&Buttons::pathSave,&Buttons::pathLoad,&Buttons::shot};
 		for (const auto m:once) pending.*m|=held.*m && !(last.*m);
+		if (held.pose && !last.pose && rig.driving()) pose(!posing);
 		last=held;
 		const auto events=rig.switched(held,std::exchange(asked,0u));
 		if (events&TurnedOn) {
@@ -355,6 +362,8 @@ struct Module final : Pilot {
 		case Action::PathClear: pending.pathClear=true; break;
 		case Action::PathSave: pending.pathSave=true; break;
 		case Action::PathLoad: pending.pathLoad=true; break;
+		case Action::PoseHold: pose(true); break;
+		case Action::PoseRelease: pose(false); break;
 		default: pending.shot=true;
 		}
 		return Answer::Done;
@@ -576,6 +585,7 @@ Answer SetLens(float fov,float offset) {
 	return answer;
 }
 Take Takes() {return started.load(std::memory_order_acquire)?module().takes.load(std::memory_order_relaxed):Take::Nothing;}
+bool HoldsPose() {return started.load(std::memory_order_acquire) && module().posing.load(std::memory_order_relaxed);}
 Fade FadeWanted() {return module().fade.load(std::memory_order_relaxed);}
 void ReportFade(unsigned cleared,unsigned left) {
 	module().fadeCleared.store(cleared,std::memory_order_relaxed);
@@ -598,6 +608,7 @@ Status GetStatus() {
 	s.turned=m.rig.turned;
 	s.fov=m.fov;
 	s.beyond=m.beyond;
+	s.pose=m.posing.load(std::memory_order_relaxed);
 	s.cost=m.cost();
 	s.fade=m.fade.load(std::memory_order_relaxed);
 	s.fadeCleared=m.fadeCleared.load(std::memory_order_relaxed);

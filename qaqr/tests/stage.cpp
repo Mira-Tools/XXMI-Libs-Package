@@ -175,6 +175,60 @@ struct Game {
     bool whole(const Actor &a) const {return std::all_of(a.swapped.begin(),a.swapped.end(),[](bool b) {return b;});}
 };
 
+// Everybody on screen stands still in the pose of one frame, whoever that is and whether the skeleton is known. Who comes
+// later does not, and who was away for long goes on as well.
+static void stand_still(Game &g,Actor &newcomer,Actor &walker) {
+    auto &d=g.director;
+    newcomer.shown=false;
+    g.run(95);
+    std::vector<Actor *> here;
+    for (auto &a:g.actors) if (a->shown) here.push_back(a.get());
+    CHECK(here.size()>1 && g.swaps==0);
+    const int mismatches=g.mismatches,foreign=g.foreign;
+    const auto reads=g.rereads;
+    d.hold(true);
+    CHECK(d.on());
+    int waited=0;
+    while (!g.whole(*here[0]) && waited++<5) g.run(1);
+    // All of them from the same frame, which is the one before this.
+    std::vector<std::vector<std::vector<float>>> kept;
+    for (const auto *a:here) {
+        CHECK(g.whole(*a));
+        for (size_t s=0;s<a->now.size();++s) CHECK(!std::memcmp(a->now[s].data(),a->gameBefore[s][0].m,stage::tableBytes));
+        kept.push_back(a->now);
+    }
+    const auto still=[&] {
+        bool same=true;
+        for (size_t i=0;i<here.size();++i) if (here[i]->shown) same=same && here[i]->now==kept[i];
+        return same;
+    };
+    for (int i=0;i<40;++i) {
+        g.run(1);
+        if (!still()) {CHECK(!"they stand still");break;}
+    }
+    CHECK(g.reads==0); // nothing is looked at any more
+    newcomer.shown=true;
+    g.run(20);
+    CHECK(still() && !g.dancing(newcomer));
+    // The view turns away for a moment.
+    walker.shown=false;
+    g.run(30);
+    walker.shown=true;
+    g.run(3);
+    CHECK(still());
+    // Out of sight for long enough to be forgotten.
+    walker.shown=false;
+    g.run(100);
+    walker.shown=true;
+    g.run(3);
+    CHECK(!g.dancing(walker) && g.whole(*here[here[0]==&walker?1:0]));
+    d.hold(false);
+    g.run(2);
+    CHECK(g.swaps==0);
+    g.run(2);
+    CHECK(!d.posing() && g.mismatches==mismatches && g.foreign==foreign && g.rereads==reads);
+}
+
 int main() {
     std::cout<<std::unitbuf;
     const auto folder=std::filesystem::absolute("stage-case");
@@ -661,6 +715,9 @@ int main() {
 
     CHECK(ask("off").empty());
     CHECK(!director.on());
+    other.shown=true;
+    stand_still(game,other,copy);
+    CHECK(!director.on());
 
     // Where tables are read on demand. Two copies and an image that one of them leaves behind, in one place.
     static stage::Director reader(folder,std::make_unique<Tape>(),nullptr,[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});
@@ -701,9 +758,21 @@ int main() {
     for (auto &p:crowd.actors) p->at.x+=12; // the game walks them all
     crowd.run(30);
     CHECK(reader.status().dancers==4 && crowd.mismatches==0 && crowd.foreign==0 && crowd.rereads==0);
+    // Who dances stands still in the pose of the dance, and is back in it afterwards.
+    reader.hold(true);
+    crowd.run(3);
+    const auto stopped=crowd.actors[0]->now;
+    crowd.run(20);
+    CHECK(crowd.actors[0]->now==stopped && std::all_of(crowd.actors.begin(),crowd.actors.end(),[&](const auto &p) {return crowd.whole(*p);}));
+    reader.hold(false);
+    crowd.run(3);
+    CHECK(crowd.actors[0]->now!=stopped && reader.status().phase==stage::Status::Playing && reader.status().dancers==4 && crowd.mismatches==0 && crowd.foreign==0);
     reader.stop();
     crowd.run(30);
     CHECK(crowd.swaps==0);
+    for (int i=0;i<3;++i) crowd.actors[size_t(i)]->at={1000,2000+300.f*float(i),300};
+    stand_still(crowd,*crowd.actors[3],*crowd.actors[1]);
+    CHECK(reader.on() && reader.idle());
 
     // A second session reads the rigs from the cache.
     static stage::Director again(folder,stage::make_soundtrack(),nullptr,[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});

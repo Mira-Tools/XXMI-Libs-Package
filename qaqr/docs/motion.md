@@ -384,3 +384,6 @@ thread that draws:
   the draws of a dancer through `drawn`. When `wanted` names the face after a dispatch, its keys are to be guessed:
   hand `study` a function that reads cs-t0 (vertex numbers), cs-t1 (six numbers an entry, the first three of them a move)
   and the positions of the dancer that reads the result as vertices. `decode` turns them into what it returns.
+- **Standing still.** `hold(true)` keeps everybody on screen in the pose of the next frame, whether the stage is
+  switched on or not; `on()` is true from then until nothing of it is needed any more after `hold(false)`. The answers
+  to draws carry it like a dance. `freeze_pose` of the [free camera](camera.md#characters-that-stand-still) uses it.

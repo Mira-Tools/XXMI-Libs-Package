@@ -67,9 +67,13 @@ enum class Fade : unsigned char {Game,Watched,Cleared};
 Fade FadeWanted();
 void ReportFade(unsigned cleared,unsigned left);
 
+// The characters on screen are to stand still in the pose they have, until this
+// is false again: with the camera off or at rest at the latest.
+bool HoldsPose();
+
 // What the keys do, for a tool. Needs mira-camera.ini, but no key in it. Done
 // means that it happens with the next frame; the status tells what came of it.
-enum class Action {On,Off,Hold,Resume,Reset,PathAdd,PathPlay,PathClear,PathSave,PathLoad,Shot};
+enum class Action {On,Off,Hold,Resume,Reset,PathAdd,PathPlay,PathClear,PathSave,PathLoad,Shot,PoseHold,PoseRelease};
 enum class Answer {
 	Done,
 	Disabled, // no settings file, or enabled=off in it
@@ -86,6 +90,7 @@ struct Status {
 	bool ready{};      // the View constants are understood
 	bool on{},held{},playing{},outside{};
 	bool input{};      // it asks for the input, see Takes
+	bool pose{};       // the characters stand still, see HoldsPose
 	float away{},turned{},fov{}; // metres and degrees from the game's camera; vertical degrees
 	// The view looks where the game's camera does not, so things are missing there.
 	bool beyond{};

@@ -94,7 +94,7 @@ void Director::reload() {
     }
     // A tool may have switched the stage on without a file.
     if (next.present) switchedOn=next.enabled;
-    if (!on()) {if (show) finish("switched off");}
+    if (!switchedOn) {if (show) finish("switched off");}
     else scan();
     adopt(was);
 }
@@ -703,8 +703,15 @@ void Director::shortcuts(bool focused,double seconds) {
     } else if (pressed&(1u<<Next|1u<<Previous)) play(uint32_t((current+(pressed&1u<<Next?1:count-1))%count));
 }
 void Director::tick(double seconds,bool focused,bool looked) {
-    if (!on()) {
+    if (posing()) {
+        people.hold(poseWanted);
+        if (!poseWanted && !people.holding()) posed=false;
+    }
+    if (std::exchange(asleep,!on()) && !asleep) people.wake();
+    if (!switchedOn) {
         if (show) finish("switched off");
+        // Nobody is studied, as nobody is going to dance.
+        if (posing() && looked) people.frame(false);
         return;
     }
     shortcuts(focused,seconds);

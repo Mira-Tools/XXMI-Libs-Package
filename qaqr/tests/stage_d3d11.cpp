@@ -351,6 +351,17 @@ int main() {
         CHECK(ask({"face",key,"2","0.9"}).empty() && std::abs(weights(loader)-.9f)<1e-5f);
         CHECK(ask({"face","off"}).empty() && std::abs(weights(loader)-.75f)<1e-5f && ask({"face","1","2"})=="error malformed" && ask({"face","1","200","1"})=="error range");
         CHECK(ask({"status"}).find("\"phase\":\"playing\"")!=std::string::npos);
+        // A face that stands still keeps its weights: what follows would fail the look at the fifth in there.
+        director.hold(true);
+        for (int i=0;i<3;++i) play(false);
+        const float smile=weights(loader);
+        face.weights[2]=.1f;face.weights[5]=.05f;
+        play(false);
+        CHECK(weights(loader)==smile);
+        face.weights[2]=.3f;face.weights[5]=.6f;
+        director.hold(false);
+        for (int i=0;i<3;++i) play(false);
+        CHECK(!director.posing());
 
         // A face that no file describes: its keys are read back from the shader's buffers and guessed.
         const auto &made=bodies[lead]->face;
@@ -419,6 +430,61 @@ int main() {
     CHECK(!Mira::StageCommand(switchOff).error);
     play(false);
     CHECK(!Mira::StageOn());
+
+    // Everybody stands still, though the stage is off and another character is here whose skeleton nobody knows.
+    static const Character third(list[1]);
+    {
+        auto b=std::make_unique<Body>();
+        b->who=&third;b->phase=5;
+        const auto &m=third.mesh;
+        b->positions=buffer(m.positions.data(),m.positions.size()*12,D3D11_BIND_VERTEX_BUFFER);
+        std::vector<uint8_t> skin;
+        for (size_t v=0;v<m.positions.size();++v) {for (const auto x:m.bones[v]) skin.push_back(uint8_t(x));for (const auto x:m.weights[v]) skin.push_back(x);}
+        b->skin=buffer(skin.data(),skin.size(),D3D11_BIND_VERTEX_BUFFER);
+        std::vector<uint16_t> narrow(m.indices.begin(),m.indices.end());
+        b->indices=buffer(narrow.data(),narrow.size()*2,D3D11_BIND_INDEX_BUFFER);
+        for (const auto &r:third.ranges) largest=std::max(largest,r.count);
+        const D3D11_BUFFER_DESC d{largest*soStride,D3D11_USAGE_DEFAULT,D3D11_BIND_STREAM_OUTPUT,0,0,0},r{largest*soStride,D3D11_USAGE_STAGING,0,D3D11_CPU_ACCESS_READ,0,0};
+        MUST(device->CreateBuffer(&d,nullptr,streamed.ReleaseAndGetAddressOf()));
+        MUST(device->CreateBuffer(&r,nullptr,back.ReleaseAndGetAddressOf()));
+        bodies.push_back(std::move(b));
+    }
+    for (int i=0;i<5;++i) play(false);
+    director.hold(true);
+    for (int i=0;i<4;++i) play(false);
+    play(true);
+    std::vector<std::vector<std::vector<Vec3>>> posed;
+    for (auto &b:bodies) posed.push_back(b->now);
+    const auto moved=[&](bool before) {
+        float most=0;
+        for (size_t i=0;i<bodies.size();++i) for (size_t s=0;s<posed[i].size();++s) for (size_t v=0;v<posed[i][s].size();++v)
+            most=std::max(most,math::distance(posed[i][s][v],(before?bodies[i]->previous:bodies[i]->now)[s][v]));
+        return most;
+    };
+    float gone=0;
+    spent=drawSpent=0;
+    passes=8;
+    for (int i=0;i<100;++i) play(false);
+    std::cout<<"three characters stand still, eight passes: tables and frame "<<spent/100<<" ms, draws "<<drawSpent/100<<" ms a frame\n";
+    passes=1;
+    for (int i=0;i<30;++i) {
+        play(true);
+        CHECK(moved(false)==0 && moved(true)==0);
+        for (auto &b:bodies) gone=std::max(gone,off(*b,0,b->now[0],b->game[0].data()));
+    }
+    std::cout<<"nobody moved, the game went on by "<<gone<<" cm\n";
+    CHECK(gone>1);
+    director.hold(false);
+    play(false);
+    // The first frame after it: the game's pose, and where everybody was before.
+    play(true);
+    CHECK(moved(false)>1 && moved(true)==0);
+    for (auto &b:bodies) for (size_t s=0;s<b->game.size();++s) CHECK(off(*b,s,b->now[s],b->game[s].data())<.01f);
+    play(false);
+    play(true);
+    for (auto &b:bodies) for (size_t s=0;s<b->game.size();++s) CHECK(off(*b,s,b->now[s],b->game[s].data())<.01f && off(*b,s,b->previous[s],b->old[s].data())<.01f);
+    for (int i=0;i<3;++i) play(false);
+    CHECK(!Mira::StageOn() && !director.on());
     if (messages) {
         const auto count=messages->GetNumStoredMessages();
         int serious=0;

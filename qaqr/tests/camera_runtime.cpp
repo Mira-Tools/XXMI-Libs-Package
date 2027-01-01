@@ -249,6 +249,9 @@ static void render(const fs::path &root) {
 	post(WM_KEYDOWN,'Q',1);
 	step();
 	CHECK(heard.empty());
+	// Everybody stands still, until the one who is played has to move again.
+	tap('P');
+	step();
 	// Off, with the key still held, and then not.
 	tap(VK_F7);
 	post(WM_KEYDOWN,'W',again);
@@ -324,7 +327,7 @@ int wmain(int count,wchar_t **args) {
 	std::ofstream(root/"d3dx.ini",std::ios::binary)<<"[Loader]\ntarget = "<<fs::path(exe).filename().string()<<
 		"\n[Logging]\nlog_level = info\n[System]\ncheck_foreground_window = 0\nconfig_initialization_delay = 0\n"
 		"[Hunting]\nhunting = 2\nreload_config = no_modifiers VK_F10\n";
-	std::ofstream(root/"mira-camera.ini",std::ios::binary)<<"[camera]\ntoggle=f7\nhold=f8\nturn_with_game=off\n";
+	std::ofstream(root/"mira-camera.ini",std::ios::binary)<<"[camera]\ntoggle=f7\nhold=f8\nfreeze_pose=p\nturn_with_game=off\n";
 	const HDESK desktop=CreateDesktopW(L"MiraCameraTest",nullptr,nullptr,0,GENERIC_ALL,nullptr);
 	if (!desktop || !SetThreadDesktop(desktop)) {
 		std::printf("no desktop, error %lu\n",GetLastError());
@@ -334,6 +337,8 @@ int wmain(int count,wchar_t **args) {
 	std::ifstream in(root/"d3d11_log.txt",std::ios::binary);
 	const std::string log{std::istreambuf_iterator<char>(in),{}};
 	CHECK(log.find("Camera: View constants understood")!=log.npos && log.find("Camera: off, by its switch")!=log.npos);
+	const auto stood=log.find("Stage: everybody on screen stands still"),went=log.find("Stage: everybody goes on");
+	CHECK(stood!=log.npos && went!=log.npos && stood<went);
 	for (size_t at=0;(at=log.find("Camera: ",at))!=log.npos;at+=8) std::printf("  %.110s\n",log.substr(at,log.find('\n',at)-at).c_str());
 	std::printf(failures?"%d failures\n":"camera in the runtime: all passed\n",failures);
 	std::fflush(stdout);

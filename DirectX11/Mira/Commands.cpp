@@ -36,7 +36,7 @@ std::string camera_status(const Call &call)
 	reply.field("enabled", s.enabled).field("ready", s.ready);
 	if (!s.ready)
 		reply.field("missing", std::string_view(s.missing));
-	reply.field("on", s.on).field("held", s.held).field("playing", s.playing).field("input", s.input)
+	reply.field("on", s.on).field("held", s.held).field("playing", s.playing).field("input", s.input).field("pose", s.pose)
 		.field("away", s.away).field("turned", s.turned).field("fov", s.fov)
 		.field("beyond", s.beyond).field("keyframes", s.keyframes)
 		.key("cost").number(double(s.cost), 1)
@@ -63,6 +63,7 @@ std::optional<std::string> camera(const Call &call)
 	static constexpr Word words[] = {
 		{"on", "", On}, {"off", "", Off}, {"hold", "", Hold}, {"resume", "", Resume}, {"reset", "", Reset}, {"shot", "", Shot},
 		{"path", "add", PathAdd}, {"path", "play", PathPlay}, {"path", "clear", PathClear}, {"path", "save", PathSave}, {"path", "load", PathLoad},
+		{"pose", "hold", PoseHold}, {"pose", "release", PoseRelease},
 	};
 	const auto &args = call.args;
 	if (args.empty())
@@ -157,6 +158,7 @@ void RegisterCommands()
 		add_feature("camera");
 		add_feature("camera_input");
 		add_feature("no_fade");
+		add_feature("freeze_pose");
 		add_command("motion", motion);
 		add_feature("motion");
 		add_command("settings", settings);

@@ -314,6 +314,34 @@ bool Cast::recall(Draw &d) const {
     return true;
 }
 bool Cast::draw(const Draw &d,Answer &answer) {
+    const bool swapped=perform(d,answer);
+    return (statues.busy() && stand(d,answer)) || swapped;
+}
+// What the section was shown with in the frame that is kept, in place of the game's bones or a dancer's.
+bool Cast::stand(const Draw &d,Answer &answer) {
+    const int slot=load?(d.slots[1]?1:0):(find(d.slots[1])?1:0);
+    auto *current=d.slots[slot]?find(d.slots[slot]):nullptr;
+    if (!current || !current->revision || current->resolved!=current->revision || !(current->range==d.range)) return false;
+    const auto *p=statues.find(current->actor,d.range);
+    if (!p) {
+        if (!statues.takes(current->actor,now)) return false;
+        const auto &shown=answer.slots[slot];
+        if (!shown.id && !read(*current,tableBones)) return false;
+        outputs+=2;
+        statues.keep(current->actor,d.range,now,outputs-1,outputs,shown.id?shown.rows:current->rows[0].m,shown.id?shown.bones:uint32_t(tableBones));
+        return false;
+    }
+    if (p->taken==now) return false;
+    if (statues.still()) answer.slots[slot]={p->rows[0].m,p->id,p->bones};
+    // The last frame showed it as well, this one or the first one after it.
+    const auto *previous=slot?find(d.slots[0]):nullptr;
+    if (slot && d.slots[0] && (load || (previous && previous->revision))) answer.slots[0]={p->rows[0].m,p->before,p->bones};
+    else if (!statues.still()) return false;
+    answer.actor=current->actor;
+    ++totals.swaps;
+    return true;
+}
+bool Cast::perform(const Draw &d,Answer &answer) {
     answer={};
     if (!d.range.count) return false;
     int slot=1;
@@ -569,12 +597,13 @@ void Cast::study() {
     studying=best->id;
 }
 
-void Cast::frame() {
+void Cast::frame(bool studies) {
     deliver();
-    study();
+    if (studies) study();
     std::erase_if(members,[&](const auto &a) {return a->last+staleFrames<now;});
     writes.clear();
     ++now;
+    statues.step(now,[&](uint32_t id) {return member(id)!=nullptr;});
     if (load && tables.size()>manyTables) sweep();
     // Buffers come and go with the scenes, and their addresses with them. A mesh that returns finds its rig on disk.
     if (now%512==0) {

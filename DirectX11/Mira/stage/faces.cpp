@@ -270,8 +270,12 @@ bool Faces::frame(const Director &d) {
         std::lock_guard lock(guard);
         for (auto &[face,k]:known) if (!std::exchange(k.told,true)) log(told(face));
     }
+    if (held!=d.posing()) {
+        held=!held;
+        kept.clear();
+    }
     const bool guess=d.sings() && d.settings().guessFaces;
-    const bool want=(d.playing() && d.settings().faces && (guess || !map.faces.empty() || !decided.faces.empty())) || tried || until.load()>now;
+    const bool want=(d.playing() && d.settings().faces && (guess || !map.faces.empty() || !decided.faces.empty())) || tried || until.load()>now || held;
     if (want!=active) {
         active=want;
         owners.clear();
@@ -303,6 +307,15 @@ bool Faces::dispatch(const Director &d,FaceBlock &block,const void *result) {
     if (seen.size()>256) seen.clear();
     seen[face]={now,given};
     for (const auto &[key,value]:trials) if (key.first==face) {block.weights[key.second]=value;changed=true;}
+    if (held) {
+        // As it was shown first.
+        auto [it,first]=kept.try_emplace({result,face});
+        if (first) std::copy(std::begin(block.weights),std::end(block.weights),it->second.begin());
+        else {
+            std::copy(it->second.begin(),it->second.end(),std::begin(block.weights));
+            changed=true;
+        }
+    }
     return changed;
 }
 void Faces::drawn(const Director &d,uint32_t actor,const void *buffer) {

@@ -39,6 +39,7 @@ up=numpad9
 down=numpad7
 roll_left=numpad1
 roll_right=numpad3
+freeze_pose=off
 turn_left=left
 turn_right=right
 turn_up=up
@@ -126,6 +127,18 @@ The shaders of characters are recognised by what they do, when they are first dr
 * `Near fade: 14 shaders of characters draw without it, 2 have it and are left as they are, the last one as the distance does not become a share of its own, 130 have none`. With `0 shaders` the game does it in another way than expected. If characters do not dissolve near the free camera at all, the game decides by its own camera, and there is nothing to do.
 * `Near fade: 9 shaders were made before the option was on, and are not known.` The runtime only keeps the game's shaders while it is on, so switching it on for the first time needs a restart of the game. From `camera` to `on` and back does not.
 
+## Characters that stand still
+
+`freeze_pose` names a key, for example `freeze_pose=p`. One press while the camera flies keeps every character on screen in the pose of that moment, enemies and passers-by included, and the next one lets them go on. So a jump or a turn can be looked at from all sides.
+
+* It is the pose alone. The game's time goes on: the scene, the weather, effects, and the place of a character. Somebody who was walking slides on in the pose, so let the character stand or jump on the spot first. With `take_input` it does not get new orders.
+* Faces keep their expression as well. Cloth and hair stand still, as far as bones move them.
+* Characters that come into view later move. So does one that comes back after more than a second and a half out of sight, and one that the game draws with another mesh, because its own camera went nearer or farther.
+* Mods stand still like the characters they replace. So do dancers of the [stage](motion.md), while their music goes on.
+* Everybody goes on when the camera rests or is switched off.
+
+It exchanges the bones that characters are drawn with, by the way the stage makes them dance, but needs neither `mira-stage.ini` nor a skeleton that is known. In the log: `Stage: everybody on screen stands still` and `Stage: everybody goes on`. Before the press it costs nothing.
+
 ## Keyframes
 
 Off until `path=on`, then:
@@ -200,6 +213,7 @@ Not handled, as far as Unreal 4.26 is known:
 * `Patch(bytes, size)` changes constants in place. Call it once the game has filled them and before anything can read them. On Direct3D 12 that means before `ExecuteCommandLists` for every list that uses them, and for every copy: the upload heap has one per frame and further ones for passes with settings of their own. Handing the same memory in twice is harmless. `Wants(size)` tells beforehand whether a size is worth it; `Watching()` is a plain bool for the hot path. When the camera flies, constants of 4 KiB and less have to come through as well, for the shadows.
 * `Frame(reload, width, height)` once per Present.
 * `SetSource` takes a camera that another module plays. It gives a pose in metres with the axes above, and may tell where the character stands. `from_unreal` and `to_unreal` in `CameraRig.h` change the axes. The free camera goes before the source while it is on, and starts from where it is. The limits apply to both.
+* `HoldsPose()` says that the characters are to stand still, which the stage sees to.
 * `Act(action)` does what a key does, and `SetLens(fov, offset)` sets the lens until the settings are read again. Both need `mira-camera.ini`, but no `toggle` in it. They answer whether the camera is disabled, not ready or not on; what they ask for happens with the next frame. `GetStatus()` tells the rest.
 * `Takes()` and `AddMouse()` are for whoever can take the input from the game: while the first asks for it, the second turns and zooms the view by what the mouse did. `CameraInput.h` has the rules about keys that are held, without any hook; `CameraInput11.cpp` is its use on Direct3D 11.
 
