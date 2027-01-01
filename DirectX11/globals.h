@@ -20,6 +20,7 @@
 #include "CommandList.h"
 #include "profiling.h"
 #include "lock.h"
+#include "Mira/MatchTally.h"
 
 extern HMODULE migoto_handle;
 
@@ -308,6 +309,7 @@ struct TextureOverride {
 	float filter_index;
 	float backup_filter_index;
 
+	Mira::Match::Tally tally;
 	bool has_draw_context_match;
 	bool has_match_priority;
 	int priority;

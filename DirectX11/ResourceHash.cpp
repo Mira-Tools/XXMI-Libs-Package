@@ -1909,8 +1909,11 @@ bool FuzzyMatchResourceDesc::update_types_matched()
 
 static bool matches_draw_info(TextureOverride *tex_override, DrawCallInfo *call_info)
 {
-	if (!tex_override->has_draw_context_match)
+	if (!tex_override->has_draw_context_match) {
+		if (call_info)
+			tex_override->tally.hit(G->frame_no);
 		return true;
+	}
 
 	if (!call_info)
 		return false;
@@ -1928,6 +1931,7 @@ static bool matches_draw_info(TextureOverride *tex_override, DrawCallInfo *call_
 	if (!tex_override->match_first_instance.matches_uint(call_info->FirstInstance))
 		return false;
 
+	tex_override->tally.hit(G->frame_no);
 	return true;
 }
 

@@ -10,6 +10,7 @@
 #include "IniConfig.h"
 #include "Globals.h"
 #include "IniHandler.h"
+#include "Mira/Match.h"
 #include "ReShadeRuntime.hpp"
 
 // The Log file and the Globals are both used globally, and these are the actual
@@ -201,8 +202,10 @@ BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpvReserved)
 
 		case DLL_PROCESS_DETACH:
 			// Process termination: Windows will reclaim process resources.
-			if (lpvReserved != nullptr)
+			if (lpvReserved != nullptr) {
+				Mira::Match::Exit();
 				break;
+			}
 			UninstallGraphicsHooks();
 			break;
 

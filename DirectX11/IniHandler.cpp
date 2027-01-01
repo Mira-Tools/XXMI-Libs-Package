@@ -20,6 +20,7 @@
 #include "ShaderRegex.h"
 #include "cursor.h"
 #include "Mira/Scripts.h"
+#include "Mira/Match.h"
 #include <chrono>
 
 #include "vector"
@@ -3783,6 +3784,7 @@ static void ParseTextureOverrideSections()
 	//  We actually already lock the entire config reload, so this is redundant -DSS
 	EnterCriticalSectionPretty(&G->mCriticalSection);
 
+	Mira::Match::Unloading();
 	G->mTextureOverrideMap.clear();
 	G->mFuzzyTextureOverrides.clear();
 	InvalidateTextureOverrideCandidates();
@@ -3812,6 +3814,7 @@ static void ParseTextureOverrideSections()
 		G->mTextureOverrideMap[hash].emplace_back(); // C++ gotcha: invalidates pointers into the vector
 		override = &G->mTextureOverrideMap[hash].back();
 		override->ini_section = id;
+		override->tally.script = Mira::Match::Script(i->second.ini_path.empty() ? i->second.ini_namespace : i->second.ini_path);
 
 		// Important that we do *not* register the command lists yet:
 		parse_texture_override_common(id, override, false);
@@ -5153,6 +5156,7 @@ void LoadConfigFile()
 	// Build match_index_cound and match_vertex_count based cache for TextureOverride's
 	if (G->track_region_hashes)
 		BuildTextureOverrideDrawMaps();
+	Mira::Match::Loaded();
 
 	LogInfo("[Present]\n");
 	G->present_command_list.clear();

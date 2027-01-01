@@ -219,6 +219,9 @@
     <ClCompile Include="..\ThirdPartyLibs\ReShade\source\dll_resources.cpp">
       <Filter>Third-Party Dependencies\ReShade\core</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\Match.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ResourceLoading.h" />
@@ -470,6 +473,12 @@
     </ClInclude>
     <ClInclude Include="IniConfig.h">
       <Filter>Configuration</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Match.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\MatchTally.h">
+      <Filter>Mira</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
