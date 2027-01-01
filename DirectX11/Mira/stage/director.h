@@ -57,8 +57,12 @@ public:
     void reload();
     // False: no hook has anything to do, and tick needs no call. Any thread.
     bool on() const {return switchedOn.load(std::memory_order_relaxed);}
-    // The end of a frame. Drawing thread.
-    void tick(double seconds,bool focused);
+    // The end of a frame. Drawing thread. `looked` is false when the draws of this frame were not handed over, which
+    // is allowed while `idle`.
+    void tick(double seconds,bool focused,bool looked=true);
+    // Nobody dances, nobody is about to, and no skeleton is being worked out. A look at every fourth frame is enough
+    // to know who is there.
+    bool idle() const {return !show && !waiting && !people.busy();}
     Cast &cast() {return people;}
     const Settings &settings() const {return active;}
     std::filesystem::path performances() const;

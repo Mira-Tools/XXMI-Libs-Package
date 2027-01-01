@@ -618,7 +618,7 @@ void Director::shortcuts(bool focused,double seconds) {
         else play(uint32_t(std::min(current,count-1)));
     } else if (pressed&(1u<<Next|1u<<Previous)) play(uint32_t((current+(pressed&1u<<Next?1:count-1))%count));
 }
-void Director::tick(double seconds,bool focused) {
+void Director::tick(double seconds,bool focused,bool looked) {
     if (!on()) {
         if (show) finish("switched off");
         return;
@@ -626,7 +626,7 @@ void Director::tick(double seconds,bool focused) {
     shortcuts(focused,seconds);
     obey();
     keep();
-    people.frame();
+    if (looked) people.frame();
     if (watched>=0 && (watched+=seconds)>60) {
         watched=-1;
         if (!people.totals.tables) log("Stage: no bone tables in a minute. The game fills them in a way this module does not see");

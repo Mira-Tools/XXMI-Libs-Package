@@ -82,9 +82,16 @@ struct PerformanceCamera final : Camera::Source {
 void StageLeads(bool on)
 {
 	static PerformanceCamera camera;
-	static bool leads = false;
+	static bool leads = false, known = false;
+	static unsigned asked = 0;
 
-	// As long as the stage is on, not only while a camera plays: how the game keeps its own has to be learnt before.
+	// How the game keeps its camera has to be learnt before a performance begins. After that it costs something to
+	// look at, and is only needed while one plays.
+	if (on && Stage() && !Stage()->playing()) {
+		if (!known && ++asked % 64 == 0)
+			known = Camera::GetStatus().ready;
+		on = !known;
+	}
 	if (leads == on || (on && !Stage()))
 		return;
 	leads = on;

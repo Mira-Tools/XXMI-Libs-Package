@@ -103,6 +103,7 @@ public:
     bool seen(uint32_t actor,uint32_t frames) const;
     // The rig an actor would dance on, null while it has none.
     std::shared_ptr<const rig::Rig> shape(uint32_t actor) const;
+    bool busy() const {return studying!=0;}   // with a skeleton
 
     struct Totals {uint64_t tables{},draws{},swaps{};uint32_t meshes{},rigs{},refused{};};
     Totals totals{};
