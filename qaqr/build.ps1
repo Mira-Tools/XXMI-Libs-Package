@@ -41,22 +41,26 @@ try {
         Import-Module (Join-Path $taskVisualStudio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
         Enter-VsDevShell -VsInstallPath $taskVisualStudio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
         # Every test is one file that passes when its program ends with 0. A line "// with: ..." near its top names the
-        # sources of the runtime it is compiled with. Its program has its name, as the runtime only loads into the ones its settings name. It gets the path of the runtime just built. Tests do not depend on each other and run side by side.
+        # sources of the runtime it is compiled with. Its program has its name, as the runtime only loads into the ones its settings name. It gets the path of the runtime just built. Tests do not depend on each other and run side by side. One with a line "// alone" there goes by the clock, which needs a machine that is not busy: it has its turn after all others, by itself.
         $taskQueue = [Collections.Generic.Queue[object]]::new()
+        $taskAlone = [Collections.Generic.Queue[object]]::new()
         # Without this line the runtime beeps for every load of a script with a mistake, and some tests have those on purpose:
         $taskLoud = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp' -Recurse | Where-Object { $taskText = [IO.File]::ReadAllText($_.FullName); $taskText.Contains('"d3dx.ini"') -and !$taskText.Contains('show_warnings = 0') }
         if ($taskLoud) { throw ('These tests would be heard, as their d3dx.ini lacks show_warnings = 0: ' + ($taskLoud.Name -join ', ')) }
         foreach ($taskFile in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp') {
             $taskFolder = Join-Path $taskWork ('tests/' + $taskFile.BaseName)
             New-Item -ItemType Directory -Path $taskFolder -Force | Out-Null
-            $taskWith = Get-Content -LiteralPath $taskFile.FullName -TotalCount 8 -Encoding UTF8 | Where-Object { $_ -match '^// with: ' } | ForEach-Object { $_.Substring(9).Trim() -split '\s+' }
+            $taskHead = @(Get-Content -LiteralPath $taskFile.FullName -TotalCount 8 -Encoding UTF8)
+            $taskWith = $taskHead | Where-Object { $_ -match '^// with: ' } | ForEach-Object { $_.Substring(9).Trim() -split '\s+' }
             $taskInputs = @($taskFile.FullName) + @($taskWith | Where-Object { $_ } | ForEach-Object { Join-Path (Join-Path $taskSource 'DirectX11') $_ }) | ForEach-Object { '"' + $_ + '"' }
-            $taskQueue.Enqueue(@{ Name = $taskFile.BaseName; Folder = $taskFolder; Compile = '/nologo /EHsc /std:c++20 /utf-8 /O2 /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ' + ($taskInputs -join ' ') + ' /Fe:' + $taskFile.BaseName + '.exe /link "/LIBPATH:' + (Join-Path $taskSource 'vcpkg-installed/x64-windows-static/lib') + '"' })
+            $taskItem = @{ Name = $taskFile.BaseName; Folder = $taskFolder; Compile = '/nologo /EHsc /std:c++20 /utf-8 /O2 /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ' + ($taskInputs -join ' ') + ' /Fe:' + $taskFile.BaseName + '.exe /link "/LIBPATH:' + (Join-Path $taskSource 'vcpkg-installed/x64-windows-static/lib') + '"' }
+            if ($taskHead -contains '// alone') { $taskAlone.Enqueue($taskItem) } else { $taskQueue.Enqueue($taskItem) }
         }
         $taskSlots = [Math]::Max(2, [Math]::Min(6, [int]([Environment]::ProcessorCount / 4)))
         $taskRunning = @()
         $taskFailures = @()
-        while ($taskQueue.Count -or $taskRunning) {
+        while ($taskQueue.Count -or $taskRunning -or $taskAlone.Count) {
+            if (!$taskQueue.Count -and !$taskRunning) { $taskQueue.Enqueue($taskAlone.Dequeue()) }
             while ($taskQueue.Count -and $taskRunning.Count -lt $taskSlots) {
                 $taskItem = $taskQueue.Dequeue()
                 # Compiling and running are one unit of work, so a test starts as soon as it is built.

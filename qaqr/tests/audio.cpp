@@ -1,5 +1,6 @@
 // Sounds from file to speaker, without the speaker: decoding, mixing, the voices of a script,
 // and what is left behind afterwards. Only silence is ever sent to the real output device.
+// alone
 #include "media.h"
 #define private public // how loud a voice was told to be is nobody's business but this test's
 #include "../../DirectX11/Mira/Audio.h"

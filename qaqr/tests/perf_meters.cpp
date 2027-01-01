@@ -1,6 +1,7 @@
 // What `perf` measures, without the engine: frame times, a comparison with and
 // without the Mods, whose time a thread spends, and which folder is a Mod.
 // with: Mira/Packs.cpp Mira/Perf.cpp Mira/PerfWindow.cpp
+// alone
 
 #include "../../DirectX11/Mira/Packs.h"
 #include "../../DirectX11/Mira/Perf.h"

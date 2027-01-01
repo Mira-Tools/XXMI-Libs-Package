@@ -2,6 +2,7 @@
 // access rights, and the frame thread's side with a stand-in for the scripts.
 // The cases of the protocol follow EFMR, tests/control.cpp (MIT License,
 // Copyright (c) 2026 QAQ-Revival).
+// alone
 
 #ifndef NOMINMAX
 #define NOMINMAX

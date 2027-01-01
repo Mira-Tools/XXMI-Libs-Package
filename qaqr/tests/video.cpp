@@ -1,5 +1,6 @@
 // Videos from file to texture: every picture carries its number, so what is on show can be read back.
 // Decoding on the processor is tested with WARP, decoding on the card when there is one.
+// alone
 #include "media.h"
 #include "../../DirectX11/Mira/MediaFoundation.cpp"
 #include "../../DirectX11/Mira/MediaGpu.cpp"

@@ -5,6 +5,7 @@
 //
 // The runtime leaves software devices alone. So this program, not the runtime,
 // gives the adapter another vendor, and it answers GetAsyncKeyState itself.
+// alone
 
 #include <windows.h>
 

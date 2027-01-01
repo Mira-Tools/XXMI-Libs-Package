@@ -5,6 +5,7 @@
 //
 // The runtime leaves software devices alone, so this program gives the adapter another vendor. It also
 // answers GetAsyncKeyState itself. The way to do both is that of runtime.cpp.
+// alone
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
