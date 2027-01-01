@@ -216,7 +216,7 @@ bool Director::begin() {
     }
     waiting.reset();
     poses.resize(show->dancers.size());
-    clock.start(show->length,active.loop);
+    clock.start(show->length,active.loop || show->set.loop);
     musicAsked=held=paused=ending=deaf=false;
     musicWait=running=searching=0;
     weight=0;
@@ -246,7 +246,7 @@ double Director::listen(double &seconds) {
     if (!musicAsked) {
         const double at=clock.time+set.audioOffset;
         if (at<0) return silent;
-        music->play(set.music,at,active.volume);
+        music->play(set.music,at,active.volume*set.volume);
         musicAsked=true;
         musicWait=0;
     }
@@ -332,7 +332,7 @@ void Director::obey() {
     for (const auto &line:lines) log(line);
     for (const auto &[name,value]:now.options) {
         set_option(active,name,value);
-        if (name=="volume") music->volume(active.volume);
+        if (name=="volume") music->volume(active.volume*(show?show->set.volume:1));
         if (name=="loop" && show) clock.loop=active.loop;
         if (name=="music" && !active.music) {music->stop();musicAsked=false;}
     }

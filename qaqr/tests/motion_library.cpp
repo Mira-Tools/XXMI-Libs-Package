@@ -1,7 +1,7 @@
-// From tests/motion_library.cpp of Mira-Tools/EFMR b2e838d (MIT).
-// with: Mira/motion/library.cpp
-#include "../../DirectX11/Mira/motion/library.h"
+// From tests/motion_library.cpp of Mira-Tools/EFMR 605ad8d (MIT).
+// with: Mira/motion/library.cpp Mira/motion/retarget.cpp Mira/motion/skeleton.cpp Mira/motion/vmd.cpp
 #include "../../DirectX11/Mira/motion/clock.h"
+#include "../../DirectX11/Mira/motion/library.h"
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -20,12 +20,16 @@ int main() {
     touch("10 Last/dance.vmd");
     touch(L"2 \u821e/a.vmd");touch(L"2 \u821e/b.vmd");touch(L"2 \u821e/c.vmd");touch(L"2 \u821e/song.mp3");
     touch(L"2 \u821e/set.ini","\xef\xbb\xbf[set]\r\nname=\xe8\x88\x9e\r\nmotion=a.vmd\r\nmotion2 = b.vmd\r\n; note\r\n"
-        "face2=c.vmd\r\nmusic=song.mp3\r\naudio_offset=-0.25\r\nunknown=1\r\n");
+        "face2=c.vmd\r\nmodel=b.pmx\r\nmusic=song.mp3\r\naudio_offset=-0.25\r\nunknown=1\r\n");
     touch("Guess/Camera_x.vmd");touch("Guess/Main.vmd");touch("Guess/Lip.vmd");touch("Guess/t.flac");touch("Guess/readme.txt");
     touch("Escape/set.ini","[set]\nmotion=../10 Last/dance.vmd\n");
     touch("Missing/set.ini","[set]\nmotion=none.vmd\n");
     touch("Gap/a.vmd");touch("Gap/set.ini","[set]\nmotion3=a.vmd\n");
     touch("Empty/readme.txt");
+    // One model is taken unasked, one of two only by name.
+    touch("Guess/Body.PMX");
+    touch("10 Last/a.pmx");touch("10 Last/b.pmx");
+    touch(L"2 \u821e/a.pmx");touch(L"2 \u821e/b.pmx");
     touch("DISABLED_Off/a.vmd");
     std::vector<std::string> problems;
     const auto sets=read_library(root,problems);
@@ -38,7 +42,31 @@ int main() {
     const auto &guess=sets[2];
     CHECK(guess.motions.size()==1 && guess.motions[0].filename()=="Main.vmd" && guess.faces.size()==1 &&
           guess.camera.filename()=="Camera_x.vmd" && guess.music.filename()=="t.flac");
+    CHECK(full.model.filename()=="b.pmx" && sets[1].model.empty() && guess.model.filename()=="Body.PMX");
+    touch("Guess/set.ini","[set]\nmotion=Main.vmd\n");
+    Set again;
+    std::string problem;
+    CHECK(read_set(root/"Guess",again,problem) && again.model.filename()=="Body.PMX");
+    touch("Guess/set.ini","[set]\nmotion=Main.vmd\nmodel=\n");
+    CHECK(read_set(root/"Guess",again,problem) && again.model.empty());
+    touch("Guess/set.ini","[set]\nmotion=Main.vmd\nmodel=other.pmx\n");
+    CHECK(!read_set(root/"Guess",again,problem) && !problem.empty());
     CHECK(read_library(root/"none",problems).empty());
+
+    // Hands that hold something, and who dances.
+    touch("Pair/a.vmd");touch("Pair/b.vmd");
+    Set pair;
+    touch("Pair/set.ini","[contact early]\nhand=left\nto=stage\noffset=0.5,1,0\n[Set]\nmotion=a.vmd\nmotion2=b.vmd\n"
+        "[contact palms]\ndancer=2\nhand=right\nto= 1 : Bip001_L_Hand\noffset=0, 0.02,-0.03\nturn=0,0,1,0\nfrom=12.5\nuntil=20\nfade_in=0.5\nfade_out=0\nweight=0.5\n"
+        "[contact open]\nto=Bip001_Head\n[contact backwards]\nhand=left\nto=Bip001_Head\nfrom=3\nuntil=2\n"
+        "[contact typo]\nhand=left\nto=Bip001_Head\nspeed=3\n[contact nobody]\nhand=left\nto=9:Bip001_Head\n[other]\nhand=left\n");
+    CHECK(read_set(root/"Pair",pair,problem) && pair.contacts.size()==2 && pair.motions.size()==2);
+    CHECK(pair.contacts[0].stage && pair.contacts[0].left && pair.contacts[0].dancer==1 && pair.contacts[0].offset.y==1 && !pair.contacts[0].turns);
+    const auto &palms=pair.contacts[1];
+    CHECK(palms.dancer==2 && !palms.left && palms.other==1 && palms.bone=="Bip001_L_Hand" && !palms.stage && palms.turns && palms.turn.z==1 &&
+          palms.from==12.5 && palms.until==20 && palms.in==.5f && palms.out==0 && palms.weight==.5f && palms.offset.z==-.03f);
+    CHECK(pair.note.find("contact open left out")!=pair.note.npos && pair.note.find("backwards")!=pair.note.npos &&
+          pair.note.find("typo")!=pair.note.npos && pair.note.find("nobody")!=pair.note.npos && pair.note.find("palms")==pair.note.npos);
 
     constexpr double silent=std::numeric_limits<double>::quiet_NaN();
     Clock c;

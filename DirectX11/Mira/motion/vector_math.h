@@ -4,7 +4,7 @@
 #include <cstddef>
 
 // Vector mathematics of the motion library.
-// From src/game/camera_math.h of Mira-Tools/EFMR b2e838d (MIT, see LICENSE).
+// From src/game/camera_math.h of Mira-Tools/EFMR 605ad8d (MIT, see LICENSE).
 // Left-handed, +X right, +Y up, +Z forward, quaternions stored x,y,z,w, angles in degrees.
 namespace mira::math {
 struct Vec3 {float x,y,z;};
@@ -48,6 +48,14 @@ inline Quat euler(float pitch,float yaw,float roll) {
     return axis_angle({0,1,0},yaw)*axis_angle({1,0,0},pitch)*axis_angle({0,0,1},roll);
 }
 // Shortest rotation from a to b at t in 0..1.
+struct Angles {float pitch,yaw,roll;};
+// The inverse of euler for pitch within (-90, 90).
+inline Angles angles(Quat q) {
+    const auto f=rotate(q,{0,0,1}),r=rotate(q,{1,0,0}),u=rotate(q,{0,1,0});
+    constexpr float deg=180/pi;
+    return {std::asin(std::clamp(-f.y,-1.f,1.f))*deg,std::atan2(f.x,f.z)*deg,std::atan2(r.y,u.y)*deg};
+}
+inline float wrap(float a) {return a-360*std::floor((a+180)/360);}
 inline Quat slerp(Quat a,Quat b,float t) {
     float d=dot(a,b);
     if (d<0) {

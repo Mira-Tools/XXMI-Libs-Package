@@ -1,4 +1,4 @@
-// From tests/motion_skeleton.cpp of Mira-Tools/EFMR b2e838d (MIT).
+// From tests/motion_skeleton.cpp of Mira-Tools/EFMR 605ad8d (MIT).
 // with: Mira/motion/skeleton.cpp Mira/motion/vmd.cpp
 #include "../../DirectX11/Mira/motion/skeleton.h"
 #include <cmath>
@@ -108,6 +108,26 @@ int main() {
     Solver(rig,waist).evaluate(0,p);
     CHECK(near(rotate(p.rotation[of("頭")],{0,0,-1}),rotate(euler(0,40,0),{0,0,-1})));
     CHECK(near(rotate(p.rotation[of("左足")],{0,0,-1}),{0,0,-1}));
+
+    // A copy of the leg turns on top of what it inherits from the leg.
+    Vmd both;
+    key(both,"左足",0,{},euler(40,0,0));
+    key(both,"左足D",0,{},euler(0,0,20));
+    both.ik["左足ＩＫ"].keys={{0,false}};
+    Solver(rig,both).evaluate(0,p);
+    CHECK(near(rotate(p.rotation[of("左足D")],{0,-1,0}),rotate(euler(0,0,20),rotate(euler(40,0,0),{0,-1,0}))));
+
+    // Keys on the legs and none for IK: the legs follow their own keys. One
+    // key on the goal, or on the bone that carries it, means IK.
+    Vmd captured;
+    key(captured,"左足",0,{},euler(-60,0,0));
+    Solver(rig,captured).evaluate(0,p);
+    CHECK(!near(p.position[of("左足首")],rig.bones[of("左足首")].rest,1));
+    CHECK(near(p.position[of("右足首")],rig.bones[of("右足首")].rest,.02f));
+    key(captured,"左足IK親",0,{});
+    Solver(rig,captured).evaluate(0,p);
+    CHECK(near(p.position[of("左足首")],rig.bones[of("左足首")].rest,.02f));
+    CHECK(rig.find("左人差指１")==rig.find("左人指１") && rig.find("左人差指１")>=0);
 
     Skeleton loop;
     loop.bones={{"a",1},{"b",0}};

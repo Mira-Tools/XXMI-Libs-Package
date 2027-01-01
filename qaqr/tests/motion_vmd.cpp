@@ -1,4 +1,4 @@
-// From tests/motion_vmd.cpp of Mira-Tools/EFMR b2e838d (MIT).
+// From tests/motion_vmd.cpp of Mira-Tools/EFMR 605ad8d (MIT).
 // with: Mira/motion/vmd.cpp
 #include "../../DirectX11/Mira/motion/vmd.h"
 #include <cmath>
@@ -109,6 +109,17 @@ int main() {
     const auto smooth=parse_vmd(baked.bytes).camera;
     CHECK(near(sample(smooth,10.5).distance,-42.9,1e-3) && smooth.keys[40].cut && !smooth.keys[39].cut && !smooth.keys[41].cut);
     CHECK(near(sample(smooth,39.9).distance,-37.2,1e-3));
+    // Without the repeated rows the first one holds all four curves.
+    File plain;
+    plain.header();plain.put(uint32_t(2));
+    plain.bone("a",0,{0,0,0},{0,0,0,1},line);
+    plain.bone("a",10,{0,0,10},{0,0,0,1},mixed);
+    const auto first=plain.bytes.size()-64;
+    std::fill(plain.bytes.begin()+ptrdiff_t(first+16),plain.bytes.end(),std::byte{});
+    plain.bytes[first+2]=std::byte{0};plain.bytes[first+3]=std::byte{127};
+    plain.put(uint32_t(0));
+    const auto sparse=parse_vmd(plain.bytes).bones.at("a").keys[1];
+    CHECK(sparse.curves[2].x1==0 && sparse.curves[2].y1==127 && sparse.curves[3].x1==127 && sparse.curves[3].y1==0);
     const auto &ik=v.ik.at("\xe5\xb7\xa6\xe8\xb6\xb3\xef\xbc\xa9\xef\xbc\xab");
     CHECK(sample(ik,14) && !sample(ik,15) && !sample(ik,100));
 

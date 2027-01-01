@@ -1,4 +1,4 @@
-// From src/motion of Mira-Tools/EFMR b2e838d (MIT, see LICENSE). README.md lists the changes.
+// From src/motion of Mira-Tools/EFMR 605ad8d (MIT, see LICENSE). README.md lists the changes.
 #include "library.h"
 #include <windows.h>
 #include <algorithm>
@@ -10,7 +10,7 @@
 namespace mira::motion {
 namespace fs=std::filesystem;
 namespace {
-constexpr size_t maxIniBytes=16384;
+constexpr size_t maxIniBytes=32768,maxContacts=64;
 std::string utf8(const fs::path &path) {
     const auto text=path.u8string();
     return {reinterpret_cast<const char *>(text.data()),text.size()};
@@ -30,6 +30,62 @@ bool local(const fs::path &folder,const std::string &name,fs::path &out) {
     std::error_code error;
     if (!fs::is_regular_file(folder/file,error)) return false;
     out=folder/file;
+    return true;
+}
+// A finite number within a range.
+bool number(std::string_view text,double low,double high,double &out) {
+    double v{};
+    const auto parsed=std::from_chars(text.data(),text.data()+text.size(),v);
+    if (parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size() || !(v>=low && v<=high)) return false;
+    out=v;
+    return true;
+}
+template<size_t N> bool numbers(std::string_view text,double most,std::array<float,N> &out) {
+    for (size_t i=0;i<N;++i) {
+        const auto comma=text.find(',');
+        double v{};
+        if ((comma==text.npos)!=(i+1==N) || !number(trim(text.substr(0,comma)),-most,most,v)) return false;
+        out[i]=float(v);
+        text.remove_prefix(comma==text.npos?text.size():comma+1);
+    }
+    return true;
+}
+// One setting of a [contact...] section.
+bool contact_setting(Contact &c,const std::string &key,const std::string &value) {
+    double v{};
+    if (key=="dancer") {
+        if (!number(value,1,double(maxCast),v) || v!=std::floor(v)) return false;
+        c.dancer=int(v);
+    } else if (key=="hand") {
+        if (value!="left" && value!="right") return false;
+        c.left=value=="left";
+    } else if (key=="to") {
+        const auto colon=value.find(':');
+        if (colon!=value.npos && (!number(trim(std::string_view(value).substr(0,colon)),1,double(maxCast),v) || v!=std::floor(v))) return false;
+        c.other=colon==value.npos?0:int(v);
+        c.bone=colon==value.npos?value:trim(std::string_view(value).substr(colon+1));
+        c.stage=!c.other && c.bone=="stage";
+        return !plain(c.bone).empty() && c.bone.size()<=128;
+    } else if (key=="offset") {
+        std::array<float,3> at;
+        if (!numbers(value,10,at)) return false;
+        c.offset={at[0],at[1],at[2]};
+    } else if (key=="turn") {
+        std::array<float,4> q;
+        if (!numbers(value,1,q) || math::dot(Quat{q[0],q[1],q[2],q[3]},Quat{q[0],q[1],q[2],q[3]})<.25f) return false;
+        c.turn=math::normalize({q[0],q[1],q[2],q[3]});
+        c.turns=true;
+    } else if (key=="from") {
+        if (!number(value,0,36000,c.from)) return false;
+    } else if (key=="until") {
+        if (!number(value,0,36000,c.until)) return false;
+    } else if (key=="fade_in" || key=="fade_out") {
+        if (!number(value,0,60,v)) return false;
+        (key=="fade_in"?c.in:c.out)=float(v);
+    } else if (key=="weight") {
+        if (!number(value,0,1,v)) return false;
+        c.weight=float(v);
+    } else return false;
     return true;
 }
 bool contains(const std::string &text,std::initializer_list<std::string_view> words) {
@@ -53,6 +109,18 @@ void guess(const fs::path &folder,Set &out) {
         } else if (out.music.empty() && contains(kind,{".wav",".mp3",".m4a",".aac",".flac",".wma"})) out.music=file;
     }
 }
+// The model the motions were made for, where there is no doubt about it.
+fs::path only_model(const fs::path &folder) {
+    fs::path found;
+    std::error_code error;
+    size_t files=0;
+    for (fs::directory_iterator it(folder,error),end;!error && it!=end && files<256;it.increment(error),++files)
+        if (it->is_regular_file(error) && lower(utf8(it->path().extension()))==".pmx") {
+            if (!found.empty()) return {};
+            found=it->path();
+        }
+    return found;
+}
 }
 
 bool read_set(const fs::path &folder,Set &out,std::string &problem) {
@@ -63,6 +131,7 @@ bool read_set(const fs::path &folder,Set &out,std::string &problem) {
     std::error_code error;
     if (!fs::is_regular_file(ini,error)) {
         guess(folder,out);
+        out.model=only_model(folder);
         if (!out.motions.empty() || !out.camera.empty()) return true;
         problem=out.id+": no motion files";
         return false;
@@ -75,14 +144,43 @@ bool read_set(const fs::path &folder,Set &out,std::string &problem) {
     std::string text{std::istreambuf_iterator<char>(in),{}};
     if (text.starts_with("\xef\xbb\xbf")) text.erase(0,3);
     std::vector<fs::path> motions(maxDancers),faces(maxDancers);
-    bool section{};
+    bool section{},model{};
+    // A wrong contact only leaves the hand where the motion has it.
+    std::string contact;
+    bool hand{},usable{};
+    const auto close=[&] {
+        if (contact.empty()) return;
+        auto &c=out.contacts.back();
+        if (!usable || !hand || c.bone.empty() || !(c.until>c.from)) {
+            out.note+=(out.note.empty()?"":", ")+contact+" left out";
+            out.contacts.pop_back();
+        } else c.name=contact;
+        contact.clear();
+    };
     for (size_t at=0;at<text.size();) {
         const auto end=std::min(text.find('\n',at),text.size());
         const auto line=trim(std::string_view(text).substr(at,end-at));
         at=end+1;
         if (line.empty() || line[0]==';' || line[0]=='#') continue;
-        if (line[0]=='[') {section=lower(line)=="[set]";continue;}
+        if (line[0]=='[') {
+            close();
+            const auto name=lower(line);
+            section=name=="[set]";
+            if (name.starts_with("[contact") && name.ends_with(']') && out.contacts.size()<maxContacts) {
+                contact=name.substr(1,name.size()-2);
+                out.contacts.emplace_back();
+                usable=true;
+                hand=false;
+            }
+            continue;
+        }
         const auto split=line.find('=');
+        if (!contact.empty()) {
+            const auto key=lower(trim(std::string_view(line).substr(0,split)));
+            usable&=split!=line.npos && contact_setting(out.contacts.back(),key,trim(std::string_view(line).substr(split+1)));
+            hand|=key=="hand";
+            continue;
+        }
         if (!section || split==line.npos) continue;
         const auto key=lower(trim(std::string_view(line).substr(0,split))),value=trim(std::string_view(line).substr(split+1));
         const auto file=[&](fs::path &slot) {
@@ -99,17 +197,32 @@ bool read_set(const fs::path &folder,Set &out,std::string &problem) {
         if (key=="name") {if (!value.empty()) out.name=value;}
         else if (key=="camera") {if (!file(out.camera)) return false;}
         else if (key=="music") {if (!file(out.music)) return false;}
+        else if (key=="model") {if (!file(out.model)) return false;model=true;}
         else if (key=="audio_offset") {
-            double v{};
-            const auto parsed=std::from_chars(value.data(),value.data()+value.size(),v);
-            if (parsed.ec!=std::errc{} || parsed.ptr!=value.data()+value.size() || !std::isfinite(v) || std::abs(v)>3600) {
+            if (!number(value,-3600,3600,out.audioOffset)) {
                 problem=out.id+": audio_offset is not a number of seconds";
                 return false;
             }
-            out.audioOffset=v;
+        } else if (key=="volume") {
+            double v{};
+            if (!number(value,0,2,v)) {
+                problem=out.id+": volume is not a number from 0 to 2";
+                return false;
+            }
+            out.volume=float(v);
+        } else if (key=="loop") {
+            const auto state=lower(value);
+            if (state!="on" && state!="off") {
+                problem=out.id+": loop is neither on nor off";
+                return false;
+            }
+            out.loop=state=="on";
         } else if (const int motion=numbered("motion",motions);motion>=0) {if (!motion) return false;}
         else if (const int face=numbered("face",faces);face>=0) {if (!face) return false;}
     }
+    close();
+    // An empty entry asks for the usual skeleton.
+    if (!model) out.model=only_model(folder);
     // Dancers keep their numbers, so a gap ends the list.
     for (size_t i=0;i<maxDancers && !motions[i].empty();++i) {
         out.motions.push_back(motions[i]);

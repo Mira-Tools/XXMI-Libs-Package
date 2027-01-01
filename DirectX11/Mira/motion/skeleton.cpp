@@ -1,18 +1,15 @@
-// From src/motion of Mira-Tools/EFMR b2e838d (MIT, see LICENSE). README.md lists the changes.
+// From src/motion of Mira-Tools/EFMR 605ad8d (MIT, see LICENSE). README.md lists the changes.
 #include "skeleton.h"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 
 namespace mira::motion {
 using namespace math;
 namespace {
-// Bone names are looked up in UTF-8, whatever the code page of the build machine.
-static_assert(sizeof("左")==4,"compile with /utf-8");
-constexpr float degree=pi/180;
-// The editor keeps half a degree in the knee so its iterations can start.
-// The exact solution may straighten the leg, and rests where the model does.
-constexpr float hingeLow=-180*degree,hingeHigh=-.5f*degree,straight=0;
+// Deeper nesting than any model has, and safe to walk by recursion.
+constexpr int maxDepth=512;
 float length(Vec3 v) {return std::sqrt(dot(v,v));}
 Quat inverse(Quat q) {return {-q.x,-q.y,-q.z,q.w};}
 Quat about(Vec3 axis,float radians) {
@@ -25,7 +22,12 @@ float wrap(float radians) {return std::remainder(radians,2*pi);}
 // The bend of a hinge about X that puts the far end at a distance from the
 // joint before it. `near` leads from that joint to the hinge and `far` from
 // the hinge to the far end.
-float bend(Vec3 near,Vec3 far,float distance) {
+float bend(Vec3 near,Vec3 far,float distance,float low,float high) {
+    // Models keep half a degree in the knee so the editor's iterations can
+    // start. The exact solution may straighten the leg.
+    if (high<0 && high>-degree) high=0;
+    if (low>0 && low<degree) low=0;
+    const float straight=std::clamp(0.f,low,high);
     const float c=near.y*far.y+near.z*far.z,s=near.z*far.y-near.y*far.z;
     const float reach=std::hypot(c,s);
     if (reach<1e-9f) return straight;
@@ -34,7 +36,7 @@ float bend(Vec3 near,Vec3 far,float distance) {
     // Two bends reach the distance. The knee only allows one of them.
     float best=straight,error=INFINITY;
     for (const float candidate:{wrap(middle-spread),wrap(middle+spread)}) {
-        const float allowed=std::clamp(candidate,hingeLow,straight);
+        const float allowed=std::clamp(candidate,low,high);
         const float off=std::abs(candidate-allowed);
         if (off<error) {error=off;best=allowed;}
     }
@@ -56,6 +58,21 @@ Quat from_to(Vec3 from,Vec3 to) {
     return normalize({axis.x,axis.y,axis.z,1+c});
 }
 
+std::optional<Limb> bend_limb(Vec3 root,Vec3 middle,Vec3 goal,Vec3 side,float upper,float lower) {
+    const auto line=goal-root;
+    const float reach=length(line);
+    if (reach<1e-4f) return {};
+    const auto along=line*(1/reach);
+    const auto across=[&](Vec3 v) {return v-along*dot(v,along);};
+    const float d=std::clamp(reach,std::abs(upper-lower)+1e-4f,(upper+lower)*.9999f);
+    auto out=across(middle-root);
+    if (length(out)<1e-4f) out=across(side);
+    if (length(out)<1e-5f) return {};
+    out=out*(1/length(out));
+    const float x=(upper*upper+d*d-lower*lower)/(2*d),y=std::sqrt(std::max(0.f,upper*upper-x*x));
+    return Limb{root+along*x+out*y,root+along*d};
+}
+
 // Full width ASCII is U+FF01 to U+FF5E, three bytes each in UTF-8. Some
 // models spell the twist bones with a trailing kana.
 static std::string canonical(std::string_view name) {
@@ -66,6 +83,9 @@ static std::string canonical(std::string_view name) {
         if (code>=0xff01 && code<=0xff5e) {out+=char(code-0xfee0);i+=2;}
         else out+=name[i];
     }
+    // Two spellings of the index finger.
+    constexpr std::string_view index="人差指";
+    if (const auto at=out.find(index);at!=out.npos) out.replace(at,index.size(),"人指");
     constexpr std::string_view kana="れ";
     if (out.ends_with("捩れ")) out.resize(out.size()-kana.size());
     return out;
@@ -89,28 +109,39 @@ void Skeleton::settle() {
         if (!valid(c.goal) || !valid(c.effector) || c.links.empty()) throw std::runtime_error("IK reference out of range");
         for (const auto &l:c.links) if (!valid(l.bone)) throw std::runtime_error("IK reference out of range");
     }
-    // A child never comes before its parent, whatever its layer says.
-    std::vector<int> layer(bones.size()),state(bones.size());
-    const auto visit=[&](auto &&self,int i) -> int {
-        auto &s=state[size_t(i)];
-        if (s==2) return layer[size_t(i)];
-        if (s==1) throw std::runtime_error("bones form a loop");
-        s=1;
-        const auto &b=bones[size_t(i)];
-        int at=b.layer;
-        if (b.parent>=0) at=std::max(at,self(self,b.parent));
-        s=2;
-        return layer[size_t(i)]=at;
-    };
-    for (int i=0;i<count;++i) visit(visit,i);
-    std::vector<int> depth(bones.size());
-    for (int i=0;i<count;++i) for (int p=bones[size_t(i)].parent;p>=0;p=bones[size_t(p)].parent) ++depth[size_t(i)];
-    sequence.resize(bones.size());
-    for (int i=0;i<count;++i) sequence[size_t(i)]=i;
-    std::stable_sort(sequence.begin(),sequence.end(),[&](int a,int b) {
-        const auto x=size_t(a),y=size_t(b);
-        return layer[x]!=layer[y]?layer[x]<layer[y]:depth[x]<depth[y];
-    });
+    std::vector<int> depth(bones.size()),seen(bones.size()),line;
+    std::vector<std::pair<bool,int>> turn(bones.size());
+    for (int i=0;i<count;++i) {
+        line.clear();
+        for (int b=i;b>=0 && !depth[size_t(b)];b=bones[size_t(b)].parent) {
+            if (seen[size_t(b)]==i+1) throw std::runtime_error("bones form a loop");
+            seen[size_t(b)]=i+1;
+            line.push_back(b);
+        }
+        for (size_t k=line.size();k--;) {
+            const auto b=size_t(line[k]);
+            depth[b]=1;
+            turn[b]={bones[b].late,bones[b].layer};
+            if (const int p=bones[b].parent;p>=0) {
+                depth[b]+=depth[size_t(p)];
+                turn[b]=std::max(turn[b],turn[size_t(p)]);
+            }
+            if (depth[b]>maxDepth) throw std::runtime_error("bones nested too deep");
+        }
+    }
+    std::vector<int> sorted(bones.size());
+    std::iota(sorted.begin(),sorted.end(),0);
+    std::stable_sort(sorted.begin(),sorted.end(),[&](int a,int b) {return turn[size_t(a)]<turn[size_t(b)];});
+    sequence.clear();
+    std::vector<char> taken(bones.size());
+    for (const int i:sorted) {
+        line.clear();
+        for (int b=i;b>=0 && !taken[size_t(b)];b=bones[size_t(b)].parent) {
+            taken[size_t(b)]=1;
+            line.push_back(b);
+        }
+        sequence.insert(sequence.end(),line.rbegin(),line.rend());
+    }
 }
 
 Skeleton standard_skeleton() {
@@ -194,7 +225,7 @@ Skeleton standard_skeleton() {
 }
 
 Solver::Solver(const Skeleton &skeleton,const Vmd &motion):rig(skeleton),tracks(skeleton.bones.size()),
-    switches(skeleton.chains.size()),children(skeleton.bones.size()) {
+    switches(skeleton.chains.size()),children(skeleton.bones.size()),goals(skeleton.bones.size()) {
     for (size_t i=0;i<rig.bones.size();++i)
         if (const int p=rig.bones[i].parent;p>=0) children[size_t(p)].push_back(int(i));
     for (const auto &[name,track]:motion.bones) {
@@ -203,9 +234,28 @@ Solver::Solver(const Skeleton &skeleton,const Vmd &motion):rig(skeleton),tracks(
         else tracks[size_t(bone)]=&track;
     }
     std::sort(unused.begin(),unused.end());
-    for (size_t i=0;i<rig.chains.size();++i)
-        if (const auto it=motion.ik.find(rig.bones[size_t(rig.chains[i].goal)].name);it!=motion.ik.end())
-            switches[i]=&it->second;
+    std::vector<size_t> rank(rig.bones.size());
+    for (size_t i=0;i<rig.order().size();++i) rank[size_t(rig.order()[i])]=i;
+    for (size_t i=0;i<rig.chains.size();++i) {
+        const auto &c=rig.chains[i];
+        const auto last=rank[size_t(c.goal)];
+        goals[size_t(c.goal)].push_back(int(i));
+        ahead|=rank[size_t(c.effector)]>last;
+        for (const auto &l:c.links) ahead|=rank[size_t(l.bone)]>last;
+    }
+    for (const auto &[name,track]:motion.ik)
+        if (const int goal=rig.find(name);goal>=0) for (const int c:goals[size_t(goal)]) switches[size_t(c)]=&track;
+    // Motions captured joint by joint turn the legs and never mention IK.
+    // A goal left at rest would nail their feet to the floor.
+    static const Track<IkKey> off{{{0,false}}};
+    for (size_t i=0;i<rig.chains.size();++i) {
+        const auto &c=rig.chains[i];
+        const int up=rig.bones[size_t(c.goal)].parent;
+        const bool aimed=tracks[size_t(c.goal)] ||
+            (up>=0 && tracks[size_t(up)] && canonical(rig.bones[size_t(up)].name).find("IK")!=std::string::npos);
+        if (!switches[i] && !aimed && std::any_of(c.links.begin(),c.links.end(),[&](const Link &l) {return tracks[size_t(l.bone)]!=nullptr;}))
+            switches[i]=&off;
+    }
 }
 void Solver::place(Pose &p,int bone) const {
     const auto i=size_t(bone);
@@ -248,7 +298,7 @@ void Solver::solve(Pose &p,const Chain &c) const {
         const auto knee=size_t(links[0].bone),hip=size_t(links[1].bone);
         const auto near=rig.bones[knee].rest-rig.bones[hip].rest+p.offset[knee];
         const auto far=rig.bones[effector].rest-rig.bones[knee].rest+p.offset[effector];
-        p.own[knee]=about({1,0,0},bend(near,far,length(goal-p.position[hip])));
+        p.own[knee]=about({1,0,0},bend(near,far,length(goal-p.position[hip]),links[0].low.x,links[0].high.x));
         refresh(p,links[0].bone);
         aim(links[1].bone,pi);
         return;
@@ -256,10 +306,14 @@ void Solver::solve(Pose &p,const Chain &c) const {
     for (int loop=0;loop<c.loops;++loop) {
         for (const auto &link:links) {
             aim(link.bone,c.step);
-            if (link.hinge) {
-                p.own[size_t(link.bone)]=about({1,0,0},std::clamp(wrap(about_x(p.own[size_t(link.bone)])),hingeLow,hingeHigh));
-                refresh(p,link.bone);
-            }
+            auto &own=p.own[size_t(link.bone)];
+            if (link.hinge) own=about({1,0,0},std::clamp(wrap(about_x(own)),link.low.x,link.high.x));
+            else if (link.box) {
+                const auto a=angles(own);
+                const auto within=[](float v,float low,float high) {return std::clamp(v,low/degree,high/degree);};
+                own=euler(within(a.pitch,link.low.x,link.high.x),within(a.yaw,link.low.y,link.high.y),within(a.roll,link.low.z,link.high.z));
+            } else continue;
+            refresh(p,link.bone);
         }
         if (length(p.position[effector]-goal)<1e-4f) break;
     }
@@ -272,25 +326,21 @@ void Solver::evaluate(double frame,Pose &p) const {
         p.own[i]=t.rotation;
         p.offset[i]=t.position;
     }
-    const auto &order=rig.order();
-    for (size_t first=0;first<order.size();) {
-        const auto layer=rig.bones[size_t(order[first])].layer;
-        size_t end=first;
-        for (;end<order.size() && rig.bones[size_t(order[end])].layer==layer;++end) {
-            const int i=order[end];
-            const auto &b=rig.bones[size_t(i)];
-            if (b.inherit>=0) {
-                const auto source=p.own[size_t(b.inherit)];
-                const auto part=b.ratio<0?inverse(source):source;
-                p.own[size_t(i)]=normalize(slerp({0,0,0,1},part,std::min(std::abs(b.ratio),1.f))*p.own[size_t(i)]);
+    if (ahead) for (const int i:rig.order()) place(p,i);
+    for (const int bone:rig.order()) {
+        const auto i=size_t(bone);
+        const auto &b=rig.bones[i];
+        if (b.inherit>=0) {
+            const auto from=size_t(b.inherit);
+            if (b.turns) {
+                const auto part=b.ratio<0?inverse(p.own[from]):p.own[from];
+                // The inherited turn comes first, the bone's own on top.
+                p.own[i]=normalize(p.own[i]*slerp({0,0,0,1},part,std::abs(b.ratio)));
             }
-            place(p,i);
+            if (b.moves) p.offset[i]=p.offset[i]+p.offset[from]*b.ratio;
         }
-        // The chains follow the first layer, which holds their bones.
-        if (!first)
-            for (size_t i=0;i<rig.chains.size();++i)
-                if (!switches[i] || sample(*switches[i],frame)) solve(p,rig.chains[i]);
-        first=end;
+        place(p,bone);
+        for (const int c:goals[i]) if (!switches[size_t(c)] || sample(*switches[size_t(c)],frame)) solve(p,rig.chains[size_t(c)]);
     }
 }
 }

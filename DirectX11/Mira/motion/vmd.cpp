@@ -1,4 +1,4 @@
-// From src/motion of Mira-Tools/EFMR b2e838d (MIT, see LICENSE). README.md lists the changes.
+// From src/motion of Mira-Tools/EFMR 605ad8d (MIT, see LICENSE). README.md lists the changes.
 #include "vmd.h"
 #include <windows.h>
 #include <algorithm>
@@ -194,8 +194,10 @@ Vmd parse_vmd(std::span<const std::byte> bytes) {
         // The editor reuses bytes 2 and 3 of the first row for a physics
         // switch. The second row repeats the values one place to the left.
         const auto c=p+47;
+        // Some exporters leave everything after the first row at zero.
+        const bool repeated=std::any_of(c+16,c+64,[](std::byte b) {return b!=std::byte{};});
         for (size_t i=0;i<4;++i) {
-            const size_t row=i<2?i:15+i;
+            const size_t row=i<2 || !repeated?i:15+i;
             key.curves[i]={control(c,row),control(c,4+i),control(c,8+i),control(c,12+i)};
         }
         last(key.frame);

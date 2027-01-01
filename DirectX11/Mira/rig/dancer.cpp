@@ -142,8 +142,8 @@ void Dancer::solve() {
         const int g=game[i];
         if (g<0) continue;
         auto &t=targets[i];
-        t.turn=to_game(map.turns()[size_t(g)]);
-        t.at=to_game(map.joints()[size_t(g)]);
+        t.turn=to_game(map.rotations()[size_t(g)]);
+        t.at=to_game(map.positions()[size_t(g)]);
         if (mix<1) {
             const auto own=rotation(live[i]);
             t.turn=math::slerp(own,t.turn,mix);

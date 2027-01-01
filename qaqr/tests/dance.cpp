@@ -1,5 +1,5 @@
 // Lets made-up characters dance on the rig that was worked out and on the true one, and compares the skin.
-// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp
+// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/contact.cpp Mira/motion/vmd.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
 #include "../../DirectX11/Mira/rig/dancer.h"

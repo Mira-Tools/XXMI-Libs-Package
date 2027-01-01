@@ -1,4 +1,4 @@
-// From tests/motion_retarget.cpp of Mira-Tools/EFMR b2e838d (MIT).
+// From tests/motion_retarget.cpp of Mira-Tools/EFMR 605ad8d (MIT).
 // with: Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp
 #include "../../DirectX11/Mira/motion/stage.h"
 #include <cmath>
@@ -143,7 +143,6 @@ int main() {
     play(step);
     CHECK(near(body["Bip001_L_Foot"],{-.09f,.08f+2*map.scale(),-.02f+3*map.scale()},.004f));
     CHECK(near(body["Bip001_R_Foot"],{.09f,.08f,-.02f},.004f));
-
     // Near its full length the leg keeps the knee in front, however little it bends.
     Vmd stretch;
     for (int f=0;f<=100;++f) stretch.bones["センター"].keys.push_back({uint32_t(f),{0,-.4f*float(f)/100,0},euler(0,2*std::sin(float(f)),0),{}});
@@ -154,6 +153,7 @@ int main() {
         for (const std::string g:{"Bip001_L","Bip001_R"}) CHECK(body.turned(g+"_Thigh",{0,0,1}).z>.9f);
     }
     play(step);
+
 
     // A stage beside the root carries the whole performance along.
     const auto foot=body["Bip001_L_Foot"],top=body["Bip001_Head"];
@@ -198,7 +198,27 @@ int main() {
     map.apply(p,placed,stage);
     body.pose(placed);
     map.solve(p,stage);
-    for (size_t i=0;i<body.bones.size();++i) CHECK(near(map.joints()[i],body.at[i]) && std::abs(dot(map.turns()[i],body.turn[i]))>.99999f);
+    for (size_t i=0;i<body.bones.size();++i) CHECK(near(map.positions()[i],body.at[i]) && std::abs(dot(map.rotations()[i],body.turn[i]))>.99999f);
+
+    // The stage and its dancers, moved by the user.
+    const Place ground{{10,2,-5},euler(0,90,0)};
+    const auto shifted=moved(ground,{1,.5f,2,90});
+    // Forward is +X here, so the right is -Z.
+    CHECK(near(shifted.position,{12,2.5f,-6}) && near(rotate(shifted.rotation,{0,0,1}),{0,0,-1}));
+    const Place member{{10,2,-6},euler(0,100,0)};
+    const auto carried=moved(member,ground,shifted,{});
+    const auto relative=[](const Place &a,const Place &b) {return rotate(Quat{-a.rotation.x,-a.rotation.y,-a.rotation.z,a.rotation.w},b.position-a.position);};
+    CHECK(near(relative(shifted,carried),relative(ground,member)) && near(rotate(carried.rotation,{0,0,1}),rotate(euler(0,190,0),{0,0,1})));
+    const auto own=moved(member,ground,ground,{0,0,1,-10});
+    CHECK(near(own.position,{11,2,-6}) && near(rotate(own.rotation,{0,0,1}),rotate(euler(0,90,0),{0,0,1})));
+    CHECK(near(moved(member,ground,ground,{}).position,member.position));
+    CHECK(within({9,-9,NAN,270})==(Spot{spotRange,-spotHeight,0,-90}));
+    // A jump takes a moment, and then it is exact.
+    Place walking=ground;
+    approach(walking,shifted,.1f);
+    CHECK(near(std::sqrt(dot(walking.position-ground.position,walking.position-ground.position)),1.2f));
+    for (int i=0;i<5;++i) approach(walking,shifted,.1f);
+    CHECK(walking.position.x==shifted.position.x && walking.rotation.w==shifted.rotation.w);
 
     // Missing bones are refused before anything is written.
     auto broken=body.bones;

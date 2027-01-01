@@ -29,7 +29,14 @@ camera=camera.vmd        ; without it the camera in motion.vmd, if there is one
 face=face.vmd            ; to face4. Without it the expressions in the motion
 music=music.mp3
 audio_offset=0           ; seconds. Time in the music = time in the motion + offset
+volume=1                 ; of this music, on top of the setting
+loop=off                 ; on starts over at the end, whatever the setting says
+model=model.pmx          ; the model the motion was made for. Only its bones are read
 ```
+
+A motion plays on the usual MikuMikuDance skeleton, or on that of the model it was made for when `model` names it or the
+folder holds exactly one `.pmx`. That brings out hands and feet better where the model has other proportions or bones
+that pass their turns on. A model that cannot be used is named in the log and left out.
 
 Without `set.ini` the names of the files decide. F10 reads the settings and the folder again.
 
