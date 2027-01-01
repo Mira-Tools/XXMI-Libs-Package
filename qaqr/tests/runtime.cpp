@@ -227,7 +227,10 @@ $drawn = 0
 )");
 	write(root / "Mods/DISABLED_Old/old.ini", "[Constants]\nglobal $old = time\n");
 	write(root / "mira-options.ini", "[mira]\nmods_key = f11\nreload_key = f4\n");
-	write(root / "mira-binds.ini", R"([BindClock]
+	write(root / "mira-binds.ini", R"([BindAway]
+key = f9
+file = Mods\Away\away.ini
+[BindClock]
 key = f6
 file = Mods\Role\Clock\clock.ini
 [BindCoatBack]

@@ -549,16 +549,23 @@ void bind_user_keys()
 {
 	auto &s = state();
 	const auto rows = s.animations->tracks();
+	// The script of a Mod that is switched off is not there, which is no mistake:
+	const auto leave_out = [&](const Bind &bind, const wchar_t *what, const std::wstring &name) {
+		const auto file = wide(bind.file);
+		if (file == L"d3dx.ini" || std::any_of(s.files.begin(), s.files.end(), [&](const Script &script) { return lower(script.path) == file; }))
+			warn(L"mira-binds.ini: " + std::wstring(what) + L"\n - " + name);
+		else
+			LogInfoW(L"mira-binds.ini: %ls waits for %ls\n", name.c_str(), file.c_str());
+		return true;
+	};
 	std::erase_if(s.binds, [&](const Bind &bind) {
 		const auto name = L"[Bind" + wide(bind.name) + L"]";
 		if (bind.section.empty()) {
 			const auto track = std::find_if(rows.begin(), rows.end(), [&](const Track &row) {
 				return lower(wide(row.source)) == wide(bind.file) && (bind.track.empty() || lower(wide(row.name)) == lower(wide(bind.track)));
 			});
-			if (track == rows.end()) {
-				warn(L"mira-binds.ini: no such animation track\n - " + name);
-				return true;
-			}
+			if (track == rows.end())
+				return leave_out(bind, L"no such animation track", name);
 			register_key(name.c_str(), bind.key, std::make_shared<TrackKey>(track - rows.begin(), bind));
 			return false;
 		}
@@ -576,8 +583,7 @@ void bind_user_keys()
 				break;
 			return false;
 		}
-		warn(L"mira-binds.ini: no such [Key...] section for this action\n - " + name);
-		return true;
+		return leave_out(bind, L"no such [Key...] section for this action", name);
 	});
 }
 

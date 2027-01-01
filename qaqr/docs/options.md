@@ -66,4 +66,4 @@ action = back
 | `action` | For a track `toggle` (default), `play`, `pause`, `stop` or `speed`. For a section `press` (default) or, for a cycle, `back`. |
 | `speed` | 0.1 to 4, for `action = speed`. |
 
-`press` acts like the section's own key, including `hold`. A bind that is incomplete or has no target is left out with a notice, and the others work. The keys follow the same rules as those of scripts: they need the game window in front when `check_foreground_window` is on, and `toggle_input` can switch them off.
+`press` acts like the section's own key, including `hold`. A bind that is incomplete or has no target is left out with a notice, and the others work. When its script is not loaded, as with a Mod that is switched off, only the log says so. The keys follow the same rules as those of scripts: they need the game window in front when `check_foreground_window` is on, and `toggle_input` can switch them off.
