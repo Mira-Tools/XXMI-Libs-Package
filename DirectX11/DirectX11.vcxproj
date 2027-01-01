@@ -165,6 +165,9 @@
     </ClCompile>
     <ClCompile Include="Mira\Options.cpp" />
     <ClCompile Include="Mira\SettingsCommand.cpp" />
+    <ClCompile Include="Mira\unreal\Bridge.cpp" />
+    <ClCompile Include="Mira\unreal\Engine.cpp" />
+    <ClCompile Include="Mira\unreal\Memory.cpp" />
     <ClCompile Include="Mira\Scripts.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>

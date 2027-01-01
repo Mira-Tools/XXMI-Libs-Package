@@ -13,7 +13,6 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace Mira::Unreal {
@@ -97,14 +96,17 @@ public:
 	bool SetRoot(void *object, bool root);
 
 	// ---- Classes, by names without their prefix and in any case
-	// Null while the search goes on or when there is none. `searching` tells the two apart.
+	// Null while the search goes on or when there is none. `searching` tells the two apart. Structures and enumerations
+	// are found too where no class has the name.
 	void *FindClass(std::string_view name, bool *searching = nullptr);
 	void *DefaultOf(const void *cls) const;
 	void *FindObject(std::string_view path_or_name, bool *searching = nullptr);
 	void *FindInstance(std::string_view class_name, bool *searching = nullptr);
 	// What another thread has found already.
 	void Know(void *cls);
-	// All classes, structures and enumerations known so far, by index in the table. They may be gone.
+	// All classes, structures and enumerations known so far, by index in the table. They may be gone. FindTypes looks for
+	// them, and returns false while it is not done.
+	bool FindTypes();
 	const std::vector<int32_t> &Types() const { return type_list_; }
 	// Goes on with what is being looked for. True while there is more.
 	bool Search(const Deadline &deadline);
@@ -150,14 +152,18 @@ private:
 		uint64_t ended_ms = 0;
 		std::unordered_map<const void *, bool> classes; // for instances
 	};
-	enum class TypeKind : uint8_t { None, Type, Other };
-
+	struct Letters { // of a name as it is stored
+		size_t count = 0;
+		bool wide = false;
+		char at[2048];
+	};
 	void *Pointer(const void *object, uint32_t offset) const;
-	bool NameText(UeFName name, char (&text)[1024], size_t &length, bool &wide) const;
-	Wanted &Look(Wanted::Kind kind, std::string_view name, std::string_view path);
-	void Visit(void *object, const void *cls, UeFName name);
-	void AddType(void *object, UeFName name, int32_t index);
+	bool Read(UeFName name, Letters &out) const;
+	void *Look(Wanted::Kind kind, std::string_view name, std::string_view path, bool *searching);
+	void Visit(void *object, const void *cls, UeFName name, int32_t index);
+	void AddType(UeFName name, int32_t index);
 	bool IsType(const void *cls);
+	void End(Wanted &wanted);
 
 	Layout layout_;
 	Symbols symbols_;
@@ -169,7 +175,7 @@ private:
 	int searching_ = 0;
 	int32_t cursor_ = 0;
 	std::unordered_multimap<uint64_t, int32_t> types_; // hash of the name in lower case to the index
-	std::unordered_set<int32_t> type_known_;
+	std::unordered_map<int32_t, int32_t> type_known_;  // index to name, as both are used again
 	std::vector<int32_t> type_list_;
 	std::unordered_map<const void *, bool> type_classes_; // classes whose objects are types
 

@@ -198,9 +198,13 @@ public:
 private:
 	bool Read(void *to, const void *from, size_t size) const;
 	bool Write(void *to, const void *from, size_t size) const;
-	void *SoftObject(std::string_view path, std::vector<uint8_t> &reference); // what is there already
+	// A soft reference to what the path names, empty when the engine has no way to make one, and the object if it is there.
+	std::vector<uint8_t> Reference(const std::string &path);
+	void *Referenced(const std::vector<uint8_t> &reference);
 
 	Bridge &bridge_;
+	UeWeakObjectHandle game_engine_;
+	std::unordered_map<std::string, std::vector<uint8_t>> references_;
 	std::unordered_map<std::string, uint64_t> missing_; // assets that did not load, and when that was
 	struct AssetLoad {
 		std::vector<uint8_t> reference; // a TSoftObjectPtr
