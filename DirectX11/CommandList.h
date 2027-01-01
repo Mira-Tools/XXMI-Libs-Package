@@ -1262,8 +1262,8 @@ public:
 	ResolvedResource &operator*() { return *resolved; }
 
 private:
-	// Where a resolve goes when the run has no cache to keep it in:
-	ResolvedResource local;
+	// Where a resolve goes when the run has no cache to keep it in, which is only made then:
+	union { ResolvedResource local; };
 	ResolvedResource *resolved;
 };
 
@@ -2085,7 +2085,10 @@ public:
 private:
 	// A run reads a handful of distinct things: vb0, vb2, so0, a couple of slots, a custom resource or two.
 	// Past that, a resolve happens as it did before rather than evicting anything.
-	ResolvedResource resolved[8];
+	static constexpr unsigned CAPACITY = 8;
+
+	// An entry is only constructed when a resolve takes it, as most runs are of a few commands and make one or none:
+	union { ResolvedResource resolved[CAPACITY]; };
 	CommandListState *owner;
 };
 

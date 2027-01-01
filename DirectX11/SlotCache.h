@@ -101,6 +101,11 @@ private:
 
 	Stage stages[STAGE_COUNT];
 
+	// The stages that may have a dirty slot, and those that may have any slot at all, a bit each.
+	// Most draws leave both empty, and the masks of the tables are spread over a dozen cache lines.
+	uint32_t dirty_stages;
+	uint32_t used_stages;
+
 	uint32_t output_generation;
 
 	// The index of the stage in stages, or -1 when the stage or the range does not exist.

@@ -11,6 +11,8 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <new>
+#include <optional>
 #include <sstream>
 #include <string_view>
 #include <system_error>
@@ -252,15 +254,20 @@ static void _RunCommandList(CommandList *command_list, CommandListState *state, 
 		state->recursion++;
 	}
 
-	profile_command_list_start(command_list, state, &profiling_state);
+	if (Profiling::mode == Profiling::Mode::NONE) {
+		for (i = command_list->commands.begin(); i < command_list->commands.end() && !state->aborted; i++)
+			(*i)->run(state);
+	} else {
+		profile_command_list_start(command_list, state, &profiling_state);
 
-	for (i = command_list->commands.begin(); i < command_list->commands.end() && !state->aborted; i++) {
-		profile_command_list_cmd_start(i->get(), &profiling_state);
-		(*i)->run(state);
-		profile_command_list_cmd_end(i->get(), state, &profiling_state);
+		for (i = command_list->commands.begin(); i < command_list->commands.end() && !state->aborted; i++) {
+			profile_command_list_cmd_start(i->get(), &profiling_state);
+			(*i)->run(state);
+			profile_command_list_cmd_end(i->get(), state, &profiling_state);
+		}
+
+		profile_command_list_end(command_list, state, &profiling_state);
 	}
-
-	profile_command_list_end(command_list, state, &profiling_state);
 
 	if (recursive) {
 		state->recursion--;
@@ -532,6 +539,10 @@ static void RunCommandListComplete(HackerDevice *mHackerDevice,
 		ID3D11View *view,
 		bool post)
 {
+	// Such as the post list of nearly every section:
+	if (command_list->ResolveCommandList()->commands.empty())
+		return;
+
 	CommandListState state;
 	state.mHackerDevice = mHackerDevice;
 	state.mHackerContext = mHackerContext;
@@ -1565,22 +1576,22 @@ void CheckTextureOverrideCommand::run(CommandListState *state)
 		// Each slot or element of a range is checked through a local target,
 		// rather than rewriting the command's own, which every context
 		// running it shares:
-		ResourceCopyTarget range_target;
-		ResourceCopyTarget &checked = target.IsRange() ? range_target : target;
+		std::optional<ResourceCopyTarget> range_element;
+		ResourceCopyTarget &checked = target.IsRange() ? range_element.emplace() : target;
 
 		if (target.evaluation_mode == ResourceCopyTargetEvaluationMode::POOL_RANGE) {
 			// Range bounds are element indices on every pool type, and
 			// checking an element does not count as updating it:
 			CustomResource *element = pool_element(target.custom_resource_pool, first, s, false);
 
-			range_target.type = ResourceCopyTargetType::CUSTOM_RESOURCE;
-			range_target.SetCustomResource(element);
+			checked.type = ResourceCopyTargetType::CUSTOM_RESOURCE;
+			checked.SetCustomResource(element);
 			COMMAND_LIST_LOG(state, "  checktextureoverride = %S\n", element ? element->name.c_str() : L"null");
 		} else if (target.IsRange()) {
-			range_target.type = target.type;
-			range_target.shader_type = target.shader_type;
-			range_target.slot = (unsigned)first + s;
-			COMMAND_LIST_LOG(state, "  checktextureoverride = %s\n", slot_log_name(range_target, range_target.slot).c_str());
+			checked.type = target.type;
+			checked.shader_type = target.shader_type;
+			checked.slot = (unsigned)first + s;
+			COMMAND_LIST_LOG(state, "  checktextureoverride = %s\n", slot_log_name(checked, checked.slot).c_str());
 		}
 
 		// A "this" resolved for the previous target would answer for this one:
@@ -12109,6 +12120,9 @@ void ResolvedResource::SetFilterIndex(float filter_index)
 	filtered = true;
 }
 
+// Room for the entries, none of which exist yet:
+static_assert(std::is_trivially_destructible_v<ResolvedResource>);
+
 void ResolvedResource::Release()
 {
 	if (info.resource)
@@ -12128,7 +12142,7 @@ ResolvedResourceScope::ResolvedResourceScope(CommandListState *state) :
 	owner(state)
 {
 	owner->resolved_resources = resolved;
-	owner->resolved_capacity = ARRAYSIZE(resolved);
+	owner->resolved_capacity = CAPACITY;
 	owner->resolved_count = 0;
 }
 
@@ -12145,10 +12159,10 @@ ResolvedResourceScope::~ResolvedResourceScope()
 // Resolves the target for a property read or a filter index comparison.
 // A resolve of the same resource made earlier in this run is handed back instead,
 // and a new one is kept for the rest of the run.
-// `local` is where a resolve goes when there is no cache to keep it in, and is the caller's to release.
+// `local` is where a resolve goes when there is no cache to keep it in: constructed here, and the caller's to release.
 ResolvedResource *ResourceCopyTarget::ResolveForProperty(CommandListState *state, ResolvedResource *local, CustomResource *custom_resource)
 {
-	ResolvedResource *entry = local;
+	ResolvedResource *entry = nullptr;
 	bool custom = type == ResourceCopyTargetType::CUSTOM_RESOURCE;
 
 	// Resolved here rather than inside GetResource(),
@@ -12159,7 +12173,7 @@ ResolvedResource *ResourceCopyTarget::ResolveForProperty(CommandListState *state
 	// An unassigned pool element has nothing to resolve:
 	// handing it to GetResource() would evaluate its index a second time.
 	if (custom && !custom_resource)
-		return local;
+		return new (local) ResolvedResource();
 
 	// A slot given as an expression is left out:
 	// resolving it is GetResource()'s job,
@@ -12180,10 +12194,13 @@ ResolvedResource *ResourceCopyTarget::ResolveForProperty(CommandListState *state
 		}
 
 		if (state->resolved_count < state->resolved_capacity) {
-			entry = &state->resolved_resources[state->resolved_count++];
+			entry = new (&state->resolved_resources[state->resolved_count++]) ResolvedResource();
 			entry->key = key;
 		}
 	}
+
+	if (!entry)
+		entry = new (local) ResolvedResource();
 
 	state->describing = true;
 	entry->info.resource = GetResource(state, &entry->info, NULL, custom_resource);

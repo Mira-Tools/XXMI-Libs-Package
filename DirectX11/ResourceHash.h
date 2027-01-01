@@ -911,7 +911,40 @@ struct FuzzyMatchResourceDescLess {
 // order for consistent results.
 typedef std::set<std::shared_ptr<FuzzyMatchResourceDesc>, FuzzyMatchResourceDescLess> FuzzyTextureOverrides;
 
-typedef std::vector<TextureOverride*> TextureOverrideMatches;
+// The sections matching one resource: none for most draw calls and a few for
+// the rest, so the first ones are kept in place rather than on the heap.
+class TextureOverrideMatches {
+public:
+	typedef TextureOverride* const* const_iterator;
+	typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
+
+	void push_back(TextureOverride *match)
+	{
+		if (count == IN_PLACE)
+			more.assign(first, first + count);
+		if (count < IN_PLACE)
+			first[count] = match;
+		else
+			more.push_back(match);
+		count++;
+	}
+
+	size_t size() const { return count; }
+	bool empty() const { return !count; }
+	TextureOverride* operator[](size_t i) const { return begin()[i]; }
+
+	const_iterator begin() const { return count > IN_PLACE ? more.data() : first; }
+	const_iterator end() const { return begin() + count; }
+	const_reverse_iterator rbegin() const { return const_reverse_iterator(end()); }
+	const_reverse_iterator rend() const { return const_reverse_iterator(begin()); }
+
+private:
+	static constexpr size_t IN_PLACE = 16;
+
+	size_t count = 0;
+	TextureOverride *first[IN_PLACE];
+	std::vector<TextureOverride*> more; // All of them, once there are more
+};
 
 struct TextureOverrideFuzzyMatch {
 	uint32_t hash;

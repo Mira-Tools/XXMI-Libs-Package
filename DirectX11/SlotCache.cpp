@@ -313,6 +313,8 @@ struct SlotCache::Helpers {
 
 SlotCache::SlotCache() :
 	stages(),
+	dirty_stages(0),
+	used_stages(0),
 	output_generation(0)
 {
 }
@@ -389,6 +391,8 @@ void SlotCache::SetShaderResources(ID3D11DeviceContext1 *context, wchar_t shader
 		return;
 
 	Stage &stage = stages[index];
+	dirty_stages |= 1u << index;
+	used_stages |= 1u << index;
 
 	for (UINT i = 0; i < count; i++) {
 		UINT slot = first + i;
@@ -411,6 +415,9 @@ void SlotCache::SetConstantBuffers(wchar_t shader_type, UINT first, UINT count, 
 	if (index < 0)
 		return;
 
+	dirty_stages |= 1u << index;
+	used_stages |= 1u << index;
+
 	for (UINT i = 0; i < count; i++)
 		Helpers::set_current(stages[index].cb, first + i, Helpers::make_constant_buffer(buffers[i], cb_first[i], cb_counts[i]));
 }
@@ -429,6 +436,8 @@ void SlotCache::FillShaderResources(ID3D11DeviceContext1 *context, int index, UI
 {
 	Table<ID3D11ShaderResourceView*, SRV_SLOT_COUNT> &table = stages[index].srv;
 	uint32_t *generation = stages[index].srv_generation;
+
+	used_stages |= 1u << index;
 
 	// A slot confirmed before the outputs changed may hold something else now, so it is read again.
 	// It is clean: Flush precedes every output change.
@@ -454,6 +463,8 @@ void SlotCache::FillConstantBuffers(ID3D11DeviceContext1 *context, int index, UI
 {
 	Table<ConstantBuffer, CB_SLOT_COUNT> &table = stages[index].cb;
 
+	used_stages |= 1u << index;
+
 	Helpers::fill_missing(table, first, count, [&](unsigned run_first, unsigned run_count) {
 		ID3D11Buffer *buffers[CB_SLOT_COUNT] = {};
 		UINT cb_first[CB_SLOT_COUNT] = {};
@@ -471,12 +482,19 @@ void SlotCache::FillConstantBuffers(ID3D11DeviceContext1 *context, int index, UI
 
 void SlotCache::Flush(ID3D11DeviceContext1 *context, DropListener &listener)
 {
+	if (!dirty_stages)
+		return;
+
 	for (int index = 0; index < static_cast<int>(STAGE_COUNT); index++) {
+		if (!(dirty_stages & 1u << index))
+			continue;
 		if (stages[index].srv.dirty.any())
 			FlushShaderResources(context, index);
 		if (stages[index].cb.dirty.any())
 			FlushConstantBuffers(context, index, listener);
 	}
+
+	dirty_stages = 0;
 }
 
 // Gaps are never filled in: that would need the slot's binding, and a slot nobody wrote must stay as it is.
@@ -546,8 +564,15 @@ void SlotCache::OnOutputsChanged()
 
 void SlotCache::Reset()
 {
-	for (Stage &stage : stages) {
-		Helpers::drop_all(stage.srv);
-		Helpers::drop_all(stage.cb);
+	// Cleared before the references go, as in Helpers::drop():
+	uint32_t used = used_stages;
+	used_stages = 0;
+	dirty_stages = 0;
+
+	for (unsigned index = 0; used; index++, used >>= 1) {
+		if (!(used & 1))
+			continue;
+		Helpers::drop_all(stages[index].srv);
+		Helpers::drop_all(stages[index].cb);
 	}
 }
