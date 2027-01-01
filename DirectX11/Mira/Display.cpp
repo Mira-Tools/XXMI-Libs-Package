@@ -5,6 +5,7 @@
 
 #include "EngineHooks.h"
 #include "../globals.h"
+#include "Control.h"
 #include "DrawFilters.h"
 #include "SettingsFiles.h"
 #include "SkeletonCopies.h"
@@ -68,6 +69,7 @@ static void OnConfigLoaded()
 {
 	LoadSettings();
 	loaded = settings;
+	Control::add_feature("outline_width");
 	SkeletonCopies::OnConfigLoaded(settings.copies);
 	DrawFilters::OnConfigLoaded(settings);
 	TextureMatches::OnConfigLoaded(settings);

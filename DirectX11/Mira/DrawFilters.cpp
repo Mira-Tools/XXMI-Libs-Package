@@ -32,7 +32,7 @@ struct PixelShader {
 
 struct VertexShader {
 	bool skinned = false;
-	ComPtr<ID3D11VertexShader> flat; // the outline laid on the mesh
+	ComPtr<ID3D11VertexShader> scaled; // the outline at outline_width
 };
 
 struct Rasterizer {
@@ -41,7 +41,8 @@ struct Rasterizer {
 };
 
 // Everything below is guarded by G->mCriticalSection, which the shaders' code is too
-bool hide_uid, hide_outlines, light_characters;
+bool hide_uid, light_characters;
+float outline_width = 1; // times the game's own. 0 lays it on the mesh, 1 leaves it alone
 float character_brightness;
 std::unordered_map<ID3D11PixelShader*, PixelShader> pixel_shaders;
 std::unordered_map<ID3D11VertexShader*, VertexShader> vertex_shaders;
@@ -53,7 +54,7 @@ std::atomic<ID3D11Resource*> back_buffer = nullptr; // only compared with
 
 void UpdateActive()
 {
-	active = hide_uid || hide_outlines || light_characters || hud_hidden;
+	active = hide_uid || outline_width != 1 || light_characters || hud_hidden;
 }
 
 // Vertices or indices of a draw that covers the screen, at most:
@@ -117,7 +118,7 @@ PixelShader &Find(ID3D11PixelShader *handle, ID3D11Device *device)
 
 	if (hide_uid && IsTextShader(shader)) {
 		found.text = true;
-	} else if (hide_outlines && IsOutlinePixelShader(shader)) {
+	} else if (outline_width != 1 && IsOutlinePixelShader(shader)) {
 		found.outline = true;
 	} else if (light_characters) {
 		const LampFinding lamp = FindLamp(shader);
@@ -144,14 +145,16 @@ VertexShader &Find(ID3D11VertexShader *handle, ID3D11Device *device)
 		return i->second;
 
 	std::string why;
-	const std::vector<uint8_t> code = FlattenOutline(shader, &why);
+	const std::vector<uint8_t> code = ScaleOutline(shader, outline_width, &why);
 	i->second.skinned = true;
-	if (!code.empty() && FAILED(device->CreateVertexShader(code.data(), code.size(), nullptr, &i->second.flat)))
+	if (!code.empty() && FAILED(device->CreateVertexShader(code.data(), code.size(), nullptr, &i->second.scaled)))
 		why = "the changed shader is refused";
-	if (i->second.flat)
-		LogInfo("Outlines: a vertex shader lays them on the mesh now\n");
+	if (!i->second.scaled)
+		LogInfo("Outlines: draws %s, as their vertex shader cannot be changed: %s\n", outline_width ? "keep their width" : "are left out", why.c_str());
+	else if (outline_width)
+		LogInfo("Outlines: a vertex shader draws them at %.0f%% now\n", outline_width * 100);
 	else
-		LogInfo("Outlines: draws are left out, as their vertex shader cannot be changed: %s\n", why.c_str());
+		LogInfo("Outlines: a vertex shader lays them on the mesh now\n");
 	return i->second;
 }
 
@@ -223,11 +226,14 @@ bool ReplaceOutline(HackerContext *hacker, ID3D11DeviceContext1 *context, ID3D11
 	const VertexShader &vertex = Find(hacker->mCurrentVertexShaderHandle, device);
 	if (!vertex.skinned)
 		return true;
-	if (!vertex.flat)
-		return false;
+	if (!vertex.scaled)
+		return outline_width != 0;
 
 	context->VSGetShader(&replaced->vertex_shader, nullptr, nullptr);
-	context->VSSetShader(vertex.flat.Get(), nullptr, 0);
+	context->VSSetShader(vertex.scaled.Get(), nullptr, 0);
+	// Off the mesh there is nothing that the shell could flicker with:
+	if (outline_width)
+		return true;
 	context->RSGetState(&replaced->rasterizer);
 	if (ID3D11RasterizerState *away = AwayFromCamera(context, device, replaced->rasterizer)) {
 		context->RSSetState(away);
@@ -255,23 +261,25 @@ void HideInterface(bool hide)
 void Apply(const DisplaySettings &settings)
 {
 	CriticalSectionGuard(&G->mCriticalSection);
-	const bool other_shaders = hide_uid != settings.uid || hide_outlines != settings.outlines || light_characters != settings.character_lights;
-	const bool other_light = character_brightness != settings.character_brightness;
+	const float width = settings.outlines ? 0 : settings.outline_width / 100;
+	const bool other_shaders = hide_uid != settings.uid || (outline_width == 1) != (width == 1) || light_characters != settings.character_lights;
+	const bool other_light = character_brightness != settings.character_brightness, other_width = outline_width != width;
 
 	hide_uid = settings.uid;
-	hide_outlines = settings.outlines;
+	outline_width = width;
 	light_characters = settings.character_lights;
 	character_brightness = settings.character_brightness;
 	UpdateActive();
-	// Each was looked at for the options of its time. The brightness is only written into the lamps, of which there are
-	// few, while to look at all shaders again takes too long for a slider.
+	// Each was looked at for the options of its time. The brightness is only written into the lamps and the width into
+	// what outlines are drawn with, of which there are few, while to look at all shaders again takes too long for a slider.
 	if (other_shaders) {
 		pixel_shaders.clear();
-		vertex_shaders.clear();
 		rasterizers.clear();
 	} else if (other_light) {
 		std::erase_if(pixel_shaders, [](const auto &shader) { return shader.second.lamp != LampShader::NONE; });
 	}
+	if (other_shaders || other_width)
+		vertex_shaders.clear();
 }
 
 void OnConfigLoaded(const DisplaySettings &settings)
@@ -328,7 +336,7 @@ bool BeforeDraw(HackerContext *hacker, const DrawCallInfo &call, Replaced *repla
 		return true;
 
 	CriticalSectionGuard(&G->mCriticalSection);
-	if (!hide_uid && !hide_outlines && !light_characters)
+	if (!hide_uid && outline_width == 1 && !light_characters)
 		return true;
 	ID3D11Device *device = hacker->GetHackerDevice()->GetPassThroughOrigDevice1();
 	PixelShader &shader = Find(handle, device);

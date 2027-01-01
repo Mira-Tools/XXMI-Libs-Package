@@ -7,6 +7,7 @@
 
 #include "../../ThirdPartyLibs/WindowsSDK/um/d3d11TokenizedProgramFormat.hpp"
 #include "DxbcFlow.h"
+#include "DxbcWriter.h"
 
 namespace Mira {
 
@@ -47,7 +48,7 @@ bool IsSkinnedVertexShader(const Dxbc &shader)
 	return shader.IsVertexShader() && indices && weights && indices->type == UNSIGNED && weights->type == FLOAT;
 }
 
-std::vector<uint8_t> FlattenOutline(const Dxbc &shader, std::string *why)
+std::vector<uint8_t> ScaleOutline(const Dxbc &shader, float width, std::string *why)
 {
 	const Dxbc::Parameter *position_in = shader.Find(shader.inputs, "ATTRIBUTE", 0), *normal_in = shader.Find(shader.inputs, "ATTRIBUTE", 2);
 	const Dxbc::Parameter *position_out = shader.Find(shader.outputs, "SV_Position"), *previous_out = shader.Find(shader.outputs, "VELOCITY_PREV_POS");
@@ -80,34 +81,44 @@ std::vector<uint8_t> FlattenOutline(const Dxbc &shader, std::string *why)
 		return s;
 	};
 
-	// By instruction, the operand to keep of an addition, and the components it has to be kept for.
+	// By instruction, the operand of an addition that is the position, and the components pushed along the normal.
 	// Of a multiply-add, operand 3 is what is added and 1 stands for the product:
-	std::map<uint32_t, std::pair<uint32_t, uint8_t>> kept;
+	std::map<uint32_t, std::pair<uint32_t, uint8_t>> pushed;
+	std::set<uint32_t> seen;     // values
+	std::vector<uint32_t> pushes; // values the pushes are made of
 	auto look = [&](const Dxbc::Parameter &output) -> int {
-		std::vector<uint32_t> written;
+		std::vector<uint32_t> open;
 		for (uint8_t c = 0; c < 4; c++) {
 			const auto &values = flow.Output(output.reg, c);
-			written.insert(written.end(), values.begin(), values.end());
+			open.insert(open.end(), values.begin(), values.end());
 		}
 		int components = 0;
-		for (uint32_t v : flow.Closure(written)) {
+		while (!open.empty()) {
+			const uint32_t v = open.back();
+			open.pop_back();
+			if (!seen.insert(v).second)
+				continue;
 			const DxbcFlow::Value &value = flow.Values()[v];
 			const uint32_t opcode = shader.instructions[value.instruction].opcode;
-			if (opcode != D3D10_SB_OPCODE_ADD && opcode != D3D10_SB_OPCODE_MAD)
+			uint32_t position = 0;
+			if (opcode == D3D10_SB_OPCODE_ADD || opcode == D3D10_SB_OPCODE_MAD) {
+				const uint32_t second = opcode == D3D10_SB_OPCODE_ADD ? 2 : 3;
+				const Side a = opcode == D3D10_SB_OPCODE_ADD ? side(value, {1}) : side(value, {1, 2}), b = side(value, {second});
+				if (a.normal && b.position && !b.normal)
+					position = second;
+				else if (b.normal && a.position && !a.normal)
+					position = 1;
+			}
+			for (const DxbcFlow::Read &read : value.reads) {
+				const bool push = position && (position == 1 ? opcode == D3D10_SB_OPCODE_ADD ? read.operand == 2 : read.operand == 3 : read.operand != position);
+				auto &to = push ? pushes : open;
+				to.insert(to.end(), read.values.begin(), read.values.end());
+			}
+			if (!position)
 				continue;
 
-			const uint32_t second = opcode == D3D10_SB_OPCODE_ADD ? 2 : 3;
-			const Side a = opcode == D3D10_SB_OPCODE_ADD ? side(value, {1}) : side(value, {1, 2}), b = side(value, {second});
-			uint32_t keep;
-			if (a.normal && b.position && !b.normal)
-				keep = second;
-			else if (b.normal && a.position && !a.normal)
-				keep = 1;
-			else
-				continue;
-
-			auto entry = kept.try_emplace(value.instruction, keep, (uint8_t)0).first;
-			if (entry->second.first != keep)
+			auto entry = pushed.try_emplace(value.instruction, position, (uint8_t)0).first;
+			if (entry->second.first != position)
 				return -1;
 			entry->second.second |= 1 << value.component;
 			components++;
@@ -123,32 +134,78 @@ std::vector<uint8_t> FlattenOutline(const Dxbc &shader, std::string *why)
 		*why = "the push along the normal is not found in " + std::to_string(3 - components) + " coordinates";
 		return {};
 	}
+	for (uint32_t v : flow.Closure(pushes)) {
+		const DxbcFlow::Value &value = flow.Values()[v];
+		auto entry = pushed.find(value.instruction);
+		if (width && entry != pushed.end() && entry->second.second >> value.component & 1) {
+			*why = "a push is made of another one, and would be scaled twice";
+			return {};
+		}
+	}
 
-	std::vector<uint32_t> out(shader.tokens.begin(), shader.tokens.begin() + shader.instructions[shader.FirstExecutable()].at);
-	for (uint32_t n = shader.FirstExecutable(); n < shader.instructions.size(); n++) {
+	DxbcWriter w;
+	const uint32_t push = shader.Temps();
+	bool temps_declared = !width;
+	for (uint32_t n = 0; n < shader.instructions.size(); n++) {
 		const Dxbc::Instruction &i = shader.instructions[n];
-		auto edit = kept.find(n);
-		if (edit == kept.end()) {
-			out.insert(out.end(), shader.tokens.begin() + i.at, shader.tokens.begin() + i.at + i.size);
+		if (!temps_declared && (i.opcode == D3D10_SB_OPCODE_DCL_TEMPS || n == shader.FirstExecutable())) {
+			w.Temps(push + 1);
+			temps_declared = true;
+			if (i.opcode == D3D10_SB_OPCODE_DCL_TEMPS)
+				continue;
+		}
+		auto edit = pushed.find(n);
+		if (edit == pushed.end()) {
+			w.out.insert(w.out.end(), shader.tokens.begin() + i.at, shader.tokens.begin() + i.at + i.size);
 			continue;
 		}
-		if (edit->second.second != i.operands[0].mask) {
+		auto copy = [&](uint32_t operand) {
+			const Dxbc::Operand &o = i.operands[operand];
+			w.out.insert(w.out.end(), shader.tokens.begin() + o.at, shader.tokens.begin() + o.at + o.size);
+		};
+		const auto [position, components] = edit->second;
+		const bool multiplies = i.opcode == D3D10_SB_OPCODE_MAD;
+		const uint32_t written = i.operands[0].mask;
+
+		if (width) {
+			// push = what is pushed * width, and the instruction reads that in its place. Of a product one factor does:
+			const uint32_t scaled = position == 1 ? multiplies ? 3 : 2 : 1;
+			std::array<float, 4> by;
+			for (int c = 0; c < 4; c++)
+				by[c] = components >> c & 1 ? width : 1;
+			w.out.push_back(DxbcWriter::Opcode(D3D10_SB_OPCODE_MUL, 8 + i.operands[scaled].size) | (shader.tokens[i.at] & D3D11_SB_INSTRUCTION_PRECISE_VALUES_MASK));
+			w.Temp(push, written);
+			copy(scaled);
+			w.Literal(by);
+
+			const size_t start = w.out.size();
+			w.out.push_back(shader.tokens[i.at] & ~D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH_MASK);
+			for (uint32_t o = 0; o < i.operands.size(); o++) {
+				if (o == scaled)
+					w.Source(push, DxbcWriter::XYZW);
+				else
+					copy(o);
+			}
+			w.out[start] |= ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(w.out.size() - start);
+			continue;
+		}
+
+		if (components != written) {
 			*why = "an addition offsets only some of what it writes";
 			return {};
 		}
-
-		const bool product = i.opcode == D3D10_SB_OPCODE_MAD && edit->second.first == 1;
-		std::vector<uint32_t> operands = product ? std::vector<uint32_t>{0, 1, 2} : std::vector<uint32_t>{0, edit->second.first};
-		uint32_t length = 1;
-		for (uint32_t o : operands)
-			length += i.operands[o].size;
+		const bool product = multiplies && position == 1;
+		const size_t start = w.out.size();
 		// Saturation and precision stay; extended opcode tokens only belong to texture instructions
-		const uint32_t kept_bits = shader.tokens[i.at] & ~(D3D10_SB_OPCODE_TYPE_MASK | D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH_MASK | D3D10_SB_OPCODE_EXTENDED_MASK);
-		out.push_back(kept_bits | ENCODE_D3D10_SB_OPCODE_TYPE(product ? D3D10_SB_OPCODE_MUL : D3D10_SB_OPCODE_MOV) | ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(length));
-		for (uint32_t o : operands)
-			out.insert(out.end(), shader.tokens.begin() + i.operands[o].at, shader.tokens.begin() + i.operands[o].at + i.operands[o].size);
+		const uint32_t kept = shader.tokens[i.at] & ~(D3D10_SB_OPCODE_TYPE_MASK | D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH_MASK | D3D10_SB_OPCODE_EXTENDED_MASK);
+		w.out.push_back(kept | ENCODE_D3D10_SB_OPCODE_TYPE(product ? D3D10_SB_OPCODE_MUL : D3D10_SB_OPCODE_MOV));
+		copy(0);
+		copy(product ? 1 : position);
+		if (product)
+			copy(2);
+		w.out[start] |= ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(w.out.size() - start);
 	}
-	return shader.Save(out);
+	return shader.Save(w.out);
 }
 
 } // namespace Mira

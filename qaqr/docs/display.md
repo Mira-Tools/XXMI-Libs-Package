@@ -22,6 +22,9 @@ outlines = off
 hud = off
 hud_key = off
 
+[outlines]
+width = 100
+
 [light]
 characters = off
 brightness = 1
@@ -81,10 +84,16 @@ The matching is `textures/tex_lod_*`, `tex_look_*` of wwmi-dx12 (GPL-3.0), the b
 ## Hiding
 
 * `uid`: the player's number at the bottom right, in the Esc menu, the friends list and cutscenes, and the coordinates and time at the bottom left. The pixel shader of the interface's text is given a few tests in front of its own code. They leave out text of these colours in these places, scaled to the back buffer.
-* `outlines`: the outline that the game draws around characters, modded ones included. It is a second, inflated shell of the mesh. Its vertex shader loses the push along the normal, and a small depth bias keeps it behind the mesh. It is not left out as a whole because its back faces fill clothing seen from the inside. Where the push is not found, the draw is left out.
+* `outlines`: the outline that the game draws around characters, modded ones included. It is a second, inflated shell of the mesh. Its vertex shader loses the push along the normal, and a small depth bias keeps it behind the mesh. It is not left out as a whole because its back faces fill clothing seen from the inside. Where the push is not found, the draw is left out. To keep an outline but change it, leave this off and use [`width`](#outline-width).
 * `hud`: `on` starts with the whole interface hidden, menus included. `hud_key` switches between hidden and shown, and Escape shows it. The key is a name as in `[Key]` sections, such as `VK_F7`, and needs Shift, Ctrl and Alt to be up unless it says otherwise. A reload returns to `hud`, and so does a change of it through `settings`. Hidden are all blended draws into the back buffer, as the finished picture gets there by an opaque one. Mods do not see these draws, so a script that recognises a menu by them finds none. What Mods draw themselves on `[Present]` stays, and so do marks that are part of the scene, such as those over enemies.
 
 Shaders are recognised by what they do rather than by hashes, the first time they are drawn with. In the log: `Hide UID: the interface's text is cut for 3840x2160` and `Outlines: a vertex shader lays them on the mesh now`. Without such a line the shader was not found: what is known of these shaders comes from their DX12 form. The runtime only keeps the game's shaders while an option here is on, a Mod has a `[ShaderRegex]` section or hunting is enabled. If none was the case, an option switched on later needs a restart of the game.
+
+## Outline width
+
+`width` in `[outlines]` makes the same outline thinner or wider, from 25 to 300 percent of the game's own, which still varies with the distance and with what the mesh asks for. At 100, the default, no shader is touched. `outlines = on` in `[hide]` goes first, whatever the width is.
+
+The push along the normal is multiplied in the vertex shader, for the position of this frame and the one of the frame before alike, so a moving character leaves no trail. Where the push is not found, the outline keeps the game's width. A change is in effect with the next frame after [`settings`](control.md#settings), and a slider can send one for every step. In the log: `Outlines: a vertex shader draws them at 150% now`. `features` in the reply to `status` has `outline_width`. Wide outlines show where a mesh is open or has split normals, as the shell comes apart there.
 
 ## Light on characters
 

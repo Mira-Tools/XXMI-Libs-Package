@@ -1,6 +1,7 @@
 // What the [hide] options leave out, and that nothing else changes with it.
 #include "scene.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -267,9 +268,10 @@ struct Box {
 
 } // namespace
 
-SCENE_CASE(hide_outlines)
+// Draws boxes with their outline, before and after a change of the settings.
+static void draw_outlines(Game &game, const std::string &settings, const std::function<void(const std::function<std::array<unsigned, 3>(const Box&, bool)>&, bool)> &look)
 {
-	game.start("", "[hide]\noutlines = on\n");
+	game.start("", settings);
 	ComPtr<ID3DBlob> code;
 	auto shell = game.vertex_shader(OUTLINE_VERTEX_SHADER, &code);
 	// The same shell for something without bones, by the types of its input, is not a character's:
@@ -362,26 +364,56 @@ SCENE_CASE(hide_outlines)
 			context->RSGetState(&state_after);
 			check(after.Get() == shell_shader && state_after == (reversed ? front_faces : back_faces), "the game's state is back after the draw");
 
-			struct { unsigned ring = 0, inside = 0, body = 0; } seen;
+			std::array<unsigned, 3> seen = {}; // the outline beside the body, over the body, and the body
 			auto both = game.read(targets[0].Get(), 4);
 			for (size_t i = 0; i < both.size(); i += 4) {
 				const bool red = both[i] > 128, was_body = alone[i + 2] > 128;
-				seen.ring += red && !was_body;
-				seen.inside += red && was_body;
-				seen.body += was_body;
+				seen[0] += red && !was_body;
+				seen[1] += red && was_body;
+				seen[2] += was_body;
 			}
 			return seen;
 		};
-
-		const Box closed(0), open(reversed ? 1 : -1);
-		const auto a = draw(closed, shell.Get()), b = draw(open, shell.Get()), c = draw(closed, rigid.Get());
-		printf("  %s: closed %u of %u pixels outside the mesh and %u on it, open %u and %u, without bones %u outside\n", reversed ? "greater" : "less", a.ring, a.body, a.inside, b.ring, b.inside, c.ring);
-		check(!a.ring && !a.inside, "a closed mesh shows nothing of its outline");
-		// What the camera sees through the missing face is now the back of the others, which the body's draw culls:
-		check(b.ring > 500, "an open mesh still has its inside");
-		check(c.ring > 500, "what has no bones keeps its outline");
+		look([&](const Box &box, bool skinned) { return draw(box, skinned ? shell.Get() : rigid.Get()); }, reversed);
 	}
+}
+
+SCENE_CASE(hide_outlines)
+{
+	draw_outlines(game, "[hide]\noutlines = on\n[outlines]\nwidth = 300\n", [&](const auto &draw, bool reversed) {
+		const auto a = draw(Box(0), true), b = draw(Box(reversed ? 1 : -1), true), c = draw(Box(0), false);
+		printf("  %s: closed %u of %u pixels outside the mesh and %u on it, open %u and %u, without bones %u outside\n", reversed ? "greater" : "less", a[0], a[2], a[1], b[0], b[1], c[0]);
+		check(!a[0] && !a[1], "a closed mesh shows nothing of its outline");
+		// What the camera sees through the missing face is now the back of the others, which the body's draw culls:
+		check(b[0] > 500, "an open mesh still has its inside");
+		check(c[0] > 500, "what has no bones keeps its outline");
+	});
 	check(game.log().find("lays them on the mesh now") != std::string::npos, "the log tells");
+}
+
+// The same outline at other widths, each set while the game runs.
+SCENE_CASE(outline_width)
+{
+	draw_outlines(game, "[outlines]\nwidth = 50\n", [&](const auto &draw, bool reversed) {
+		const Box closed(0);
+		const unsigned rigid = draw(closed, false)[0];
+		auto at = [&](const std::string &settings) {
+			const std::string reply = game.change_settings(settings);
+			check(reply.find("\"ok\":true") != std::string::npos && reply.find("\"failed\":[]") != std::string::npos && reply.find("\"reload\":false") != std::string::npos, "read again: %s", reply.c_str());
+			check(draw(closed, false)[0] == rigid, "what has no bones keeps its outline");
+			return draw(closed, true)[0];
+		};
+		const unsigned half = at("[outlines]\nwidth = 50.0\n"), full = at("[outlines]\nwidth = 100\n"), twice = at("[outlines]\nwidth = 200\n"), none = at("[hide]\noutlines = on\n");
+		const unsigned back = at("[outlines]\nwidth = 50\n");
+		printf("  %s: %u pixels at half the width, %u at the game's, %u at twice that, %u hidden\n", reversed ? "greater" : "less", half, full, twice, none);
+		check(full == rigid, "at 100 it is the game's own, %u and %u", full, rigid);
+		check(half > full * 4 / 10 && half < full * 6 / 10 && back == half, "half the width is half the outline");
+		// The faces of the box have normals of their own, so a wider shell leaves gaps at its edges:
+		check(twice > full * 17 / 10 && twice < full * 21 / 10, "twice the width is nearly twice the outline, %u and %u", twice, full);
+		check(!none, "hiding goes first");
+	});
+	const std::string log = game.log();
+	check(log.find("draws them at 50% now") != std::string::npos && log.find("draws them at 200% now") != std::string::npos, "the log tells");
 }
 
 SCENE_CASE(light_characters)

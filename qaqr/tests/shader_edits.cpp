@@ -53,6 +53,13 @@ static Dxbc load(const ComPtr<ID3DBlob> &code)
 	return shader;
 }
 
+static Dxbc load_bytes(const std::vector<uint8_t> &code)
+{
+	Dxbc shader;
+	check(shader.Load(code.data(), code.size()), "a changed shader can be read");
+	return shader;
+}
+
 static std::string disassemble(const std::vector<uint8_t> &code)
 {
 	ComPtr<ID3DBlob> text;
@@ -259,12 +266,17 @@ Out main(In i)
 	float3 world = mul(float4(local, 1), local_to_world).xyz;
 	float3 previous_world = mul(float4(previous_local, 1), previous_local_to_world).xyz;
 	float width = settings.x * i.color.a * clamp(length(world - camera.xyz) * settings.y, settings.z, settings.w);
-#ifdef FLAT
-	width = 0;
+#ifdef SCALE
+	width *= SCALE;
 #endif
 	#ifdef TWO_STEPS
 	world += normal * width * 0.5;
 	world += normal * width * 0.5;
+	#elif defined(ADDED)
+	// An addition of its own, and with the push in front:
+	precise float3 push = normal * width;
+	precise float3 pushed = -push.zxy * -1 + world.zxy;
+	world = pushed.yzx;
 	#else
 	world += normal * width;
 	#endif
@@ -361,27 +373,48 @@ static void test_outline()
 	check(!outline("o.o2.y = 0;"), "a constant more");
 	check(!IsOutlinePixelShader(load(compile("float4 main(float4 p : SV_Position) : SV_Target { return 0; }", "ps_5_0"))), "one target");
 
-	const std::string flat = std::string("#define FLAT\n") + OUTLINE_VERTEX_SHADER;
-	for (std::string kind : {"", "#define TWO_STEPS\n"}) {
-		ComPtr<ID3DBlob> code = compile(kind + OUTLINE_VERTEX_SHADER, "vs_5_0"), flat_code = compile(flat, "vs_5_0");
+	// What is asked for is what the same source gives with its width multiplied, in this frame and in the one before:
+	const auto scaled_source = [](float width) { return "#define SCALE " + std::to_string(width) + "\n" + OUTLINE_VERTEX_SHADER; };
+	for (std::string kind : {"", "#define TWO_STEPS\n", "#define ADDED\n"}) {
+		ComPtr<ID3DBlob> code = compile(kind + OUTLINE_VERTEX_SHADER, "vs_5_0");
 		const Dxbc shader = load(code);
 		check(IsSkinnedVertexShader(shader), "a skinned vertex shader");
-		std::string why;
-		const std::vector<uint8_t> changed = FlattenOutline(shader, &why);
-		check(!changed.empty(), "the push is found: " + why);
-		if (changed.empty())
-			continue;
-
-		const auto before = run_vertex_shader(code->GetBufferPointer(), code->GetBufferSize()), after = run_vertex_shader(changed.data(), changed.size());
-		const auto wanted = run_vertex_shader(flat_code->GetBufferPointer(), flat_code->GetBufferSize());
-		check(!after.empty(), "the runtime accepts it");
-		check(!before.empty() && largest_difference(before, wanted) > 0.01f, "the outline is off the mesh as the game draws it");
-		check(largest_difference(after, wanted) < 1e-5f, "the changed one is on the mesh, off by " + std::to_string(largest_difference(after, wanted)));
+		const auto before = run_vertex_shader(code->GetBufferPointer(), code->GetBufferSize());
+		for (float width : {0.0f, 0.25f, 0.6f, 1.0f, 1.5f, 3.0f}) {
+			const std::string name = kind + std::to_string(width) + ": ";
+			ComPtr<ID3DBlob> wanted_code = compile(scaled_source(width), "vs_5_0");
+			std::string why;
+			const std::vector<uint8_t> changed = ScaleOutline(shader, width, &why);
+			check(!changed.empty(), name + "the push is found: " + why);
+			if (changed.empty())
+				continue;
+			const auto after = run_vertex_shader(changed.data(), changed.size());
+			const auto wanted = run_vertex_shader(wanted_code->GetBufferPointer(), wanted_code->GetBufferSize());
+			check(!after.empty(), name + "the runtime accepts it");
+			check(!before.empty() && (largest_difference(before, wanted) > 0.01f || width == 1), name + "the game draws it at another width");
+			check(largest_difference(after, wanted) < 1e-5f, name + "off by " + std::to_string(largest_difference(after, wanted)));
+			check(load_bytes(changed).Temps() == shader.Temps() + (width ? 1 : 0), name + "one register more at most");
+		}
 	}
 
 	std::string why;
-	check(FlattenOutline(load(compile(flat, "vs_5_0")), &why).empty() && !why.empty(), "nothing to leave out");
-	check(FlattenOutline(load(compile("float4 main(float4 p : ATTRIBUTE0) : SV_Position { return p; }", "vs_5_0")), &why).empty(), "no normal");
+	for (float width : {0.0f, 2.0f}) {
+		why.clear();
+		check(ScaleOutline(load(compile(scaled_source(0), "vs_5_0")), width, &why).empty() && !why.empty(), "nothing to change");
+		check(ScaleOutline(load(compile("float4 main(float4 p : ATTRIBUTE0) : SV_Position { return p; }", "vs_5_0")), width, &why).empty(), "no normal");
+	}
+	// What is pushed along is itself moved by the normal. Scaling both would be too much:
+	const char NESTED[] = R"(
+cbuffer B : register(b0) { float4 v[4]; }
+float4 main(float4 p : ATTRIBUTE0, float4 n : ATTRIBUTE2, out float4 previous : VELOCITY_PREV_POS) : SV_Position
+{
+	precise float3 inner = p.yzx * v[2].xyz + n.xyz;
+	precise float3 outer = p.xyz + inner * v[1].xyz;
+	previous = float4(inner, 1);
+	return float4(outer, 1);
+}
+)";
+	check(ScaleOutline(load(compile(NESTED, "vs_5_0")), 2, &why).empty() && why.find("twice") != std::string::npos, "a push within a push: " + why);
 }
 
 // -------------------------------------------------------- Lamps --------------------------------------------------------
@@ -568,7 +601,8 @@ static void test_containers()
 			IsTextShader(broken);
 			IsOutlinePixelShader(broken);
 			FindLamp(broken);
-			FlattenOutline(broken, &why);
+			ScaleOutline(broken, 0, &why);
+			ScaleOutline(broken, 1.5f, &why);
 		}
 	}
 }

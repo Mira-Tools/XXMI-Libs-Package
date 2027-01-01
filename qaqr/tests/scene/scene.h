@@ -47,6 +47,8 @@ struct Game {
 	void present();
 	// Presents until the runtime has read its whole config:
 	void warm_up(const std::function<void()> &draw_frame = {});
+	// Another mira-display.ini while the game runs, read again as the control pipe's `settings` does. The reply:
+	std::string change_settings(const std::string &settings);
 
 	ComPtr<ID3D11Buffer> buffer(UINT bytes, UINT bind, const void *data = nullptr, bool dynamic = false);
 	void fill(ID3D11Buffer *buffer, const void *data, UINT bytes);

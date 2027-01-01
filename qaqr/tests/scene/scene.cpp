@@ -5,6 +5,8 @@
 #include <fstream>
 #include <iterator>
 #include <nmmintrin.h>
+#include <atomic>
+#include <thread>
 
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "dxguid.lib")
@@ -169,6 +171,31 @@ void Game::warm_up(const std::function<void()> &draw_frame)
 			draw_frame();
 		present();
 	}
+}
+
+std::string Game::change_settings(const std::string &settings)
+{
+	write_file(folder / "mira-display.ini", settings);
+	std::atomic<bool> done = false;
+	std::string reply = "no pipe";
+	std::thread tool([&] {
+		const std::wstring name = L"\\\\.\\pipe\\XXMI.Control." + std::to_wstring(GetCurrentProcessId());
+		HANDLE pipe = INVALID_HANDLE_VALUE;
+		for (int tries = 0; tries < 500 && pipe == INVALID_HANDLE_VALUE; tries++, Sleep(5))
+			pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+		DWORD mode = PIPE_READMODE_MESSAGE, bytes = 0;
+		const char request[] = "xxmi/1 scene settings display";
+		if (SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr) && WriteFile(pipe, request, sizeof(request) - 1, &bytes, nullptr)) {
+			reply.assign(65536, '\0');
+			reply.resize(ReadFile(pipe, reply.data(), (DWORD)reply.size(), &bytes, nullptr) ? bytes : 0);
+		}
+		CloseHandle(pipe);
+		done = true;
+	});
+	while (!done)
+		present();
+	tool.join();
+	return reply;
 }
 
 ComPtr<ID3D11Buffer> Game::buffer(UINT bytes, UINT bind, const void *data, bool dynamic)

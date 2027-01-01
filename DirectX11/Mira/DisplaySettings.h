@@ -26,6 +26,9 @@ struct DisplaySettings {
 	bool hud = false;     // hidden from the start
 	std::string hud_key;  // empty: no key
 
+	// [outlines]
+	float outline_width = 100; // percent of the game's own, which 100 leaves as it is; hide.outlines goes first
+
 	// [light]
 	bool character_lights = false;
 	float character_brightness = 1.0f;
