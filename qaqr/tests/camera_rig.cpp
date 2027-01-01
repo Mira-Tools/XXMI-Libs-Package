@@ -74,6 +74,7 @@ struct Stage {
 		edges.pathPlay&=!previous.pathPlay;
 		edges.pathClear&=!previous.pathClear;
 		edges.shot&=!previous.shot;
+		edges.around&=!previous.around;
 		previous=b;
 		Rig::Scene scene{from_unreal(game),outside?&*outside:nullptr,subjectKnown?&subject:nullptr,dt};
 		return last=rig.step(scene,b,edges);
@@ -366,6 +367,52 @@ static void circling() {
 	CHECK(approx(u.last.position.y-from.position.y,1.4,3e-2) && dot(rotate(u.last.rotation,{0,0,1}),way*(1/length(way)))>.9999f);
 }
 
+static void around_and_by_hand() {
+	// Four presses lead once around the point four metres ahead of the game's camera, and stop at each quarter.
+	Stage t("toggle=f7\nturn_with_game=off\nmax_distance=off\naround=f9\n");
+	t.on();
+	const auto start=t.last;
+	const auto target=start.position+rotate(start.rotation,{0,0,4});
+	Buttons press;
+	press.around=true;
+	for (int quarter=1;quarter<=4;++quarter) {
+		t.step(press);
+		// Pressed again on the way, it does not stop or begin anew.
+		for (int i=0;i<30;++i) t.step();
+		t.step(press);
+		for (int i=0;i<90;++i) t.step();
+		CHECK(!t.rig.playing());
+		const auto to=between(target,t.last.position);
+		const auto from=between(target,start.position);
+		const float turned=std::atan2(to.x,to.z)*180/pi-std::atan2(from.x,from.z)*180/pi;
+		CHECK(std::abs(wrap(turned-90.f*float(quarter)))<.1f && approx(length(to),4,1e-2));
+		const auto ahead=rotate(t.last.rotation,{0,0,1}),wanted=between(t.last.position,target);
+		CHECK(dot(ahead,wanted)/length(wanted)>.99999f);
+	}
+	// By hand: never far off, never still, and never in what the controls work with.
+	Stage h("toggle=f7\nturn_with_game=off\nshake=1\npath=on\n");
+	h.on();
+	const auto still=from_unreal(h.game);
+	float most=0,way=0,least=1e9f;
+	auto before=h.last;
+	for (int i=0;i<60*60;++i) {
+		h.step();
+		const float off=2*std::acos(std::min(std::abs(dot(h.last.rotation,still.rotation)),1.f))*180/pi;
+		const float moved=2*std::acos(std::min(std::abs(dot(h.last.rotation,before.rotation)),1.f))*180/pi;
+		most=std::max(most,off);
+		way=std::max(way,apart(h.last,still));
+		if (i>60) least=std::min(least,std::max(moved,apart(h.last,before)*100));
+		CHECK(moved<.2f);
+		before=h.last;
+	}
+	std::printf("by hand: up to %.2f degrees and %.1f cm\n",most,way*100);
+	CHECK(most>.5f && most<1.2f && way>.005f && way<.03f && least>0);
+	Buttons add;
+	add.pathAdd=true;
+	h.step(add);
+	CHECK(h.rig.keys().size()==1 && apart(h.rig.keys()[0],still)<1e-4f);
+}
+
 static void outside() {
 	Stage t("toggle=f7\nfov=70\nmax_distance=8\n");
 	// Without a free camera, the lens alone.
@@ -408,6 +455,7 @@ int main() {
 	paths();
 	circling();
 	outside();
+	around_and_by_hand();
 	std::printf(failures?"%d failures\n":"camera rig: all passed\n",failures);
 	return failures!=0;
 }

@@ -355,6 +355,7 @@ For the [free camera](camera.md), with the feature `camera`. It needs `mira-came
 | `camera on`, `off`, `hold`, `resume`, `reset` | Switches the free camera, leaves it in place while the character is played, or takes it back to the game's. |
 | `camera path add`, `play`, `clear`, `save`, `load` | What the keys of the camera path do. |
 | `camera shot` | Starts the shot of the settings, or slows it down to a stop. |
+| `camera around` | Takes the camera a quarter of the way around the character. Feature `camera_around`. |
 | `camera pose hold`, `camera pose release` | Keeps the characters on screen [in their pose](camera.md#characters-that-stand-still), or lets them go on. Needs a camera that flies. Feature `freeze_pose`. |
 | `camera fov <degrees> [<offset>]` | Sets the vertical field of view, with `off` the game's own, and degrees added to it, until the settings are read again. |
 

@@ -49,7 +49,7 @@ int key_code(std::string_view name) {
 // hears the same keys. So the defaults stay away from those it uses.
 constexpr const char *defaults[KeyCount]={"numpad8","numpad5","numpad4","numpad6","numpad9","numpad7","numpad1","numpad3",
 	"left","right","up","down","add","subtract","numpad0","decimal","home","","",
-	"insert","end","delete","","","multiply",""};
+	"insert","end","delete","","","multiply","",""};
 
 bool number(std::string_view text,float low,float high,float &out) {
 	float value{};
@@ -86,7 +86,7 @@ constexpr Number numbers[]={
 	{"move_speed",.001f,1000,false,nullptr,&Speeds::move},{"turn_speed",0,720,false,nullptr,&Speeds::turn},
 	{"roll_speed",0,720,false,nullptr,&Speeds::roll},{"wheel_zoom",1,10,false,nullptr,&Speeds::wheel},
 	{"mouse_turn",0,10,false,nullptr,&Speeds::mouse},
-	{"smoothing",0,1,false,&Settings::smoothing},{"fov",10,maxFov,true,&Settings::fov},
+	{"smoothing",0,1,false,&Settings::smoothing},{"shake",0,1,false,&Settings::shake},{"fov",10,maxFov,true,&Settings::fov},
 	{"fov_offset",-90,90,true,&Settings::fovOffset},{"max_distance",.1f,1000,true,&Settings::maxDistance},
 	{"max_turn",1,180,true,&Settings::maxTurn},{"path_segment",minSegment,maxSegment,false,&Settings::pathSegment},
 	{"path_subject_distance",minSubject,maxSubject,false,&Settings::pathSubjectDistance},

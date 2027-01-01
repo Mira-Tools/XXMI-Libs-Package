@@ -40,6 +40,7 @@ down=numpad7
 roll_left=numpad1
 roll_right=numpad3
 freeze_pose=off
+around=off
 turn_left=left
 turn_right=right
 turn_up=up
@@ -49,6 +50,7 @@ zoom_out=subtract
 turn_with_game=on
 follow=off
 smoothing=0
+shake=0
 mouse_invert_y=off
 move_speed=3
 turn_speed=90
@@ -86,6 +88,8 @@ pad_reset=r3
 * `turn_with_game=on` turns the view by as much as the game's camera turns, on the spot. With `take_input=keys` or `off` that is how the mouse and the right stick turn it, with the game's own sensitivity, and what the game draws turns along. `mouse_invert_y` turns the up and down of the mouse over. The turn keys work besides.
 * Movement goes along the view, up and down along the world's vertical. `fast` is four times, `slow` a quarter of `move_speed`, in metres a second.
 * `smoothing`, 0 to 1, lets the picture trail the controls.
+* `shake`, 0 to 1, lets the camera sway a little as if it were held by hand, in flight, at rest, and on a path or a shot. At 1 that is up to two thirds of a degree and one and a half centimetres.
+* `around` names a key that takes the camera a quarter of the way around the character in under two seconds, looking at it. Four presses lead past both sides and the front. What it goes around is the subject of the [shots](#shots).
 * `follow=on` takes the camera along with the character, by the place another module knows or else by the way the game's camera goes.
 * `max_distance` in metres from the game's camera and `max_turn` in degrees from its direction, or `off`. The last quarter of the way slows down, so the view comes to rest at the limit. When the character walks away from a resting camera, the camera is drawn along at the limit. An overlay line says once when the view looks past what the game's camera sees.
 * `no_fade` keeps characters whole when the camera comes close, see [below](#characters-near-the-camera). It works without the free camera and without a `toggle`.

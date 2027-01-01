@@ -58,7 +58,8 @@
     "While the free camera flies, the keys, the mouse and the gamepad are only the camera's: the character stays where it is, any key can be used for flying, the mouse turns the view itself, and no key is left stuck when the game gets its input back (take_input in mira-camera.ini, qaqr/docs/camera.md)",
     "While the free camera flies, the keys, the mouse and the gamepad are only the camera's: the character stays where it is, any key can be used for flying, the mouse turns the view itself, and no key is left stuck when the game gets its input back (take_input in mira-camera.ini, qaqr/docs/camera.md)",
     "With no_fade in mira-camera.ini, characters stay whole when the camera comes close to them, always or only while the free camera flies; what a skill, a dissolve or a fixed opacity hides stays hidden, and a shader that is not understood is left as it is (qaqr/docs/camera.md)",
-    "A key of the free camera (freeze_pose in mira-camera.ini) keeps every character on screen in its pose, face and replaced models included, until it is pressed again, so that a movement can be looked at from all sides; the scene and effects go on (qaqr/docs/camera.md)"
+    "A key of the free camera (freeze_pose in mira-camera.ini) keeps every character on screen in its pose, face and replaced models included, until it is pressed again, so that a movement can be looked at from all sides; the scene and effects go on (qaqr/docs/camera.md)",
+    "The free camera can sway as if it were held by hand (shake), and a key takes it around the character a quarter at a time (around)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

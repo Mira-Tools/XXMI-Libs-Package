@@ -269,6 +269,7 @@ struct Module final : Pilot {
 		b.pathLoad=down(PathLoad);
 		b.shot=down(ShotKey);
 		b.pose=down(FreezePose);
+		b.around=down(Around);
 		return b;
 	}
 
@@ -293,7 +294,7 @@ struct Module final : Pilot {
 		}
 		held=poll();
 		constexpr bool Buttons::*once[]={&Buttons::reset,&Buttons::pathAdd,&Buttons::pathPlay,&Buttons::pathClear,
-			&Buttons::pathSave,&Buttons::pathLoad,&Buttons::shot};
+			&Buttons::pathSave,&Buttons::pathLoad,&Buttons::shot,&Buttons::around};
 		for (const auto m:once) pending.*m|=held.*m && !(last.*m);
 		if (held.pose && !last.pose && rig.driving()) pose(!posing);
 		last=held;
@@ -362,6 +363,7 @@ struct Module final : Pilot {
 		case Action::PathClear: pending.pathClear=true; break;
 		case Action::PathSave: pending.pathSave=true; break;
 		case Action::PathLoad: pending.pathLoad=true; break;
+		case Action::Around: pending.around=true; break;
 		case Action::PoseHold: pose(true); break;
 		case Action::PoseRelease: pose(false); break;
 		default: pending.shot=true;

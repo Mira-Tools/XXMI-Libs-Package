@@ -13,10 +13,10 @@
 namespace Mira::Camera {
 enum Key : unsigned {Forward,Back,Left,Right,Up,Down,RollLeft,RollRight,TurnLeft,TurnRight,TurnUp,TurnDown,
 	ZoomIn,ZoomOut,Fast,Slow,Reset,Hold,Toggle,PathAdd,PathPlay,PathClear,PathSave,PathLoad,ShotKey,
-	FreezePose,KeyCount};
+	FreezePose,Around,KeyCount};
 inline constexpr std::string_view keyNames[KeyCount]={"forward","back","left","right","up","down","roll_left","roll_right",
 	"turn_left","turn_right","turn_up","turn_down","zoom_in","zoom_out","fast","slow","reset","hold","toggle",
-	"path_add","path_play","path_clear","path_save","path_load","shot_key","freeze_pose"};
+	"path_add","path_play","path_clear","path_save","path_load","shot_key","freeze_pose","around"};
 // Bound only with path=on.
 inline constexpr Key pathKeys[]={PathAdd,PathPlay,PathClear,PathSave,PathLoad};
 
@@ -43,6 +43,8 @@ struct Settings {
 	NoFade noFade{};
 	// How far the picture trails the controls, from 0 (not at all) to 1.
 	float smoothing{};
+	// How much a hand seems to hold the camera, from 0 (not at all) to 1.
+	float shake{};
 	// Metres and degrees from the game's camera, 0 without a limit.
 	float maxDistance=8,maxTurn{};
 	bool path{},pathLoop{},pathEase=true;

@@ -197,6 +197,27 @@ struct Smooth {
 	static constexpr float fastest=30,slowest=1.5f;
 };
 
+// What a hand that holds the camera does to it. Each part is a few slow waves
+// that do not meet again for minutes.
+struct Sway {
+	double time{};
+	// amount in 0..1. The picture moves as much through a long lens as through a short one.
+	WorldPose apply(WorldPose p,float dt,float amount) {
+		if (!(amount>0)) return p;
+		time+=std::clamp(dt,0.f,0.1f);
+		const auto wave=[&](double a,double b,double c,double phase) {
+			const double t=2*3.14159265358979323846*time;
+			return float((std::sin(t*a+phase)+.6*std::sin(t*b+2*phase)+.3*std::sin(t*c+3*phase))/1.9);
+		};
+		const float angle=amount*std::min(half_tan(p.fov)/half_tan(60),1.f);
+		const auto by=euler(.7f*angle*wave(.31,.83,1.9,.4),.7f*angle*wave(.27,.71,1.7,1.9),.35f*angle*wave(.19,.53,1.3,3.1));
+		const auto shift=rotate(p.rotation,Vec3{wave(.23,.61,1.1,.9),wave(.29,.77,2.1,2.3),.5f*wave(.17,.43,.9,4.2)})*(.015f*amount);
+		p.position=p.position+shift;
+		p.rotation=normalize(p.rotation*by);
+		return p;
+	}
+};
+
 enum Switch : unsigned {ToggleKey=1,PadToggle=2,HoldKey=4};
 enum Event : unsigned {NoEvent=0,TurnedOn=1,TurnedOff=2,Held=4,Resumed=8};
 

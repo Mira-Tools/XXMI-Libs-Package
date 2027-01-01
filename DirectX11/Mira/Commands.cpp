@@ -61,7 +61,7 @@ std::optional<std::string> camera(const Call &call)
 	using enum Camera::Action;
 	struct Word { std::string_view first, second; Camera::Action action; };
 	static constexpr Word words[] = {
-		{"on", "", On}, {"off", "", Off}, {"hold", "", Hold}, {"resume", "", Resume}, {"reset", "", Reset}, {"shot", "", Shot},
+		{"on", "", On}, {"off", "", Off}, {"hold", "", Hold}, {"resume", "", Resume}, {"reset", "", Reset}, {"shot", "", Shot}, {"around", "", Around},
 		{"path", "add", PathAdd}, {"path", "play", PathPlay}, {"path", "clear", PathClear}, {"path", "save", PathSave}, {"path", "load", PathLoad},
 		{"pose", "hold", PoseHold}, {"pose", "release", PoseRelease},
 	};
@@ -159,6 +159,7 @@ void RegisterCommands()
 		add_feature("camera_input");
 		add_feature("no_fade");
 		add_feature("freeze_pose");
+		add_feature("camera_around");
 		add_command("motion", motion);
 		add_feature("motion");
 		add_command("settings", settings);

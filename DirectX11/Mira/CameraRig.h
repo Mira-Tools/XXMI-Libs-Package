@@ -15,7 +15,7 @@ struct Buttons {
 	Input input;
 	unsigned switches{}; // Switch bits held now
 	bool away{};         // another program has the keyboard
-	bool reset{},pathAdd{},pathPlay{},pathClear{},pathSave{},pathLoad{},shot{},pose{}; // held now
+	bool reset{},pathAdd{},pathPlay{},pathClear{},pathSave{},pathLoad{},shot{},pose{},around{}; // held now
 };
 
 class Rig {
@@ -53,6 +53,7 @@ private:
 	Smooth smooth;
 	Path path;
 	Shot shot;
+	Sway sway;
 	// The controls work in metres from here, so that they stay exact far out.
 	Place origin{};
 	bool starting{};

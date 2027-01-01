@@ -73,7 +73,7 @@ bool HoldsPose();
 
 // What the keys do, for a tool. Needs mira-camera.ini, but no key in it. Done
 // means that it happens with the next frame; the status tells what came of it.
-enum class Action {On,Off,Hold,Resume,Reset,PathAdd,PathPlay,PathClear,PathSave,PathLoad,Shot,PoseHold,PoseRelease};
+enum class Action {On,Off,Hold,Resume,Reset,PathAdd,PathPlay,PathClear,PathSave,PathLoad,Shot,Around,PoseHold,PoseRelease};
 enum class Answer {
 	Done,
 	Disabled, // no settings file, or enabled=off in it

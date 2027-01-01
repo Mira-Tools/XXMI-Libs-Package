@@ -199,6 +199,15 @@ WorldPose Rig::step(const Scene &scene,const Buttons &b,const Buttons &edges) {
 		}
 	}
 
+	if (mode.driving() && edges.around && !(shot.playing && shot.end>0)) {
+		// A quarter of the way around the subject, with the time it takes to gather speed and to lose it.
+		path.stop(free);
+		free=smooth.shown(free);
+		smooth={};
+		shot.start(ShotKind::Orbit,90,float(1+Shot::ramp),free,{});
+		shot.target=subject?*subject+Vec3{0,s.shotHeight,0}:game.position+rotate(game.rotation,{0,0,s.subjectDistance});
+	}
+
 	if (path.playing) {
 		const auto event=path.step(free,dt,s.pathSegment,s.pathLoop,s.pathEase);
 		if (event==Path::OutOfRange) notice=Notice::OutOfRange;
@@ -208,7 +217,7 @@ WorldPose Rig::step(const Scene &scene,const Buttons &b,const Buttons &edges) {
 		// Third-person cameras look at the character from a few metres.
 		const auto at=subject?*subject+Vec3{0,s.shotHeight,0}:game.position+rotate(game.rotation,{0,0,s.subjectDistance});
 		shot.step(free,dt,at,s.follow);
-		if (!shot.playing) notice=Notice::ShotOff;
+		if (!shot.playing && s.shot!=ShotKind::Off) notice=Notice::ShotOff;
 	} else if (mode.driving()) {
 		const auto before=free;
 		auto in=b.input;
@@ -254,6 +263,6 @@ WorldPose Rig::step(const Scene &scene,const Buttons &b,const Buttons &edges) {
 	}
 	lastGame=game.position;
 	lastTurn=turn;
-	return report(out);
+	return sway.apply(report(out),dt,s.shake);
 }
 }

@@ -411,7 +411,7 @@ int operate(const fs::path &root)
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
 	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":10,"));
-	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"outline_width\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\",\"diagnostics\",\"perf\",\"pack\",\"values\"]"));
+	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"outline_width\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"camera_input\",\"no_fade\",\"freeze_pose\",\"camera_around\",\"motion\",\"settings\",\"diagnostics\",\"perf\",\"pack\",\"values\"]"));
 
 	// ---- What is there ----
 	REQUIRE(t.read());
