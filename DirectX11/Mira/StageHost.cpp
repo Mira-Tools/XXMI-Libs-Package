@@ -33,4 +33,5 @@ void Mira::StageTick(HackerDevice *device, HackerContext *context)
 	if (StageOn())
 		GetWindowThreadProcessId(GetForegroundWindow(), &owner);
 	StageFrame(device, context->GetPassThroughOrigContext1(), G->gFrameTime, owner == GetCurrentProcessId());
+	StageLeads(StageOn());
 }

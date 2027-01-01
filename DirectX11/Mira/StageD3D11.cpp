@@ -387,6 +387,12 @@ void StageConstants(UINT start,UINT count,ID3D11Buffer *const *buffers,const UIN
     }
 }
 
+ID3D11Buffer *StageBehind(UINT slot,ID3D11Buffer *bound) {
+    const auto &h=host();
+    const UINT i=slot-firstSlot;
+    return i<2 && h.standing[i] && h.displaced[i]?h.displaced[i].Get():bound;
+}
+
 void StageDraw(ID3D11DeviceContext1 *context,UINT count,UINT first,INT base,const D3D11_INPUT_ELEMENT_DESC *elements,UINT elementCount,uint64_t id) {
     auto &h=host();
     if (h.changed) {

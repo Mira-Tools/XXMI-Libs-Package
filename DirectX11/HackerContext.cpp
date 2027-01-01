@@ -1804,12 +1804,11 @@ STDMETHODIMP_(void) HackerContext::Unmap(THIS_
 	__in  UINT Subresource)
 {
 	// In the reverse order of Map(), as each hands the game memory of its own in place of the one before:
+	if (OnStage(_orig))
+		Mira::StageUnmapping(pResource, Subresource);
 	if (Mira::SkeletonCopies::capturing)
 		Mira::SkeletonCopies::OnUnmap(_orig, pResource, Subresource);
 	Mira::Camera11::BeforeUnmap(pResource, Subresource);
-
-	if (OnStage(_orig))
-		Mira::StageUnmapping(pResource, Subresource);
 
 	TrackAndDivertUnmap(pResource, Subresource);
 	_orig->Unmap(pResource, Subresource);

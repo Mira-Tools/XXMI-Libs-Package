@@ -12,6 +12,7 @@
 #include "../globals.h"
 #include "../HackerContext.h"
 #include "SkeletonMatch.h"
+#include "StageD3D11.h"
 
 namespace Mira::SkeletonCopies {
 
@@ -279,6 +280,12 @@ const Bindings &CurrentBindings(CommandListState *state)
 	for (ID3D11Buffer *buffer : buffers) {
 		if (buffer)
 			buffer->Release(); // still held by the context
+	}
+
+	// A copy is told by the bones the game has for it, also while it dances to others:
+	if (StageOn()) {
+		buffers[1] = StageBehind(3, buffers[1]);
+		buffers[2] = StageBehind(4, buffers[2]);
 	}
 
 	Bindings &b = current_draw.bindings;

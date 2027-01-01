@@ -41,14 +41,14 @@ try {
         Import-Module (Join-Path $taskVisualStudio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
         Enter-VsDevShell -VsInstallPath $taskVisualStudio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
         # Every test is one file that passes when its program ends with 0. A line "// with: ..." near its top names the
-        # sources of the runtime it is compiled with. It gets the path of the runtime just built. Tests do not depend on each other and run side by side.
+        # sources of the runtime it is compiled with. Its program has its name, as the runtime only loads into the ones its settings name. It gets the path of the runtime just built. Tests do not depend on each other and run side by side.
         $taskQueue = [Collections.Generic.Queue[object]]::new()
         foreach ($taskFile in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp') {
             $taskFolder = Join-Path $taskWork ('tests/' + $taskFile.BaseName)
             New-Item -ItemType Directory -Path $taskFolder -Force | Out-Null
             $taskWith = Get-Content -LiteralPath $taskFile.FullName -TotalCount 8 -Encoding UTF8 | Where-Object { $_ -match '^// with: ' } | ForEach-Object { $_.Substring(9).Trim() -split '\s+' }
             $taskInputs = @($taskFile.FullName) + @($taskWith | Where-Object { $_ } | ForEach-Object { Join-Path (Join-Path $taskSource 'DirectX11') $_ }) | ForEach-Object { '"' + $_ + '"' }
-            $taskQueue.Enqueue(@{ Name = $taskFile.BaseName; Folder = $taskFolder; Compile = '/nologo /EHsc /std:c++20 /utf-8 /O2 /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ' + ($taskInputs -join ' ') + ' /Fe:test.exe' })
+            $taskQueue.Enqueue(@{ Name = $taskFile.BaseName; Folder = $taskFolder; Compile = '/nologo /EHsc /std:c++20 /utf-8 /O2 /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ' + ($taskInputs -join ' ') + ' /Fe:' + $taskFile.BaseName + '.exe' })
         }
         $taskSlots = [Math]::Max(2, [Math]::Min(6, [int]([Environment]::ProcessorCount / 4)))
         $taskRunning = @()
@@ -57,7 +57,7 @@ try {
             while ($taskQueue.Count -and $taskRunning.Count -lt $taskSlots) {
                 $taskItem = $taskQueue.Dequeue()
                 # Compiling and running are one unit of work, so a test starts as soon as it is built.
-                $taskCommand = '/d /c "cl.exe ' + $taskItem.Compile + ' && .\test.exe "' + (Join-Path $taskWork 'd3d11.dll') + '""'
+                $taskCommand = '/d /c "cl.exe ' + $taskItem.Compile + ' && .\' + $taskItem.Name + '.exe "' + (Join-Path $taskWork 'd3d11.dll') + '""'
                 $taskItem.Process = Start-Process -FilePath $env:ComSpec -ArgumentList $taskCommand -WorkingDirectory $taskItem.Folder -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $taskItem.Folder 'output.txt') -RedirectStandardError (Join-Path $taskItem.Folder 'errors.txt')
                 # Without this the exit code is lost once the process has ended.
                 $null = $taskItem.Process.Handle

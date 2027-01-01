@@ -335,7 +335,7 @@ int operate(const fs::path &root)
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
 	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":9,"));
-	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\"]"));
+	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\"]"));
 
 	// ---- What is there ----
 	REQUIRE(t.read());
@@ -424,6 +424,7 @@ int operate(const fs::path &root)
 	CHECK(t.value(keys + "held") == 1);
 	// Another module's command, without its settings file:
 	CHECK(has(t.ask("camera"), "\"enabled\":false,\"ready\":false") && refused(t.ask("camera on"), "unsupported") && refused(t.ask("camera path"), "malformed") && refused(t.ask("camera fov x"), "malformed"));
+	CHECK(has(t.ask("motion"), "\"enabled\":false") && has(t.ask("motion status"), "\"phase\":\"idle\"") && refused(t.ask("motion play 0 x"), "malformed"));
 	CHECK(has(t.ask("mods hide"), "\"hidden\":true,\"changed\":true"));
 	wait_frames(3);
 	CHECK(t.value(keys + "held") == 0); // let go although the key is still down
@@ -462,7 +463,10 @@ int operate(const fs::path &root)
 	const double worn = t.value(keys + "coat");
 	CHECK(has(t.list, R"("section":"keycoat","type":"cycle","keys":[])"));
 	tap(VK_F8); // free now that scripts take no keys
-	CHECK(t.value(keys + "coat") == worn && has(t.ask("mods show"), "\"changed\":true") && ok(t.use("key", t.key("keycoat"))) && t.value(keys + "coat") != worn);
+	CHECK(t.value(keys + "coat") == worn);
+	CHECK(has(t.ask("mods show"), "\"changed\":true"));
+	CHECK(ok(t.use("key", t.key("keycoat"))));
+	CHECK(t.value(keys + "coat") != worn);
 	write(root / "mira-options.ini", "[mira]\nmods_key = f8\n");
 	CHECK(ok(t.ask("reload")) && t.read());
 	CHECK(has(t.ask("hotkeys"), "{\"id\":\"framework:mods_key\",\"key\":\"f8\",\"disabledBy\":{\"key\":" + std::to_string(t.key("keycoat")) + "}}"));

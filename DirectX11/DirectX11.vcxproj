@@ -201,11 +201,11 @@
   </ItemGroup>
   <!-- Mira's own modules. Their sources are UTF-8, and names that repeat between them need folders of their own. -->
   <ItemGroup>
-    <ClCompile Include="Mira\StageD3D11.cpp;Mira\StageHost.cpp;Mira\motion\*.cpp;Mira\rig\*.cpp;Mira\stage\*.cpp">
+    <ClCompile Include="Mira\StageCamera.cpp;Mira\StageD3D11.cpp;Mira\StageHost.cpp;Mira\motion\*.cpp;Mira\rig\*.cpp;Mira\stage\*.cpp">
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
     </ClCompile>
-    <ClInclude Include="Mira\StageD3D11.h;Mira\StageHost.h;Mira\motion\*.h;Mira\rig\*.h;Mira\stage\*.h" />
+    <ClInclude Include="Mira\Stage.h;Mira\StageD3D11.h;Mira\StageHost.h;Mira\motion\*.h;Mira\rig\*.h;Mira\stage\*.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d11\d3d11_resource_call_vtable.inl" />

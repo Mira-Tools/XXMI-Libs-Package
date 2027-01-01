@@ -212,6 +212,10 @@ For the [free camera](camera.md), with the feature `camera`. It needs `mira-came
 
 `away` and `turned` are metres and degrees from the game's camera, `fov` is in vertical degrees and `beyond` says that the view looks where the game draws nothing. While `ready` is false, `missing` names what has not been seen so far. `cost` is the time for one View in microseconds.
 
+### motion
+
+Plays [MikuMikuDance motions](motion.md#commands), with the feature `motion`.
+
 ## Errors
 
 | `error` | Meaning |

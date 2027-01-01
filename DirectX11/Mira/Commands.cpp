@@ -2,6 +2,8 @@
 
 #include "Camera.h"
 #include "Control.h"
+#include "Stage.h"
+#include "stage/reply.h"
 
 #include <charconv>
 #include <cmath>
@@ -68,6 +70,15 @@ std::optional<std::string> camera(const Call &call)
 	return error_reply(call.id, Error::Malformed);
 }
 
+std::optional<std::string> motion(const Call &call)
+{
+	const auto reply = StageCommand(call.args);
+	auto text = reply_head(call.id, !reply.error).take(); // an open object
+	if (reply.error)
+		return text + ",\"error\":\"" + reply.error + "\"}";
+	return text + (reply.fields.empty() ? "" : ",") + reply.fields + "}";
+}
+
 }
 
 void RegisterCommands()
@@ -76,6 +87,8 @@ void RegisterCommands()
 	std::call_once(once, [] {
 		add_command("camera", camera);
 		add_feature("camera");
+		add_command("motion", motion);
+		add_feature("motion");
 	});
 }
 

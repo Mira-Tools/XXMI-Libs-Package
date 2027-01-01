@@ -144,40 +144,15 @@ returns the fields of the reply or the name of an error. It is safe from any thr
 `swaps` count what was seen since the start. Without `tables` the game fills its bones in a way the module does not
 see, which the log says after a minute. Errors are `malformed`, `stale`, `not_found`, `range` and `not_ready`.
 
-Connecting it takes a few lines where the control channel is set up:
-
-```cpp
-Mira::Control::add_feature("motion");
-Mira::Control::add_command("motion", [](const Mira::Control::Call &call) -> std::optional<std::string> {
-	const auto reply = Mira::StageCommand(call.args);
-	auto head = Mira::Control::reply_head(call.id, !reply.error).take(); // an open object
-	if (reply.error) return head + ",\"error\":\"" + reply.error + "\"}";
-	return head + (reply.fields.empty() ? "" : ",") + reply.fields + "}";
-});
-```
+`Mira/Commands.cpp` connects it to the [control channel](control.md), where `features` names it `motion`.
 
 ## For a camera
 
 `Mira::Stage()->view()` returns a `mira::stage::View` once a frame: the sample of the camera track, the scale of the
 stage in centimetres per MMD unit, and the place and axes of the stage in the world. `mira::stage::to_world` turns it
-into an eye position, three axes and a vertical field of view. Nothing in this module moves the camera. For
-`Mira/Camera.h` that is a `Source`:
-
-```cpp
-struct MotionCamera final : Mira::Camera::Source {
-	bool Sample(const Mira::Camera::WorldPose &, Mira::Camera::WorldPose &out) override {
-		const auto view = Mira::Stage()->view();
-		if (!view.playing || !view.placed) return false;
-		const auto pose = mira::stage::to_metres(mira::stage::to_world(view));
-		out.position = {pose.position.x, pose.position.y, pose.position.z};
-		out.rotation = {pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w};
-		out.fov = pose.fov;
-		return true;
-	}
-};
-```
-
-`SetSource` takes it from the start and `Sample` says when it leads.
+into an eye position, three axes and a vertical field of view.
+`StageCamera.cpp` hands that to the [free camera](camera.md) as its `Source` while the stage is on. The limits of
+`mira-camera.ini` hold for it as well: 8 metres from the game's camera unless `max_distance` says otherwise.
 
 The view, like the tables, is for the frame that follows the `tick` that made it, so both show the same moment.
 `playing` is true while the camera track should lead, `placed` once the placement of the first dancer was read. A
