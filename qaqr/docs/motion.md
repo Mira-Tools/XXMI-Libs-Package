@@ -297,7 +297,8 @@ This happens once per face and session, a moment after a dance with expressions 
 Send `motion faces` to list the faces on screen with the keys the game uses at that moment and the guesses, and
 `motion face <key> <number> <weight>` to try a number. `motion face off` ends the trials. With
 `motion face accept <key> <expression>` and `reject` a guess is confirmed, however sure it was, or taken out. These
-decisions are kept in `mira-faces.ini` beside the runtime, and `motion face forget <key> [<expression>]` drops them.
+decisions are kept in `mira-faces.ini` beside the runtime, and `motion face forget <key> [<expression>]` drops them. The [control channel](control.md) only
+takes plain letters, so a tool there writes `MMD\faces.ini` and sends `settings stage` instead.
 
 ```json
 "faces":[{"face":"0123456789abcdef","keys":74,"weights":{"12":0.300},
