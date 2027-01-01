@@ -1932,6 +1932,26 @@ bool FuzzyMatchResourceDesc::update_types_matched()
 	return matches_buffer || matches_tex1d || matches_tex2d || matches_tex3d;
 }
 
+void TextureOverrideList::PrepareDrawTests()
+{
+	auto plain = [](const FuzzyMatch &match) {
+		return match.op == FuzzyMatchOp::EQUAL && match.rhs_type1 == FuzzyMatchOperandType::VALUE
+			&& match.mask == 0xffffffff && match.numerator == 1 && match.denominator == 1;
+	};
+
+	tests.clear();
+	tests.reserve(size());
+	for (const TextureOverride &section : *this) {
+		DrawTest test = {};
+
+		if (section.has_draw_context_match && plain(section.match_index_count))
+			test.index_count = section.match_index_count.val, test.index_count_mask = ~0u;
+		if (section.has_draw_context_match && plain(section.match_first_index))
+			test.first_index = section.match_first_index.val, test.first_index_mask = ~0u;
+		tests.push_back(test);
+	}
+}
+
 static bool matches_draw_info(TextureOverride *tex_override, DrawCallInfo *call_info)
 {
 	if (!tex_override->has_draw_context_match) {
@@ -2227,8 +2247,13 @@ template void find_texture_overrides<D3D11_TEXTURE3D_DESC>(uint32_t hash, const 
 void filter_texture_override_candidates(const TextureOverrideCandidates &candidates, TextureOverrideMatches *matches, DrawCallInfo *call_info)
 {
 	// Each pointer once, as a buffer's may be replaced meanwhile:
-	if (std::vector<TextureOverride> *hash_matches = candidates.hash_matches) {
-		for (TextureOverride &to : *hash_matches) {
+	if (TextureOverrideList *hash_matches = candidates.hash_matches) {
+		const TextureOverrideList::DrawTest *tests = call_info ? hash_matches->DrawTests() : nullptr;
+
+		for (size_t i = 0; i < hash_matches->size(); i++) {
+			if (tests && tests[i].Rejects(*call_info))
+				continue;
+			TextureOverride &to = (*hash_matches)[i];
 			if (matches_draw_info(&to, call_info))
 				matches->push_back(&to);
 		}

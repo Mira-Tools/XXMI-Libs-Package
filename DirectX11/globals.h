@@ -368,7 +368,30 @@ typedef std::unordered_map<ID3D11Resource *, ResourceHandleInfo, AddressHash> Re
 // We can't use a std::set to enforce this ordering, as that makes the
 // TextureOverrides const, but there are a few places we modify it. Instead, we
 // will sort it in the ini parser when we create the list.
-typedef std::vector<struct TextureOverride> TextureOverrideList;
+class TextureOverrideList : public std::vector<struct TextureOverride> {
+public:
+	// What decides about nearly every section for a mesh, side by side: a
+	// character has one for each of its parts under the same hash, and every
+	// part that is drawn goes through all of them. Nothing else of a section
+	// that is not for the draw has to be looked at then.
+	struct DrawTest {
+		uint32_t index_count, index_count_mask;
+		uint32_t first_index, first_index_mask;
+
+		bool Rejects(const DrawCallInfo &call) const
+		{
+			return ((call.IndexCount ^ index_count) & index_count_mask) | ((call.FirstIndex ^ first_index) & first_index_mask);
+		}
+	};
+
+	// Once the list is complete and in order:
+	void PrepareDrawTests();
+	// Null if the list was changed since.
+	const DrawTest* DrawTests() const { return tests.size() == size() ? tests.data() : nullptr; }
+
+private:
+	std::vector<DrawTest> tests;
+};
 typedef std::unordered_map<uint32_t, TextureOverrideList> TextureOverrideMap;
 
 // We use this when collecting resource info for ShaderUsage.txt to take a

@@ -3936,6 +3936,7 @@ static void ParseTextureOverrideSections()
 		// sort, but given this cost is only paid on launch and config
 		// reload I'd rather keep the sorting down here at the end:
 		std::sort(tolkv.second.begin(), tolkv.second.end(), TextureOverrideLess);
+		tolkv.second.PrepareDrawTests();
 
 		// We cannot register the non-fuzzy TextureOverride command
 		// lists automatically when parsing them like we do for other

@@ -397,6 +397,7 @@ private:
 };
 
 struct TextureOverride;
+class TextureOverrideList;
 
 // TextureOverride lookup memoised per resource. The resource description
 // never changes, so only the per-draw context filter such as
@@ -406,7 +407,7 @@ struct TextureOverride;
 // remapped are sections of another hash, see Mira/Match.h.
 struct TextureOverrideCandidates
 {
-	std::vector<TextureOverride>* hash_matches = nullptr;
+	TextureOverrideList* hash_matches = nullptr;
 	const std::vector<TextureOverride*>* remapped = nullptr;
 	std::vector<TextureOverride*> fuzzy_matches;
 };
