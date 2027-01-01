@@ -71,7 +71,7 @@ While a Mod rehearses, its commands stand in the same places inside of one that 
 
 The places are around a draw, a dispatch, an upload, a new resource and the work of a frame (`Perf::Timer`), and around every command list (`Perf::Turn`). Objects that end with their scope cost a function something even when they do nothing, so what runs for every draw, upload and command list has them in a function of its own, entered only while measuring (`Perf::Timed`), or a `Perf::Clock` that is stopped by hand. A thread always runs the commands of one script for one Mod. When either changes, the time since the last change goes to who had the turn until then, so nothing is counted twice and the sum is right. A section that the game's draws run, such as `[TextureOverride]`, has a turn for its own Mod, even when another Mod's command looked it up. Everything else works for the Mod that called it. Commands know their script from the line they were parsed from (`CommandListCommand::script`), as the lines of all scripts share one `[Present]`.
 
-Each thread has counters that only it writes. The thread that presents adds them up four times a second and never resets them, so no thread has to wait and nothing is lost between two readings. They are read with the processor's own clock, which takes 10 ns or less; a draw that a Mod replaces has about ten of these.
+Each thread has counters that only it writes. The thread that presents adds them up four times a second and never resets them, so no thread has to wait and nothing is lost between two readings. They are read with the processor's own clock. In the bench below, an ordinary draw takes 0.15 µs longer while this goes on and one that a Mod replaces 0.5 µs, which is a third of a millisecond for the 2000 draws of a frame, and about half of that is in the numbers.
 
 ## Measuring
 
@@ -82,6 +82,7 @@ build.cmd                                                       bench.exe and ge
 gen.exe runs\small <WWMI Core directory> mods=40 chars=40       scripts of our own, in the shape of the public templates
 gen.exe runs\check <WWMI Core directory> mods=8 chars=4 vis=2 comps=4 semantics=1 log=1 extra=3 never=5 vs=6 ps=5 bgvb=10 outfits=2
 run.ps1 -Fixture small -Dll new -Mode frame                     time per draw call, dispatch, map and frame
+run.ps1 -Fixture small -Dll new -Mode frame -Options perf=1     the same while the runtime measures itself for a tool
 run.ps1 -Fixture small -Dll new -Mode frame -Options "sample=1 section=chars"    where it goes, by function
 run.ps1 -Fixture small -Dll new -Mode load -Options "reloads=20 census=20"       load, reload, memory
 run.ps1 -Fixture small -Dll new -Mode load -Options "reloads=8 leaks=1"          what one reload leaves behind in any module, by caller

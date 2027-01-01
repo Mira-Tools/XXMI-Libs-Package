@@ -899,6 +899,19 @@ static void PrintStat(const char *name, const std::vector<double> &v, double per
 	printf("%-26s median %9.4f %s  p10 %9.4f  p90 %9.4f\n", name, Median(v) * per, unit, Quantile(v, .1) * per, Quantile(v, .9) * per);
 }
 
+static HANDLE OpenControlPipe()
+{
+	HANDLE pipe = INVALID_HANDLE_VALUE;
+	const std::wstring name = L"\\\\.\\pipe\\XXMI.Control." + std::to_wstring(GetCurrentProcessId());
+	for (int i = 0; i < 100 && pipe == INVALID_HANDLE_VALUE; i++) {
+		pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+		if (pipe == INVALID_HANDLE_VALUE) Sleep(20);
+	}
+	DWORD message = PIPE_READMODE_MESSAGE;
+	SetNamedPipeHandleState(pipe, &message, nullptr, nullptr);
+	return pipe;
+}
+
 static void RunFrames(Game &g)
 {
 	const int frames = opt("frames", 300), warm = opt("warm", 60);
@@ -909,6 +922,20 @@ static void RunFrames(Game &g)
 	bool sample = opt("sample", 0) != 0;
 	std::string section = opts("section", "all");
 	auto want = [&](const char *s) { return section == "all" || section == s; };
+	// With perf=1 a tool asks for `perf` all the time, so the runtime measures itself:
+	std::atomic<bool> quit{ false };
+	std::string measured;
+	std::thread tool;
+	if (opt("perf", 0)) tool = std::thread([&] {
+		HANDLE pipe = OpenControlPipe();
+		std::string buffer(1 << 20, 0);
+		for (; !quit; Sleep(100)) {
+			DWORD n = 0;
+			WriteFile(pipe, "xxmi/1 a perf", 13, &n, nullptr);
+			if (ReadFile(pipe, buffer.data(), (DWORD)buffer.size(), &n, nullptr)) measured.assign(buffer.data(), n);
+		}
+		CloseHandle(pipe);
+	});
 	if (sample) sampler.Start();
 	int keys = 0;
 	for (int f = 0; f < warm + frames; f++) {
@@ -937,6 +964,12 @@ static void RunFrames(Game &g)
 		if (!timed) continue;
 		tb.push_back(Ms(t1 - t0)); tc.push_back(Ms(t2 - t1)); td.push_back(Ms(t3 - t2)); tm.push_back(Ms(t4 - t3)); tp.push_back(Ms(t6 - t5));
 	}
+	quit = true;
+	while (tool.joinable()) {
+		if (WaitForSingleObject(tool.native_handle(), 0) == WAIT_OBJECT_0) tool.join();
+		else g.Present(); // it may wait for an answer
+	}
+	if (size_t at = measured.find("\"mods\":{\"ms\""); at != measured.npos) printf("measured by the runtime: %s\n", measured.substr(at, measured.find("\"packs\"") - at).c_str());
 	int char_draws = passes * g.scene.vis * g.scene.comps;
 	PrintStat("background, per draw", tb, 1e3 / std::max(bg, 1), "us");
 	PrintStat("characters, per draw", tc, 1e3 / std::max(char_draws, 1), "us");
@@ -1059,15 +1092,8 @@ static void RunControl(Game &g)
 	no_draws = no_present = true;
 	for (int i = 0; i < 10; i++) g.Present();
 
-	HANDLE pipe = INVALID_HANDLE_VALUE;
-	const std::wstring name = L"\\\\.\\pipe\\XXMI.Control." + std::to_wstring(GetCurrentProcessId());
-	for (int i = 0; i < 100 && pipe == INVALID_HANDLE_VALUE; i++) {
-		pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-		if (pipe == INVALID_HANDLE_VALUE) Sleep(20);
-	}
+	HANDLE pipe = OpenControlPipe();
 	if (pipe == INVALID_HANDLE_VALUE) { printf("no control pipe\n"); return; }
-	DWORD message = PIPE_READMODE_MESSAGE;
-	SetNamedPipeHandleState(pipe, &message, nullptr, nullptr);
 
 	std::atomic<int> state{ 0 }; // 1: a request is on its way, 2: answered
 	std::atomic<bool> quit{ false };
