@@ -1,5 +1,5 @@
-// A Mod's texture without mips through the whole runtime and the graphics card: it goes down a level on screen when the
-// card is short. What the game draws with it tells.
+// A Mod's texture without mips through the whole runtime and the graphics card: it gets them with mips=on, and goes down a
+// level on screen when the card is short. What the game draws with it tells.
 #include "scene.h"
 
 #include <cmath>
@@ -109,6 +109,24 @@ struct Drawing {
 };
 
 } // namespace
+
+SCENE_CASE(memory_chain)
+{
+	Drawing drawing(game, 2048, "[VideoMemory]\nmips = on\n");
+	game.warm_up([&] { drawing.draw(); });
+	Seen seen = drawing.look(2048);
+	check(seen.width == 2048 && seen.first < 0.002, "the Mod's texture is there as it is: width %.0f, off by %.4f", seen.width, seen.first);
+	const double before = seen.last;
+	int frames = 0;
+	for (; frames < 3000 && seen.last > 0.01; frames++) {
+		game.present();
+		Sleep(5);
+		seen = drawing.look(2048);
+		check(seen.width == 2048 && seen.first < 0.002, "its first level stays: width %.0f, off by %.4f", seen.width, seen.first);
+	}
+	printf("  the last level was off by %.3f, and by %.4f after %d frames\n", before, seen.last, frames);
+	check(before > 0.02 && seen.last < 0.01, "it has a last level, which is the average of all of it");
+}
 
 SCENE_CASE(memory_short)
 {

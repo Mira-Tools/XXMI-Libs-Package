@@ -55,6 +55,7 @@ constexpr double kMinDecibels = 30;
 // The texels a frame reads for that, about 0.1 ms of a fast card and 2 ms of a
 // slow one. New textures wait for the old ones to go beyond this many bytes:
 constexpr uint64_t kMakeTexels = 4 << 20, kMakeBytes = 64 * kMiB;
+constexpr size_t kMaxChains = 32;
 
 constexpr GUID kOriginalGuid = { 0x5f0c3a1e, 0x7d42, 0x4b9a, { 0x8e, 0x31, 0x6c, 0x2f, 0x90, 0x4d, 0xa7, 0x15 } };
 constexpr GUID kCountedGuid = { 0x5f0c3a1f, 0x7d42, 0x4b9a, { 0x8e, 0x31, 0x6c, 0x2f, 0x90, 0x4d, 0xa7, 0x15 } };
@@ -63,8 +64,8 @@ struct Counters {
 	std::atomic<uint64_t> texture_bytes{ 0 }, buffer_bytes{ 0 }, budget{ 0 }, used{ 0 };
 	std::atomic<unsigned> textures{ 0 }, smaller{ 0 }, out{ 0 };
 	std::atomic<unsigned> reduced{ 0 }, released{ 0 }, restored{ 0 }, loaded_later{ 0 };
-	std::atomic<unsigned> shrunk{ 0 }, refused{ 0 };
-	std::atomic<uint64_t> shrunk_bytes{ 0 };
+	std::atomic<unsigned> shrunk{ 0 }, chained{ 0 }, refused{ 0 };
+	std::atomic<uint64_t> shrunk_bytes{ 0 }, chained_bytes{ 0 };
 	std::atomic<float> longest_restore_ms{ 0 }, longest_background_ms{ 0 };
 } counters;
 
@@ -408,6 +409,7 @@ struct Settings {
 	// In MiB, 0 for what Windows allows:
 	unsigned card_limit = 0;
 	UINT max_size = 0;
+	bool mips = false;
 	bool background_load = false;
 	bool log = true;
 };
@@ -416,7 +418,7 @@ struct Reading {
 	uint64_t budget = 0, used = 0;
 };
 
-enum class StepKind { Limit, Reduce, Release, ReduceShown };
+enum class StepKind { Limit, Reduce, Release, ReduceShown, Chain, Unchain };
 
 struct Step {
 	std::weak_ptr<FileTexture> texture;
@@ -429,7 +431,7 @@ struct Step {
 // are there the texture stays what it is:
 struct Making {
 	std::weak_ptr<FileTexture> texture;
-	StepKind kind; // Reduce or ReduceShown
+	StepKind kind; // Reduce, ReduceShown or Chain
 	uint64_t unused = 0; // As of a step
 	// Of the texture with them, and what it takes less than the one before:
 	uint64_t bytes = 0, frees = 0;
@@ -488,7 +490,7 @@ struct State {
 	uint64_t in_flight = 0;
 
 	uint64_t next_log = 0;
-	unsigned logged[5] = {};
+	unsigned logged[6] = {};
 };
 
 // Never destroyed: textures are released, and the thread may still run, while
@@ -554,7 +556,7 @@ public:
 	UINT Floor() const { return whole || !deepest || !s.settings.max_size ? 0 : LevelWithin(width, height, mips, s.settings.max_size); }
 
 	// Keeps `behind`, the one thing Use() looks at, in step with the rest:
-	void Refresh() { behind = !lost && (!current || level > Floor()); }
+	void Refresh() { behind = !lost && (!current || level > Floor() || (made && whole)); }
 
 	// Takes over the reference, and hands the resource to everything that
 	// holds the previous one:
@@ -668,6 +670,7 @@ public:
 	void CatchUp(TextureUse use);
 	bool CreateView();
 	bool Reduce(ID3D11DeviceContext *context, UINT to);
+	bool Unchain(ID3D11DeviceContext *context);
 	bool Evict(ID3D11DeviceContext *context);
 	bool Unchanged() const;
 	void PinFull();
@@ -986,6 +989,12 @@ bool FileTexture::Load(UINT to)
 	Result result;
 
 	QueryPerformanceCounter(&start);
+	if (current && made && !level) {
+		// All of it is there, with more than there should be:
+		ComPtr<ID3D11DeviceContext> context;
+		device->GetImmediateContext(&context);
+		return Unchain(context.Get());
+	}
 	if (parked) {
 		D3D11_TEXTURE2D_DESC desc;
 		ComPtr<ID3D11DeviceContext> context;
@@ -1117,6 +1126,26 @@ bool FileTexture::Reduce(ID3D11DeviceContext *context, UINT to)
 	return true;
 }
 
+// Leaves only what is in the file:
+bool FileTexture::Unchain(ID3D11DeviceContext *context)
+{
+	ID3D11Texture2D *plain;
+	D3D11_TEXTURE2D_DESC desc;
+
+	static_cast<ID3D11Texture2D*>(current)->GetDesc(&desc);
+	desc.MipLevels = mips;
+	if (FAILED(device->CreateTexture2D(&desc, nullptr, &plain)))
+		return false;
+	{
+		Unpredicated copies(context);
+		for (UINT mip = 0; mip < mips; mip++)
+			context->CopySubresourceRegion(plain, mip, 0, 0, 0, current, mip, nullptr);
+	}
+	Mark(plain);
+	SetCurrent(plain, 0);
+	return true;
+}
+
 bool FileTexture::Evict(ID3D11DeviceContext *context)
 {
 	if (!Unchanged()) {
@@ -1127,6 +1156,7 @@ bool FileTexture::Evict(ID3D11DeviceContext *context)
 				|| std::min(system.ullAvailPhys, system.ullAvailPageFile) < 2048 * kMiB + BytesAt(0))
 			return false;
 		static_cast<ID3D11Texture2D*>(current)->GetDesc(&desc);
+		desc.MipLevels = mips;
 		desc.Usage = D3D11_USAGE_STAGING;
 		desc.BindFlags = 0;
 		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -1134,7 +1164,10 @@ bool FileTexture::Evict(ID3D11DeviceContext *context)
 		if (FAILED(device->CreateTexture2D(&desc, nullptr, &parked)))
 			return false;
 		Unpredicated copies(context);
-		context->CopyResource(parked.Get(), current);
+		if (made)
+			context->CopySubresourceRegion(parked.Get(), 0, 0, 0, 0, current, 0, nullptr);
+		else
+			context->CopyResource(parked.Get(), current);
 	}
 	SetCurrent(nullptr, 0);
 	counters.released++;
@@ -1351,6 +1384,12 @@ void Take(ID3D11DeviceContext *context)
 			if (texture->level < floor)
 				texture->Reduce(context, floor);
 			break;
+		case StepKind::Unchain:
+			if (texture->made && !texture->level && !s.settings.mips)
+				texture->Unchain(context);
+			break;
+		case StepKind::Chain:
+			break; // Never a step
 		case StepKind::Reduce:
 			if (!texture->whole && texture->level < texture->deepest)
 				freed = Lower(context, *texture, std::min(std::max(texture->level, floor) + 2, texture->deepest), step);
@@ -1380,20 +1419,47 @@ void Take(ID3D11DeviceContext *context)
 	}
 }
 
+// Textures in use that have no smaller levels get them, if mips=on and as far
+// as there is room. Those that wait to come back to full size go first:
+void FindChains()
+{
+	if (s.tight || !s.wanted.empty())
+		return;
+	for (FileTexture *texture : s.all) {
+		if (s.making.size() >= kMaxChains)
+			break;
+		// Only what has been bound to a pixel shader of the game has a view:
+		if (!texture->Unmade() || !Idle(texture, 0) || texture->whole || !texture->view || texture->last_use + kSettleMs < s.now
+				|| (s.known && s.memory.used + s.in_flight + texture->Bytes(0, true) > s.low))
+			continue;
+		texture->making = true;
+		s.making.push_back({ texture->weak_from_this(), StepKind::Chain, 0, texture->Bytes(0, true) });
+	}
+}
+
 // Whether what is being made would still be put in place:
 bool Needed(const Making &making, const FileTexture *texture)
 {
 	if (!texture || !texture->current || !texture->Unmade() || texture->whole || texture->pinned || texture->loading
 			|| (making.job.from && making.job.from.Get() != texture->current))
 		return false;
-	return making.kind == StepKind::ReduceShown ? s.tight : texture->last_use + making.unused <= s.now;
+	switch (making.kind) {
+	case StepKind::Chain:
+		return s.settings.mips && !s.tight;
+	case StepKind::ReduceShown:
+		return s.tight;
+	default:
+		return texture->last_use + making.unused <= s.now;
+	}
 }
 
-// Asks for the texture that the levels go into:
+// Asks for the texture that the levels go into. False if there is no room:
 bool Begin(ID3D11DeviceContext *context, Making &making, FileTexture &texture)
 {
 	Job job;
 
+	if (making.kind == StepKind::Chain && s.known && s.memory.used + s.in_flight + making.bytes > s.low)
+		return false;
 	if (!SameDevice(texture.current, context))
 		return false;
 	making.job.from = static_cast<ID3D11Texture2D*>(texture.current);
@@ -1423,7 +1489,8 @@ void Start(Result &result, FileTexture &texture)
 		making.started = true;
 		texture.Mark(making.job.to.Get());
 		s.memory.used += making.bytes;
-		s.going += making.bytes;
+		if (making.kind != StepKind::Chain)
+			s.going += making.bytes;
 		return;
 	}
 }
@@ -1440,9 +1507,14 @@ void Place(Making &making, FileTexture &texture)
 	s.altered = true;
 	texture.SetCurrent(making.job.to.Detach(), making.job.level, true);
 	s.memory.used -= std::min(s.memory.used, before);
-	counters.reduced++;
-	counters.shrunk++;
-	counters.shrunk_bytes += making.frees;
+	if (making.kind == StepKind::Chain) {
+		counters.chained++;
+		counters.chained_bytes += making.bytes - before;
+	} else {
+		counters.reduced++;
+		counters.shrunk++;
+		counters.shrunk_bytes += making.frees;
+	}
 }
 
 // Takes one off the list, whether it was put in place or not:
@@ -1454,6 +1526,8 @@ void Finished(Making &making, FileTexture *texture, bool placed)
 		texture->making = false;
 	if (!placed)
 		s.memory.used -= std::min(s.memory.used, new_bytes);
+	if (making.kind == StepKind::Chain)
+		return;
 	s.going -= making.frees + new_bytes;
 	if (!placed && s.expected)
 		s.expected += making.frees;
@@ -1587,7 +1661,7 @@ void TakeResults()
 
 void Report()
 {
-	const unsigned now[5] = { counters.reduced, counters.released, counters.restored, counters.loaded_later, counters.shrunk };
+	const unsigned now[6] = { counters.reduced, counters.released, counters.restored, counters.loaded_later, counters.shrunk, counters.chained };
 	char made[160] = "";
 
 	s.next_log = s.now + kLogMs;
@@ -1595,9 +1669,9 @@ void Report()
 		s.mips.Rest();
 	if (!s.settings.log || !memcmp(now, s.logged, sizeof(now)))
 		return;
-	if (counters.shrunk + counters.refused)
-		snprintf(made, sizeof(made), "; made on the card since the start: %u smaller (%.0f MiB less), %u not good enough",
-				now[4], (double)counters.shrunk_bytes / kMiB, counters.refused.load());
+	if (counters.shrunk + counters.chained + counters.refused)
+		snprintf(made, sizeof(made), "; made on the card since the start: %u smaller (%.0f MiB less), %u mip chains (%.0f MiB more), %u not good enough",
+				now[4], (double)counters.shrunk_bytes / kMiB, now[5], (double)counters.chained_bytes / kMiB, counters.refused.load());
 	LogInfo("Mod video memory: textures %.0f MiB (%u, %u smaller, %u out), buffers %.0f MiB, card %.0f of %.0f MiB%s; "
 			"since the last line %u reduced, %u released, %u restored, %u loaded behind; longest restore %.1f ms, behind %.1f ms%s\n",
 			(double)counters.texture_bytes / kMiB, counters.textures.load(), counters.smaller.load(), counters.out.load(),
@@ -1645,6 +1719,8 @@ Settings ReadSettings(const std::wstring &path)
 			settings.card_limit = number;
 		else if (!_stricmp(key.c_str(), "texture_max_size"))
 			settings.max_size = number == 1024 || number == 2048 || number == 4096 ? number : 0;
+		else if (!_stricmp(key.c_str(), "mips"))
+			settings.mips = on;
 		else if (!_stricmp(key.c_str(), "background_load"))
 			settings.background_load = on;
 		else if (!_stricmp(key.c_str(), "log"))
@@ -1691,13 +1767,15 @@ void Configure()
 {
 	SettingsFiles::Begin("video");
 	s.settings = ReadSettings(s.path);
-	LogInfo("Mod video memory: budget=%s game_share=%u card_limit=%u texture_max_size=%u background_load=%s\n",
+	LogInfo("Mod video memory: budget=%s game_share=%u card_limit=%u texture_max_size=%u mips=%s background_load=%s\n",
 			s.settings.budget ? "on" : "off", s.settings.game_share, s.settings.card_limit, s.settings.max_size,
-			s.settings.background_load ? "on" : "off");
+			s.settings.mips ? "on" : "off", s.settings.background_load ? "on" : "off");
 	for (FileTexture *texture : s.all) {
 		texture->Refresh();
 		if (texture->level < texture->Floor())
 			s.steps.push_back({ texture->weak_from_this(), StepKind::Limit });
+		if (texture->made && !texture->level && !s.settings.mips)
+			s.steps.push_back({ texture->weak_from_this(), StepKind::Unchain });
 	}
 }
 
@@ -1712,6 +1790,8 @@ void Tick(ID3D11DeviceContext *context)
 		ComPtr<ID3D11Device> device;
 		context->GetDevice(&device);
 		Sample(device.Get());
+		if (s.settings.mips)
+			FindChains();
 	}
 	if (!s.wanted.empty())
 		Raise();
@@ -1737,8 +1817,10 @@ TextureStats GetStats()
 	stats.restored = counters.restored;
 	stats.loaded_later = counters.loaded_later;
 	stats.shrunk = counters.shrunk;
+	stats.chained = counters.chained;
 	stats.refused = counters.refused;
 	stats.shrunk_bytes = counters.shrunk_bytes;
+	stats.chained_bytes = counters.chained_bytes;
 	stats.longest_restore_ms = counters.longest_restore_ms;
 	stats.longest_background_ms = counters.longest_background_ms;
 	stats.budget = counters.budget;

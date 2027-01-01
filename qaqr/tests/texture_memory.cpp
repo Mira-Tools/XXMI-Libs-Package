@@ -1110,8 +1110,184 @@ static void LeavesWhatItWouldSpoil()
 	printf("PASS what would come out badly is left alone\n");
 }
 
+static void CompletesChains()
+{
+	const Plain cloth(pictures::Kind::Cloth, DXGI_FORMAT_BC7_UNORM_SRGB, 1024, 2048), relief(pictures::Kind::Normal, DXGI_FORMAT_BC5_UNORM, 1024, 1024, 5);
+	const std::vector<uint8_t> complete = Dds(DXGI_FORMAT_BC7_UNORM, 1024, 1024, 11), small_one = Dds(pictures::Make(pictures::Kind::Cloth, 128, 128), DXGI_FORMAT_BC7_UNORM);
+
+	// Without being asked to, nothing of the kind:
+	{
+		Section section(Write(L"chain/a.dds", cloth.file));
+		const ID3D11Resource *const original = section.resource;
+		Frames(200, 50, [&] { section.Use(TextureUse::Material); });
+		CHECK(section.resource == original && s.making.empty());
+	}
+	Drop();
+
+	Configure("mips=on");
+	CHECK(s.settings.mips);
+	{
+		Section section(Write(L"chain/a.dds", cloth.file)), normal(Write(L"chain/b.dds", relief.file)), other(Write(L"chain/c.dds", complete)),
+				least(Write(L"chain/d.dds", small_one)), read(Write(L"chain/e.dds", cloth.file)), unused(Write(L"chain/f.dds", relief.file));
+		ID3D11Resource *const original = section.resource, *const there = other.resource, *const tiny = least.resource;
+		CHECK(read.managed.get() == section.managed.get() && unused.managed.get() == normal.managed.get()); // Identical files
+		Section alone(Write(L"chain/g.dds", Dds(pictures::Make(pictures::Kind::Cloth, 512, 512, 3), DXGI_FORMAT_BC7_UNORM)));
+		ID3D11Resource *const never = alone.resource;
+		auto use = [&] { section.Use(TextureUse::Material); normal.Use(TextureUse::Material); other.Use(TextureUse::Material); least.Use(TextureUse::Material); };
+		const unsigned chained = counters.chained;
+		const uint64_t before = counters.texture_bytes;
+
+		use();
+		CHECK(section.resource == original);
+		Frames(60, 50, use);
+		ComPtr<ID3D11ShaderResourceView> view;
+		ComPtr<ID3D11Resource> now = section.Use(TextureUse::Material, &view);
+		D3D11_SHADER_RESOURCE_VIEW_DESC desc;
+		view->GetDesc(&desc);
+		CHECK(now.Get() != original && Desc(now.Get()).MipLevels == 12 && desc.Texture2D.MipLevels == 12);
+		CHECK(counters.chained == chained + 2 && !section.managed.get()->level && counters.smaller == 0);
+		const double close = cloth.Closeness(now.Get(), 0), slopes = relief.Closeness(normal.resource, 0);
+		printf("  chains below %.1f and %.1f dB, %.1f MiB more for %.1f\n", close, slopes,
+				counters.chained_bytes / (double)kMiB, before / (double)kMiB);
+		CHECK(close > kMinDecibels && slopes > kMinDecibels);
+		CHECK(SaysItIs(now.Get(), 1024, 2048, 1) && SaysItIs(normal.resource, 1024, 1024, 1));
+		CHECK(other.resource == there && least.resource == tiny && alone.resource == never);
+		context->Flush();
+		now.Reset();
+		view.Reset();
+		CHECK(counters.texture_bytes > before && counters.texture_bytes < before * 3 / 2);
+
+		// Bound where it may be read by position, it is the file again:
+		now = read.Use(TextureUse::View);
+		CHECK(Desc(now.Get()).MipLevels == 1 && Same(now.Get(), cloth.file, 0) && section.resource == now.Get());
+		Frames(60, 50, use);
+		CHECK(section.resource == now.Get()); // And stays so
+
+		// Short of memory it goes down by what is there:
+		Settle(use);
+		const unsigned shrunk = counters.shrunk;
+		Frames(6, 1000);
+		test_budget = counters.texture_bytes / 2;
+		Frames(3, 250);
+		CHECK(alone.managed.get()->level == 2 && counters.shrunk == shrunk + 1);
+		CHECK(normal.managed.get()->level == 2 && relief.Closeness(normal.resource, 2) > kMinDecibels);
+		Relax();
+		Settle(use);
+		Frames(60, 50, use);
+		CHECK(!normal.managed.get()->level && normal.managed.get()->made && relief.Closeness(normal.resource, 0) > kMinDecibels);
+
+		// Turned off while it is there:
+		Configure(nullptr);
+		Frames(4, 50, use);
+		CHECK(!normal.managed.get()->made && Desc(normal.resource).MipLevels == 1 && Same(normal.resource, relief.file, 0));
+		alone.Use(TextureUse::Full);
+		context->Flush();
+		CHECK(counters.texture_bytes == before);
+	}
+	Drop();
+
+	// Not while there is no room for it, and not for long once the room is gone:
+	Configure("mips=on");
+	{
+		Section section(Write(L"chain/a.dds", cloth.file));
+		auto use = [&] { section.Use(TextureUse::Material); };
+		const ID3D11Resource *const original = section.resource;
+		test_budget = 64 * kMiB;
+		test_game = test_budget / 100 * 91;
+		Frames(100, 50, use);
+		CHECK(!s.tight && section.resource == original && counters.texture_bytes == section.managed.get()->Bytes(0, false));
+		test_game = 0;
+		Frames(100, 50, use);
+		CHECK(section.managed.get()->made);
+
+		// Its file changes, and it goes out to system memory without them:
+		Write(L"chain/a.dds", small_one);
+		Squeeze();
+		CHECK(!section.resource && section.managed.get()->parked);
+		Relax();
+		const ComPtr<ID3D11Resource> back = section.Use(TextureUse::Material);
+		CHECK(Desc(back.Get()).MipLevels == 1 && Same(back.Get(), cloth.file, 0));
+	}
+	Drop();
+	printf("PASS mips=on completes the chain of what the game samples, the first level as it is\n");
+}
+
+// Whatever happens to a texture while its levels are being made:
+static void IsInterrupted()
+{
+	const std::vector<uint8_t> file = Dds(pictures::Make(pictures::Kind::Cloth, 256, 256), DXGI_FORMAT_BC7_UNORM_SRGB, 4096, 2048, 1);
+	const std::wstring path = Write(L"cut/a.dds", file);
+	for (int how = 0; how < 7; how++) {
+		Configure("mips=on");
+		{
+			auto section = std::make_unique<Section>(path);
+			auto use = [&] { if (section) section->Use(TextureUse::Material); };
+			const unsigned chained = counters.chained;
+			for (int i = 0; i < 100 && (s.making.empty() || !s.making[0].started); i++)
+				Frames(1, 50, use);
+			CHECK(s.making.size() == 1 && !s.making[0].job.done && counters.chained == chained);
+			ID3D11Resource *const original = section->resource;
+			switch (how) {
+			case 0: // Used by position
+				CHECK(section->Use(TextureUse::View).Get() == original);
+				break;
+			case 1: // Copied into
+				Textures::Pin(section->managed);
+				break;
+			case 2: // Dropped by a reload
+				section.reset();
+				RetainSharedFileResources({});
+				RetainSharedFileResources({});
+				break;
+			case 3: // Not wanted any more
+				Configure(nullptr);
+				break;
+			case 4: // No room any more
+				test_budget = 1ull << 30;
+				test_game = test_budget;
+				s.next_sample = 0;
+				break;
+			case 5: // Given another resource by something else
+				section->managed.get()->Load(0);
+				CHECK(section->resource != original);
+				break;
+			case 6: { // The game has another device by now
+				const ComPtr<ID3D11Device> first = device;
+				const ComPtr<ID3D11DeviceContext> first_context = context;
+				CHECK(SUCCEEDED(CreateDevice(D3D_DRIVER_TYPE_WARP)));
+				s.mips.Prepare(device.Get(), DXGI_FORMAT_BC7_UNORM);
+				device = first;
+				context = first_context;
+				break;
+			}
+			}
+			if (section && how < 5)
+				CHECK(section->resource == original);
+			Frames(1, 50, use);
+			if (how == 6) { // Its shader is compiled again
+				while (!s.making.empty())
+					Frames(1, 50, use);
+				CHECK(s.mips.Prepare(device.Get(), DXGI_FORMAT_BC7_UNORM_SRGB) == TextureMips::Answer::There);
+			}
+			CHECK(s.making.empty() || how == 5);
+			Frames(8, 50);
+			if (section && how != 4) {
+				if (how == 5)
+					Frames(100, 50, use);
+				CHECK(counters.chained == chained + (how == 5));
+				CHECK(Same(section->Use(TextureUse::Full).Get(), file, 0));
+			}
+			context->Flush();
+			if (!section)
+				CHECK(!counters.texture_bytes);
+		}
+		Drop();
+	}
+	printf("PASS a texture can be used, dropped or taken back while its levels are made\n");
+}
+
 // Many of them at random, with the card coming and going:
-static void MadeLevelsHoldUpUnderChurn()
+static void MadeLevelsHoldUpUnderChurn(bool chains)
 {
 	constexpr int count = 24, kinds = 6;
 	std::vector<Plain> plains;
@@ -1130,8 +1306,10 @@ static void MadeLevelsHoldUpUnderChurn()
 		pictures::Put(block, 7, 7, i);
 		sections.push_back(std::make_unique<Section>(Write(L"made/" + std::to_wstring(i) + L".dds", file)));
 	}
+	if (chains)
+		Configure("mips=on");
 	const uint64_t all = counters.texture_bytes;
-	const unsigned shrunk = counters.shrunk;
+	const unsigned shrunk = counters.shrunk, chained = counters.chained;
 	unsigned checked = 0;
 	for (int frame = 0; frame < 4000; frame++) {
 		if (frame % 300 == 0)
@@ -1152,6 +1330,7 @@ static void MadeLevelsHoldUpUnderChurn()
 		}
 		Frames(1, 50);
 	}
+	Configure(nullptr);
 	Relax();
 	Settle([&] { for (auto &section : sections) section->Use(TextureUse::Material); });
 	for (int i = 0; i < count; i++) {
@@ -1161,7 +1340,8 @@ static void MadeLevelsHoldUpUnderChurn()
 	CHECK(s.making.empty() && !s.freeing && !s.going && counters.texture_bytes == all && counters.smaller == 0 && counters.out == 0);
 	sections.clear();
 	Drop();
-	printf("PASS churn without mips: %u bindings compared, %u made smaller\n", checked, counters.shrunk - shrunk);
+	printf("PASS churn without mips%s: %u bindings compared, %u made smaller, %u chains\n", chains ? ", mips=on" : "",
+			checked, counters.shrunk - shrunk, counters.chained - chained);
 }
 
 #pragma endregion Made levels
@@ -1187,8 +1367,8 @@ static double PrivateMiB()
 	return process.PrivateUsage / (double)kMiB;
 }
 
-// Forty textures without mips on screen while the card runs short, at the pace
-// of a game:
+// Forty textures without mips on screen while the card runs short, and with
+// mips=on. At the pace of a game, with the real clock:
 static void MeasureMade()
 {
 	constexpr int count = 40;
@@ -1221,13 +1401,23 @@ static void MeasureMade()
 		printf("%s: %u frames, each %.3f ms of the thread that renders, %.2f at most; counted %.0f MiB, card %.0f MiB\n", what, frames,
 				sum / std::max(frames, 1u), longest, counters.texture_bytes / (double)kMiB, (Used() - empty) / (double)kMiB);
 	};
+	auto reached = [&](unsigned number) {
+		return [&, number] {
+			unsigned there = 0;
+			for (auto &section : sections)
+				there += section->managed.get()->made;
+			return there >= number && s.making.empty();
+		};
+	};
 	test_game = 0;
 	run("40 textures of 4096x4096 without mips", [&] { static int frames = 0; return ++frames > 300; });
 	test_budget = counters.texture_bytes / 2;
 	run("Room for half of that", [&] { return counters.texture_bytes < test_budget && s.making.empty(); });
 	test_budget = 1ull << 40;
 	run("Room again", [&] { return !counters.smaller; });
-	printf("%u made smaller, %u not good enough\n", counters.shrunk.load(), counters.refused.load());
+	Configure("mips=on");
+	run("mips=on", reached(count));
+	printf("%u made smaller, %u chains, %u not good enough\n", counters.shrunk.load(), counters.chained.load(), counters.refused.load());
 	sections.clear();
 	Drop();
 }
@@ -1437,7 +1627,10 @@ int main(int argc, char **argv)
 		IgnoresPredication();
 		GoesDownWithoutMips();
 		LeavesWhatItWouldSpoil();
-		MadeLevelsHoldUpUnderChurn();
+		CompletesChains();
+		IsInterrupted();
+		MadeLevelsHoldUpUnderChurn(false);
+		MadeLevelsHoldUpUnderChurn(true);
 	}
 	std::error_code ignored;
 	fs::remove_all(folder, ignored);
