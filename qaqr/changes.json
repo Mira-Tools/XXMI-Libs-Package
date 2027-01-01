@@ -41,7 +41,8 @@
     "Fewer or none of the effects on the player's character and in the scenery, while everything that could tell of an attack, an area or an enemy stays (mira-game.ini, [effects])",
     "The interface hidden or faded piece by piece: map, quests, chat, team, hints, damage numbers or any single control, with menus always shown (mira-game.ini, [hud])",
     "Another language for the voices at once, without the settings of the game and without a restart, out of those that are installed (mira-game.ini, [voice])",
-    "Other parts of the runtime can ask how high the ground is below a point, for feet that stand on it"
+    "Other parts of the runtime can ask how high the ground is below a point, for feet that stand on it",
+    "Characters stay whole when the free camera comes close, where the game fades them with a number of their materials (mira-game.ini, [closeup])"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

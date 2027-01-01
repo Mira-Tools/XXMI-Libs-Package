@@ -1,6 +1,6 @@
 // Effects, the interface, voices, close-ups and the ground of the game layer on a made-up engine, with things of a fight among them that must stay.
 // with: Mira/unreal/Bridge.cpp Mira/unreal/Engine.cpp Mira/unreal/Memory.cpp Mira/ControlProtocol.cpp Mira/game/Look.cpp Mira/game/Held.cpp Mira/game/Find.cpp
-// with: Mira/game/Effects.cpp Mira/game/Hud.cpp Mira/game/Voice.cpp Mira/game/Ground.cpp
+// with: Mira/game/Effects.cpp Mira/game/Hud.cpp Mira/game/Voice.cpp Mira/game/CloseUp.cpp Mira/game/Ground.cpp
 
 #include "fake_scene.h"
 #include "../../DirectX11/Mira/game/Ground.h"
@@ -319,6 +319,54 @@ void Voices()
 	Check(other->At("language").state == State::Unsupported, "a_game_without_the_function");
 }
 
+void CloseUps()
+{
+	FakeScene e;
+	Fight fight(e);
+	uint8_t *const info = e.Struct("ScalarParameterValue", 36, 4, "/Script/Engine");
+	e.Property(info, "ParameterInfo", "StructProperty", 0, 16, e.Struct("MaterialParameterInfo", 16, 4, "/Script/Engine"));
+	e.Property(info, "ParameterValue", "FloatProperty", 16, 4);
+	uint8_t *const instance = e.Class("MaterialInstance"), *const dynamic = e.Class("MaterialInstanceDynamic", instance);
+	e.Property(instance, "Parent", "ObjectProperty", 0x40, 8);
+	e.Property(instance, "ScalarParameterValues", "ArrayProperty", 0x48, 16, e.Field("ScalarParameterValues", "StructProperty", 0, 36, info));
+	std::map<std::string, float> numbers{{"DitherAlpha", 1.f}, {"CameraFadeDistance", 80.f}, {"Roughness", .5f}, {"DitherTexScale", 4.f}};
+	uint8_t *const parent = e.Object("MI_Body", instance), *const own = e.Object("MID_Body", dynamic), *const fixed = e.Object("MI_Face", instance);
+	uint8_t *const list = e.Blob(36 * 4);
+	uint32_t at = 0;
+	for (const auto &[name, value] : numbers) {
+		e.Put(list, at, e.Name(name));
+		e.Put(list, at + 16, value);
+		at += 36;
+	}
+	e.Put(parent, 0x48, list);
+	e.Put(parent, 0x50, 4);
+	e.Put(parent, 0x54, 4);
+	e.Put(own, 0x40, parent);
+	e.Function(instance, "K2_GetScalarParameterValue", {{"ParameterName", "NameProperty", 8}, {"", "FloatProperty", 4, FakeParam::Return}}, [&](FakeCall &c) { c.Set("", numbers.at(e.TextOf(c.Get<UeFName>("ParameterName")))); });
+	e.Function(dynamic, "SetScalarParameterValue", {{"ParameterName", "NameProperty", 8}, {"Value", "FloatProperty", 4}}, [&](FakeCall &c) {
+		Check(c.object == own, "only_its_own_material");
+		numbers.at(e.TextOf(c.Get<UeFName>("ParameterName"))) = c.Get<float>("Value");
+	});
+	e.Function(e.mesh_component_class, "GetNumMaterials", {{"", "IntProperty", 4, FakeParam::Return}}, [](FakeCall &c) { c.Set("", 2); });
+	e.Function(e.mesh_component_class, "GetMaterial", {{"ElementIndex", "IntProperty", 4}, {"", "ObjectProperty", 8, FakeParam::Return}}, [&](FakeCall &c) { c.Set("", c.Get<int>("ElementIndex") ? fixed : own); });
+	static bool away;
+	away = false;
+	camera_is_free = [] { return away; };
+	auto close = MakeCloseUp();
+	e.Apply(*close, {{"fade", "off"}});
+	e.Run(*close, 1500);
+	Check(numbers["DitherAlpha"] == 1 && numbers["CameraFadeDistance"] == 80, "as_long_as_the_game_looks");
+	away = true;
+	e.Run(*close, 300);
+	numbers["DitherAlpha"] = .2f; // the camera came close
+	e.Run(*close, 300);
+	Check(numbers["DitherAlpha"] == 1 && numbers["CameraFadeDistance"] == 0 && numbers["Roughness"] == .5f && numbers["DitherTexScale"] == 4, "as_from_a_distance");
+	Check(close->At("fade").state == State::Held && Has(e.Ask(*close, {}), R"({"name":"DitherAlpha","kind":"amount","usual":1})"), "and_it_says_so", e.Ask(*close, {}));
+	away = false;
+	e.Run(*close, 600);
+	Check(numbers["CameraFadeDistance"] == 80, "given_back");
+	camera_is_free = nullptr;
+}
 
 void Feet()
 {
@@ -374,6 +422,7 @@ int main()
 	Interface();
 	WorldInterface();
 	Voices();
+	CloseUps();
 	Feet();
 	return Finish("game_things");
 }
