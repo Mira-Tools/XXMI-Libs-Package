@@ -174,6 +174,8 @@
     <ClCompile Include="Mira\Camera.cpp" />
     <ClCompile Include="Mira\Camera11.cpp" />
     <ClCompile Include="Mira\CameraFrames.cpp" />
+    <ClCompile Include="Mira\CameraInput.cpp" />
+    <ClCompile Include="Mira\CameraInput11.cpp" />
     <ClCompile Include="Mira\CameraRig.cpp" />
     <ClCompile Include="Mira\CameraSettings.cpp" />
     <ClCompile Include="Mira\CameraView.cpp" />
@@ -335,6 +337,9 @@
     <ClInclude Include="Mira\Camera.h" />
     <ClInclude Include="Mira\Camera11.h" />
     <ClInclude Include="Mira\CameraFrames.h" />
+    <ClInclude Include="Mira\CameraInput.h" />
+    <ClInclude Include="Mira\CameraInput11.h" />
+    <ClInclude Include="Mira\Keys.h" />
     <ClInclude Include="Mira\CameraMath.h" />
     <ClInclude Include="Mira\CameraPad.h" />
     <ClInclude Include="Mira\CameraRig.h" />

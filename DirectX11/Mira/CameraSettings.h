@@ -21,6 +21,8 @@ inline constexpr Key pathKeys[]={PathAdd,PathPlay,PathClear,PathSave,PathLoad};
 
 struct Settings {
 	bool enabled=true;
+	// What the game does without while the free camera flies.
+	Take take=Take::Everything;
 	// Virtual-key code per Key, 0 when unbound.
 	std::array<int,KeyCount> keys{};
 	// The gamepad flies the camera, and its chord switches it.

@@ -8,7 +8,6 @@ What follows from that:
 
 * The game still decides what to draw from its own camera. Things it does not see are missing in the picture. So the view keeps within `max_distance` of the game's camera, 8 metres unless set otherwise, and turns with it (`turn_with_game`). Without a character in the way, a view from the other side shows the character with little behind it.
 * Text and markers that the game places over the world, such as names and damage numbers, stay where the game's camera had them.
-* The game hears the same keys, mouse and gamepad. The runtime has no hook that could take them away. The default keys therefore stay clear of the game's own.
 
 ## Settings
 
@@ -24,6 +23,8 @@ Every other key can be left out. These are the defaults:
 ```ini
 [camera]
 enabled=on
+; while it flies, the game gets no input
+take_input=on
 ; toggle, hold and slow keys
 hold=off
 fast=numpad0
@@ -78,14 +79,34 @@ pad_reset=r3
 `toggle` has no default. Key names are `a` to `z`, `0` to `9`, `f1` to `f24` except `f10`, `numpad0` to `numpad9`, `add`, `subtract`, `multiply`, `divide`, `decimal`, `up`, `down`, `left`, `right`, `prior`, `next`, `home`, `end`, `insert`, `delete`, `space`, `return`, `back`, `tab`, `escape`, `shift`, `control`, `alt` and their left and right forms such as `lshift`, `pause`, `capital`, `numlock`, `scroll`, `oem_1` to `oem_7`, `oem_plus`, `oem_minus`, `oem_comma`, `oem_period` and the mouse buttons. `off` unbinds. Two actions cannot share a key. Mods and the runtime's own hunting mode may use the same keys; both then answer, so choose others if that bothers.
 
 * `toggle` switches the camera on where the picture is, and off again. `hold` leaves it in place while the character is played, and takes it back.
-* `turn_with_game=on` turns the view by as much as the game's camera turns, on the spot. That is how the mouse and the right stick turn it, with the game's own sensitivity, and what the game draws turns along. `mouse_invert_y` turns the up and down of it over. The turn keys work besides.
+* `take_input` says what the game does without while the camera flies, see [below](#the-input). With `on` any key can be used for flying, such as `w`, `a`, `s` and `d`, and the mouse turns the view by `mouse_turn` degrees per count, `wheel_zoom` times nearer with each notch.
+* `turn_with_game=on` turns the view by as much as the game's camera turns, on the spot. With `take_input=keys` or `off` that is how the mouse and the right stick turn it, with the game's own sensitivity, and what the game draws turns along. `mouse_invert_y` turns the up and down of the mouse over. The turn keys work besides.
 * Movement goes along the view, up and down along the world's vertical. `fast` is four times, `slow` a quarter of `move_speed`, in metres a second.
 * `smoothing`, 0 to 1, lets the picture trail the controls.
 * `follow=on` takes the camera along with the character, by the place another module knows or else by the way the game's camera goes.
 * `max_distance` in metres from the game's camera and `max_turn` in degrees from its direction, or `off`. The last quarter of the way slows down, so the view comes to rest at the limit. When the character walks away from a resting camera, the camera is drawn along at the limit. An overlay line says once when the view looks past what the game's camera sees.
 * `fov` is the vertical field of view in degrees, 10 to 150, and `fov_offset` a number of degrees added to it or to the game's own. Both work without the free camera and without a `toggle`.
 
-Switching to another place, a loading screen or a picture without the world switches the camera off.
+Switching to another place, a loading screen or a picture without the world switches the camera off. Another program in front leaves it as it is.
+
+## The input
+
+While the camera flies, the keys, the mouse and the gamepad are only the camera's. The character does not move and the game's own camera does not turn. Resting (`hold`), switching off, or another program in front gives the game its input back at once.
+
+* `take_input=on`, the default: everything.
+* `take_input=keys`: the way of the mouse and the right stick stay the game's. Its camera then turns with them, the view turns along, and the game draws what the view turns to. With `on` the view can turn to where the game draws little. With a gamepad set `pad_turn=off`, or the stick turns the view twice.
+* `take_input=off`: nothing, as in versions before.
+
+No key gets stuck. Keys that the game saw go down are let go of for it when the camera takes over. A key that is still held when the game gets its input back does not count as pressed: the game hears of it the next time it goes down. The same holds for the buttons and the sticks of a gamepad.
+
+What goes on working while the camera flies: its own keys, those of the runtime, of Mods and of a tool beside the game, Alt+F4, and everything Windows handles itself, such as Alt+Tab.
+
+How it is done on Direct3D 11: the functions of user32 and XInput that the game reads its input with (`PeekMessage`, `GetMessage`, `GetAsyncKeyState`, `GetKeyState`, `GetKeyboardState`, `GetRawInputBuffer`, `XInputGetState`) are hooked when the camera starts and released when it is off and all keys are up. Until then, and with `take_input=off`, there is no such hook. Only calls of the game itself are answered differently. On Direct3D 12 the input goes through ReShade, which wwmi-dx12 describes in `qaqr/docs/mira.md`.
+
+Not covered:
+
+* A PlayStation or Switch controller. The game reads those with libraries of its own, and goes on hearing them. Steam Input turns them into an XInput one.
+* The mouse in a game that shows its cursor and reads no raw input: the view turns until the cursor reaches the edge of the screen.
 
 ## Keyframes
 
@@ -133,6 +154,7 @@ With `log_level=info`, `d3d11_log.txt` has these lines:
 * `Camera: the View constants are not complete … missing: …` — the structure differs from what is known. The camera stays off. The names are those of Unreal's `ViewUniformShaderParameters`.
 * `Camera: no View constants so far among … buffers …` — nothing that looks like a camera came by in a minute.
 * `Camera: Views are passed over, first for …` — for a second not one View passed the check; the name is the first field that disagreed. After two seconds the module learns the layout again.
+* `Camera: the input is kept from the game, prepared in 2.1 ms`, and `Camera: the game has the input again; 310 messages, 45 answers about keys and 600 about gamepads were kept from it, 2100 ways of the mouse went to the camera, 2 keys were let go of for it`. If the character moves all the same, these numbers say which way of reading the input was not seen.
 * `Camera: off, by its switch; 5400 Views and 7200 other constants written, 900 Views left alone, 4.1 us each` — a View counts once per copy the game makes. The ones left alone are those of shadows, reflections and character screens.
 
 ## How it works
@@ -161,8 +183,8 @@ Not handled, as far as Unreal 4.26 is known:
 * `Frame(reload, width, height)` once per Present.
 * `SetSource` takes a camera that another module plays. It gives a pose in metres with the axes above, and may tell where the character stands. `from_unreal` and `to_unreal` in `CameraRig.h` change the axes. The free camera goes before the source while it is on, and starts from where it is. The limits apply to both.
 * `Act(action)` does what a key does, and `SetLens(fov, offset)` sets the lens until the settings are read again. Both need `mira-camera.ini`, but no `toggle` in it. They answer whether the camera is disabled, not ready or not on; what they ask for happens with the next frame. `GetStatus()` tells the rest.
-* `WantsInput()` and `AddMouse()` are for a module that can take the input from the game: while the first is true, the second turns and zooms the view by what the mouse did.
+* `Takes()` and `AddMouse()` are for whoever can take the input from the game: while the first asks for it, the second turns and zooms the view by what the mouse did. `CameraInput.h` has the rules about keys that are held, without any hook; `CameraInput11.cpp` is its use on Direct3D 11.
 
 ## Tests
 
-`qaqr/tests/camera_view.cpp` makes up View constants with Unreal's arithmetic, in any order and with noise between, and checks finding, refusing, rewriting and the way from frame to frame. `camera_rig.cpp` checks the controls. `camera_d3d11.cpp` puts the hooks' entry points between a made-up game and the software adapter and reads the graphics memory back.
+`qaqr/tests/camera_view.cpp` makes up View constants with Unreal's arithmetic, in any order and with noise between, and checks finding, refusing, rewriting and the way from frame to frame. `camera_rig.cpp` checks the controls. `camera_input.cpp` checks what a made-up game hears of its keys before, during and after a flight, and `camera_runtime.cpp` the same with messages through the built runtime, and that no function of the system stays changed. `camera_d3d11.cpp` puts the hooks' entry points between a made-up game and the software adapter and reads the graphics memory back.

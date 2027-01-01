@@ -9,6 +9,7 @@
 #include "util.h"
 #include "vkeys.h"
 #include "IniHandler.h"
+#include "Mira/Keys.h"
 
 // Set a function pointer to the xinput get state call. By default, set it to
 // XInputGetState() in whichever xinput we are linked to (xinput9_1_0.dll). If
@@ -145,10 +146,10 @@ static struct {
 	bool Down(int vkey)
 	{
 		if (vkey >= ARRAYSIZE(keys))
-			return GetAsyncKeyState(vkey) < 0;
+			return Mira::KeyDown(vkey);
 
 		if (keys[vkey].frame != frame) {
-			keys[vkey].down = GetAsyncKeyState(vkey) < 0;
+			keys[vkey].down = Mira::KeyDown(vkey);
 			keys[vkey].frame = frame;
 			asked.push_back((unsigned char)vkey);
 		}
@@ -169,7 +170,7 @@ static struct {
 	bool Same() const
 	{
 		for (unsigned char vkey : asked) {
-			if ((GetAsyncKeyState(vkey) < 0) != keys[vkey].down)
+			if (Mira::KeyDown(vkey) != keys[vkey].down)
 				return false;
 		}
 		return true;

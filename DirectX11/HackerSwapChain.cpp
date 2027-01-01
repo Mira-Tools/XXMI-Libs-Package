@@ -18,6 +18,7 @@
 #include "Mira/MediaScript.h"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera.h"
+#include "Mira/CameraInput11.h"
 #include "Mira/Perf.h"
 #include "dll_log.hpp"
 #include "com_ptr.hpp"
@@ -286,6 +287,7 @@ void HackerSwapChain::RunFrameActions()
 	CurrentTransition.UpdateTransitions(mHackerDevice);
 
 	Mira::Camera::Frame(G->gReloadConfigPending, G->mResolutionInfo.width, G->mResolutionInfo.height);
+	Mira::Camera11::Input();
 
 	// The config file is not safe to reload from within the input handler
 	// since it needs to change the key bindings, so it sets this flag

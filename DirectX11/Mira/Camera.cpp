@@ -6,6 +6,7 @@
 #include "Camera.h"
 #include "CameraFrames.h"
 #include "CameraRig.h"
+#include "Keys.h"
 #include "SettingsFiles.h"
 #if __has_include("log.h")
 #include "log.h"
@@ -119,7 +120,9 @@ struct Module final : Pilot {
 	// What Wants reads without the lock.
 	std::atomic<size_t> viewBytes{minView};
 	std::atomic<bool> carrying{};
-	std::atomic<bool> driving{};
+	std::atomic<Take> takes{};
+	std::atomic<bool> flying{};
+	bool focused{};
 	Status status;
 	alignas(16) Row rows[maxRows];
 
@@ -143,13 +146,16 @@ struct Module final : Pilot {
 		// Learning takes a look at every fourth frame only.
 		viewBytes.store(learner.layout()?learner.layout()->rows*16:presents%4?maxBytes+1:minView,std::memory_order_relaxed);
 		carrying.store(carrier.active(),std::memory_order_relaxed);
-		driving.store(rig.driving(),std::memory_order_relaxed);
+		flying.store(rig.on(),std::memory_order_relaxed);
+		takes.store(rig.driving() && focused?settings.take:Take::Nothing,std::memory_order_relaxed);
 		watching.store(now,std::memory_order_relaxed);
 	}
 	// The overlay writes to the log as well.
 	void say(const char *text) {LogOverlay(LOG_INFO,"%s\n",text);}
 	void stop(const char *why) {
 		if (!rig.stop()) return;
+		// The game has its keys back before the next frame.
+		takes.store(Take::Nothing,std::memory_order_relaxed);
 		off(why);
 	}
 	void off(const char *why) {
@@ -222,12 +228,13 @@ struct Module final : Pilot {
 		Buttons b;
 		DWORD owner{};
 		const auto window=GetForegroundWindow();
-		if (!window || !GetWindowThreadProcessId(window,&owner) || owner!=GetCurrentProcessId()) {
+		focused=window && GetWindowThreadProcessId(window,&owner) && owner==GetCurrentProcessId();
+		if (!focused) {
 			pad.first=true;
 			b.away=true;
 			return b;
 		}
-		auto down=[&](Key k) {return settings.keys[k] && GetAsyncKeyState(settings.keys[k])<0;};
+		auto down=[&](Key k) {return settings.keys[k] && KeyDown(settings.keys[k]);};
 		auto axis=[&](Key plus,Key minus) {return float(down(plus))-float(down(minus));};
 		const auto p=pad.update(settings.buttons,settings.padToggle,read_pad());
 		if (down(Toggle)) b.switches|=ToggleKey;
@@ -537,7 +544,7 @@ void SetSource(Source *source) {
 	if (source) started.store(true,std::memory_order_release);
 }
 void AddMouse(float right,float down,float wheel) {
-	if (!WantsInput()) return;
+	if (Takes()==Take::Nothing) return;
 	auto &m=module();
 	std::lock_guard hold(m.lock);
 	m.mouseX+=right;
@@ -558,7 +565,8 @@ Answer SetLens(float fov,float offset) {
 	started.store(m.armed(),std::memory_order_release);
 	return answer;
 }
-bool WantsInput() {return started.load(std::memory_order_acquire) && module().driving.load(std::memory_order_relaxed);}
+Take Takes() {return started.load(std::memory_order_acquire)?module().takes.load(std::memory_order_relaxed):Take::Nothing;}
+bool IsOn() {return started.load(std::memory_order_acquire) && module().flying.load(std::memory_order_relaxed);}
 Status GetStatus() {
 	auto &m=module();
 	std::lock_guard hold(m.lock);
@@ -568,6 +576,7 @@ Status GetStatus() {
 	if (!s.ready) s.missing=m.learner.progress().missing;
 	s.on=m.rig.on();
 	s.held=m.rig.held();
+	s.input=m.takes.load(std::memory_order_relaxed)!=Take::Nothing;
 	s.playing=m.rig.playing();
 	s.outside=m.outside;
 	s.away=m.rig.away;

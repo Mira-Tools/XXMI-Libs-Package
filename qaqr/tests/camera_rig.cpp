@@ -107,9 +107,10 @@ static void parsing() {
 		s.buttons.buttons[Pad::ZoomIn]==Pad::Off && s.lens() && s.free_camera());
 	std::string error;
 	CHECK(parse_settings("\xef\xbb\xbf[camera]\r\ntoggle=f7\r\n",error));
+	CHECK(d.take==Take::Everything && settings("take_input=off\n").take==Take::Nothing && settings("take_input=keys\n").take==Take::Keys);
 	for (const char *bad:{"","[camera\n","[camera]\ntoggle","[camera]\ntoggle=f10","[camera]\ntoggle=nokey","[camera]\nfov=5","[camera]\nfov=nan",
 			"[camera]\nmax_distance=0","[camera]\nspeed=1","[camera]\nforward=a\nback=a","[camera]\nhold=f6\nhold=f7","[camera]\npad_move=right",
-			"[camera]\npad_fast=lb","[camera]\nfollow=yes","[camera]\nshot=dolly","[camera]\npath_target_fov=151","x=1\n[camera]"}) {
+			"[camera]\npad_fast=lb","[camera]\nfollow=yes","[camera]\nshot=dolly","[camera]\npath_target_fov=151","[camera]\ntake_input=mouse","x=1\n[camera]"}) {
 		error.clear();
 		if (parse_settings(bad,error) || error.empty()) {
 			++failures;

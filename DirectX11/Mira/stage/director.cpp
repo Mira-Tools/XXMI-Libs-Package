@@ -1,5 +1,5 @@
 #include "director.h"
-#include <windows.h>
+#include "../Keys.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -682,7 +682,7 @@ void Director::obey() {
 }
 void Director::shortcuts(bool focused,double seconds) {
     unsigned now{};
-    if (focused) for (unsigned k=0;k<KeyCount;++k) if (active.keys[k] && (GetAsyncKeyState(active.keys[k])&0x8000)) now|=1u<<k;
+    if (focused) for (unsigned k=0;k<KeyCount;++k) if (active.keys[k] && Mira::KeyDown(active.keys[k])) now|=1u<<k;
     const unsigned pressed=now&~keys;
     keys=now;
     shift(now,pressed,float(std::min(seconds,.1)));

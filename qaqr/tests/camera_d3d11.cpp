@@ -175,7 +175,7 @@ int main() {
 			same=same && direct && !difference(contents(g.pool,512),g.view.rows);
 			g.present();
 		}
-		CHECK(same && !C::Watching() && !C::WantsInput());
+		CHECK(same && !C::Watching() && C::Takes()==C::Take::Nothing && !C::IsOn());
 
 		settings("[camera]\ntoggle=f7\nmove_speed=3\nturn_with_game=off\n");
 		C::Frame(true,2560,1440);

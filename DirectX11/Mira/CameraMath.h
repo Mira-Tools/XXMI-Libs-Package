@@ -108,6 +108,11 @@ struct Speeds {
 inline constexpr float heldZoomRate=10;
 inline constexpr float fastFactor=4,slowFactor=0.25f;
 
+// What of the keys, the mouse and the gamepad the game does without while the
+// free camera flies. Keys leaves it the way of the mouse and the right stick,
+// so that its own camera turns.
+enum class Take : unsigned char {Nothing,Keys,Everything};
+
 // One frame of input. Axes are -1..1 unless noted.
 struct Input {
 	Vec2 move{};       // x right, y forward: keys and left stick

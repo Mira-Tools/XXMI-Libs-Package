@@ -54,7 +54,8 @@
     "Tools can ask the running game for frame times, hitches, video memory and the processor time of the engine, each Mod and each script, and have the same scene measured with and without the Mods (perf in qaqr/docs/control.md)",
     "Tools can switch single Mods off and on, or one for another, without loading the scripts: nothing stands still, and no frame shows both, neither or old bones (pack in qaqr/docs/control.md, mira-packs.ini)",
     "Tools can read a few variables many times a second and change the log level without a reload (values and diagnostics in qaqr/docs/control.md)",
-    "Key bindings can name controller buttons as PlayStation and Nintendo do, such as ps_cross or ns_zl (qaqr/docs/options.md)"
+    "Key bindings can name controller buttons as PlayStation and Nintendo do, such as ps_cross or ns_zl (qaqr/docs/options.md)",
+    "While the free camera flies, the keys, the mouse and the gamepad are only the camera's: the character stays where it is, any key can be used for flying, the mouse turns the view itself, and no key is left stuck when the game gets its input back (take_input in mira-camera.ini, qaqr/docs/camera.md)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

@@ -36,7 +36,7 @@ std::string camera_status(const Call &call)
 	reply.field("enabled", s.enabled).field("ready", s.ready);
 	if (!s.ready)
 		reply.field("missing", std::string_view(s.missing));
-	reply.field("on", s.on).field("held", s.held).field("playing", s.playing)
+	reply.field("on", s.on).field("held", s.held).field("playing", s.playing).field("input", s.input)
 		.field("away", s.away).field("turned", s.turned).field("fov", s.fov)
 		.field("beyond", s.beyond).field("keyframes", s.keyframes)
 		.key("cost").number(double(s.cost), 1);
@@ -153,6 +153,7 @@ void RegisterCommands()
 	std::call_once(once, [] {
 		add_command("camera", camera);
 		add_feature("camera");
+		add_feature("camera_input");
 		add_command("motion", motion);
 		add_feature("motion");
 		add_command("settings", settings);

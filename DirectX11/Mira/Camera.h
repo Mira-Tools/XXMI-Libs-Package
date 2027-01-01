@@ -48,12 +48,16 @@ protected:
 // The free camera goes before the source while it is on.
 void SetSource(Source *source);
 
-// Movement that another module took from the game: counts of the mouse,
-// right and towards the user positive, and wheel notches away from the user.
+// The free camera flies and wants the keys, the mouse and the gamepad for
+// itself. This module cannot take them from the game: whoever can asks for
+// this once a frame, and gives them back as soon as it is Nothing, which it is
+// while another program has the keyboard. The settings may leave the game some.
+Take Takes();
+// What the mouse did that the game does not get to know: counts, right and
+// towards the user positive, and wheel notches away from the user.
 void AddMouse(float right,float down,float wheel);
-// The free camera flies and would like the keys, the mouse and the gamepad
-// for itself. This module cannot take them from the game.
-bool WantsInput();
+// The free camera is on, if only at rest.
+bool IsOn();
 
 // What the keys do, for a tool. Needs mira-camera.ini, but no key in it. Done
 // means that it happens with the next frame; the status tells what came of it.
@@ -73,6 +77,7 @@ struct Status {
 	bool enabled{};    // the settings allow it
 	bool ready{};      // the View constants are understood
 	bool on{},held{},playing{},outside{};
+	bool input{};      // it asks for the input, see Takes
 	float away{},turned{},fov{}; // metres and degrees from the game's camera; vertical degrees
 	// The view looks where the game's camera does not, so things are missing there.
 	bool beyond{};

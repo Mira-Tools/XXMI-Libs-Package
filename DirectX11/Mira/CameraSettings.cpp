@@ -45,8 +45,8 @@ int key_code(std::string_view name) {
 	for (const auto &k:special) if (k.name==name) return k.code;
 	return 0;
 }
-// The game hears the same keys and gamepad as the camera, so the defaults
-// stay away from those it uses.
+// Where the input cannot be taken from the game, and while the camera rests, it
+// hears the same keys. So the defaults stay away from those it uses.
 constexpr const char *defaults[KeyCount]={"numpad8","numpad5","numpad4","numpad6","numpad9","numpad7","numpad1","numpad3",
 	"left","right","up","down","add","subtract","numpad0","decimal","home","","",
 	"insert","end","delete","","","multiply"};
@@ -77,7 +77,8 @@ bool chord(std::string_view value,Pad::Bindings &bindings) {
 	return plus!=value.npos && choice(value.substr(0,plus),Pad::names,keys[0]) &&
 		choice(value.substr(plus+1),Pad::names,keys[1]) && keys[0] && keys[1] && keys[0]!=keys[1];
 }
-constexpr std::string_view shots[]={"off","orbit","crane","truck"},modes[]={"normal","dolly_zoom"},places[]={"world","view"};
+constexpr std::string_view shots[]={"off","orbit","crane","truck"},modes[]={"normal","dolly_zoom"},places[]={"world","view"},
+	takes[]={"off","keys","on"};
 
 // off means 0.
 struct Number {std::string_view name;float low,high;bool off;float Settings::*field;float Speeds::*speed;};
@@ -152,6 +153,7 @@ std::optional<Settings> parse_settings(std::string_view text,std::string &error)
 			s.pathHere=place==1;
 		}
 		else if (key=="shot") ok=choice(value,shots,s.shot);
+		else if (key=="take_input") ok=choice(value,takes,s.take);
 		else if (key=="pad_chord") ok=chord(value,s.buttons);
 		else if (key=="pad_move") ok=choice(value,Pad::sticks,s.buttons.move);
 		else if (key=="pad_turn") ok=choice(value,Pad::sticks,s.buttons.turn);

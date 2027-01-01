@@ -29,7 +29,7 @@ public:
 	bool on() const {return mode.on;}
 	bool held() const {return mode.held;}
 	bool playing() const {return path.playing || shot.playing;}
-	// The camera wants the keys, the mouse and the gamepad for itself.
+	// It goes by the keys, the mouse and the gamepad.
 	bool driving() const {return mode.driving();}
 	size_t keyframes() const {return path.keys.size();}
 	std::vector<WorldPose> keys() const;
