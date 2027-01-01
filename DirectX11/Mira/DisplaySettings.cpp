@@ -78,6 +78,7 @@ static bool parse_value(const std::string &key, std::string_view value, DisplayS
 	if (key == "textures.import") return s->import = value, true;
 	if (key == "hide.uid") return parse_switch(value, &s->uid);
 	if (key == "hide.outlines") return parse_switch(value, &s->outlines);
+	if (key == "hide.hud") return parse_switch(value, &s->hud);
 	if (key == "hide.hud_key") return parse_key(value, &s->hud_key);
 	if (key == "light.characters") return parse_switch(value, &s->character_lights);
 	if (key == "light.brightness") return parse_number(value, 0.0f, 10.0f, &s->character_brightness);

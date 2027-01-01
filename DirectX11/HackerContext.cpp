@@ -947,6 +947,11 @@ void HackerContext::BeforeDraw(DrawContext &data)
 {
 	draw_number++;
 
+	if (Mira::DrawFilters::active && !Mira::DrawFilters::BeforeDraw(this, &data.replaced)) {
+		data.call_info.skip = true;
+		return;
+	}
+
 	Profiling::State profiling_state;
 
 	if (Profiling::mode == Profiling::Mode::SUMMARY)
@@ -1201,6 +1206,9 @@ void HackerContext::AfterDraw(DrawContext &data)
 	}
 
 	EndSlotCacheScope(this);
+
+	if (data.replaced.pixel_shader)
+		Mira::DrawFilters::AfterDraw(this, &data.replaced);
 
 	if (Profiling::mode == Profiling::Mode::SUMMARY)
 		Profiling::end(&profiling_state, &Profiling::draw_overhead);

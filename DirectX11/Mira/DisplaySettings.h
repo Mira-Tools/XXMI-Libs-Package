@@ -23,6 +23,7 @@ struct DisplaySettings {
 	// [hide]
 	bool uid = false;
 	bool outlines = false;
+	bool hud = false;     // hidden from the start
 	std::string hud_key;  // empty: no key
 
 	// [light]

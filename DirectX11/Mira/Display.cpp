@@ -5,6 +5,7 @@
 
 #include "EngineHooks.h"
 #include "../globals.h"
+#include "DrawFilters.h"
 #include "SkeletonCopies.h"
 
 namespace Mira::Display {
@@ -44,11 +45,13 @@ static void OnConfigLoaded()
 {
 	LoadSettings();
 	SkeletonCopies::OnConfigLoaded(settings.copies);
+	DrawFilters::OnConfigLoaded(settings);
 }
 
 void OnPresent(HackerDevice *device, HackerContext *context, IDXGISwapChain1 *swap_chain)
 {
 	SkeletonCopies::OnPresent(device, context);
+	DrawFilters::OnPresent(swap_chain);
 }
 
 static const bool hooked = [] {

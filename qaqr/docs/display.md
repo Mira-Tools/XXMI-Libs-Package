@@ -9,6 +9,11 @@ These are the defaults:
 ```ini
 [skeleton]
 copies = on
+
+[hide]
+uid = off
+hud = off
+hud_key = off
 ```
 
 ## Copies of a character
@@ -28,6 +33,13 @@ A new copy is drawn with the first copy's bones for one frame, because WWMI draw
 In the log: `Skeleton copies: 12 Mods merge a skeleton` after a load, `two copies of one character, each gets its own merged skeleton` and `one copy left, back to the skeleton of the ini` as it starts and ends. `the objects of this character do not tell its copies apart` means the character draws its parts with an object each. Its copies then share one skeleton until the next reload.
 
 The matching is `skel_copy_match` of [wwmi-dx12](https://github.com/lekarsenten/wwmi-dx12) (GPL-3.0). `qaqr/tests/skeleton_match.cpp` runs it on made-up frames.
+
+## Hiding
+
+* `uid`: the player's number at the bottom right, in the Esc menu, the friends list and cutscenes, and the coordinates and time at the bottom left. The pixel shader of the interface's text is given a few tests in front of its own code. They leave out text of these colours in these places, scaled to the back buffer.
+* `hud`: `on` starts with the whole interface hidden, menus included. `hud_key` switches between hidden and shown, and Escape shows it. The key is a name as in `[Key]` sections, such as `VK_F7`, and needs Shift, Ctrl and Alt to be up unless it says otherwise. A reload returns to `hud`. Hidden are all blended draws into the back buffer, as the finished picture gets there by an opaque one. Mods do not see these draws, so a script that recognises a menu by them finds none. What Mods draw themselves on `[Present]` stays, and so do marks that are part of the scene, such as those over enemies.
+
+Shaders are recognised by what they do rather than by hashes, the first time they are drawn with. In the log: `Hide UID: the interface's text is cut for 3840x2160`. Without such a line the shader was not found: what is known of these shaders comes from their DX12 form. The runtime only keeps the game's shaders while an option here is on, a Mod has a `[ShaderRegex]` section or hunting is enabled. If none was the case, an option switched on by a reload needs a restart of the game.
 
 ## Tests with a graphics card
 

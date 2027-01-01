@@ -188,6 +188,9 @@
     <ClCompile Include="Mira\DisplaySettings.cpp" />
     <ClCompile Include="Mira\SkeletonCopies.cpp" />
     <ClCompile Include="Mira\SkeletonMatch.cpp" />
+    <ClCompile Include="Mira\DrawFilters.cpp" />
+    <ClCompile Include="Mira\Dxbc.cpp" />
+    <ClCompile Include="Mira\UidShader.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d11\d3d11_resource_call_vtable.inl" />
@@ -300,6 +303,10 @@
     <ClInclude Include="Mira\EngineHooks.h" />
     <ClInclude Include="Mira\SkeletonCopies.h" />
     <ClInclude Include="Mira\SkeletonMatch.h" />
+    <ClInclude Include="Mira\DrawFilters.h" />
+    <ClInclude Include="Mira\Dxbc.h" />
+    <ClInclude Include="Mira\DxbcWriter.h" />
+    <ClInclude Include="Mira\UidShader.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="DirectX11.rc" />
