@@ -57,7 +57,7 @@ sound_position = $where, ResourceVoice
 
 `sound_follow` is for sounds that belong to an animation. Run it in every frame with the time of the animation in seconds. It starts the sound, jumps when the time jumps, and lets it fade out within a quarter of a second when the time stands still or the line is no longer run, so an object that is not drawn is not heard. An animation that runs at another speed has to pass that speed, or the sound will be corrected again and again. `offset` is added to the time.
 
-Sections that play something over time by themselves take the keys `sound`, `sound_gain`, `sound_loop` and `sound_offset`, which do the same. Each such section has its own voice.
+[`[NativeAnimation…]` sections](animation.md#tracks-in-a-script) take the keys `sound`, `sound_gain`, `sound_loop` and `sound_offset`, which do the same. Each such section has its own voice.
 
 ### When it is silent
 

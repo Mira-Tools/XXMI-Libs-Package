@@ -68,6 +68,8 @@ finished = $done
 | `active`, `finished` | Outputs, 0 or 1. |
 | `time`, `frame` | Outputs: seconds and frames within this cycle. |
 
+`sound`, `sound_gain`, `sound_loop` and `sound_offset` give a track, with or without a duration, a [sound](media.md#commands) that plays along. It follows the time and speed of the track and falls silent while the track is paused, stopped, finished or not selected and while the Mods are hidden.
+
 The waveforms are `sawtooth` (default, a ramp), `pingpong` (up and down), `sine` (a smooth pulse), `step` (a jump at the midpoint) and `jitter` (a repeatable value in each of 64 intervals).
 
 An explicit stop resets the phase and hands the value back. Playing a stopped or finished track starts it again.

@@ -3,8 +3,8 @@
 #include <memory>
 #include <string>
 
-// What the stage needs of a music player, and all it knows of one. soundtrack.cpp plays through the library's own
-// player; another one only has to replace that file.
+// What the stage needs of a music player, and all it knows of one. soundtrack.cpp plays through Mira/AudioMusic.h;
+// another one only has to replace that file.
 namespace mira::stage {
 class Soundtrack {
 public:

@@ -1,10 +1,11 @@
 #include "soundtrack.h"
-#include "../motion/music.h"
+#include "../AudioMusic.h"
 
 namespace mira::stage {
 namespace {
+// A voice of the mixer that scripts play their sounds with.
 class Player final:public Soundtrack {
-    motion::Music music;
+    Mira::Music music;
 public:
     void play(const std::filesystem::path &file,double from,float volume) override {music.play(file,from,volume);}
     void pause(bool paused) override {music.pause(paused);}

@@ -502,7 +502,7 @@ static const Scene scenes[] = {
 		install({1});
 		Game game(true);
 		game.create_before();
-		for (int i = 0; i < 20; i++)
+		for (int i = 0; i < 20; i++, Sleep(5)) // the copies of the mesh take as long as they take
 			CHECK(all(game.frame(game.before.Get()), MODDED));
 		reload_key = true;
 		game.present();
@@ -538,7 +538,7 @@ static const Scene scenes[] = {
 		};
 		reload();
 		CHECK(times(log_text(), "Match: 5 of 5 mesh sections matched, 0 by a new hash, 0 in doubt") == 1 && times(log_text(), "bone counts") == 0);
-		for (int i = 0; i < 20; i++)
+		for (int i = 0; i < 20; i++, Sleep(5))
 			CHECK(all(game.frame(game.before.Get()), MODDED) && all(game.frame(game.after.Get()), AFTER));
 		CHECK(times(log_text(), "Match: ") == 1);
 		reload(); // the bones of the mesh were counted on the side

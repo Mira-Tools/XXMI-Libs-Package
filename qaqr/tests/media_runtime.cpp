@@ -158,7 +158,7 @@ static bool ReplaceImport(HMODULE module, const char *name, void *with)
 	return false;
 }
 
-// F17 uses the media, F18 moves the clock, F19 plays the sound, F20 stops it, F10 reloads.
+// F17 uses the media, F18 moves the clock, F19 plays the sound, F20 stops it, F21 plays and pauses a track, F10 reloads.
 static void WriteScripts(const fs::path &root, const std::string &exe)
 {
 	Write(root / "d3dx.ini", "[Loader]\ntarget = " + exe + R"(
@@ -180,6 +180,7 @@ global persist $clock = 0
 global $where = -1
 global $followed = -1
 global $own = 0
+global $phase = 0
 [ResourceScreen]
 type = Video
 filename = Screen.mp4
@@ -219,6 +220,12 @@ run = CommandListStop
 sound_play = ResourceVoice, 0.5, 1, 20 + 1
 [CommandListStop]
 sound_stop = ResourceVoice
+[NativeAnimationStep]
+duration = 50
+default_playing = false
+phase = $phase
+sound = ResourceStep
+sound_gain = 0.5
 [ShaderRegexScreen]
 shader_model = ps_5_0
 if $use == 1
@@ -236,6 +243,7 @@ endif
 [ShaderRegexScreen.Pattern]
 ps_5_0
 )");
+	Write(root / "mira-binds.ini", "[BindStep]\nkey = VK_F21\nfile = case.ini\n");
 }
 
 static void Play(const fs::path &root, bool real)
@@ -388,6 +396,13 @@ float4 p(float4 at : SV_Position) : SV_Target {
 	const unsigned kept = Threads();
 	if (real)
 		CHECK(until(40000, [&] { return Threads() + 4 <= kept; }), "%u threads, %u with the device", Threads(), kept);
+
+	// A track of script animation has a voice of its own, which ends with the playback:
+	const unsigned silent = Threads();
+	tap(VK_F21);
+	CHECK(until(5000, [&] { return Threads() > silent; }), "%u threads while the track plays, %u before", Threads(), silent);
+	tap(VK_F21);
+	CHECK(until(16000, [&] { return Threads() <= silent; }), "%u threads after the track, %u before", Threads(), silent);
 	printf("  threads: %u at first, %u after use, %u after reloads, %u in the end\n", threads, resting, kept, Threads());
 }
 
@@ -427,7 +442,7 @@ int wmain(int count, wchar_t **args)
 	std::ifstream in(root / "d3d11_log.txt", std::ios::binary);
 	const std::string log{std::istreambuf_iterator<char>(in), {}};
 	const auto line = log.find("Mira video: ");
-	CHECK(line != log.npos && log.find("Cannot show ") != log.npos);
+	CHECK(line != log.npos && log.find("Cannot show ") != log.npos && log.find("sound needs a resource") == log.npos && log.find("mira-binds.ini: ") == log.npos);
 	if (line != log.npos)
 		printf("  %s\n", log.substr(line, log.find('\n', line) - line).c_str());
 	printf(failures ? "FAILED media_runtime: %d checks, see %s\n" : "PASS media_runtime\n", failures, (root / "d3d11_log.txt").string().c_str());

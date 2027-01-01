@@ -3,6 +3,7 @@
 #include "Commands.h"
 #include "Control.h"
 #include "Host.h"
+#include "MediaScript.h"
 #include "Options.h"
 
 #include "globals.h"
@@ -127,6 +128,7 @@ struct State {
 	size_t moved = 0; // parts already past in Moved()
 	std::vector<std::wstring> silent; // folders in lower case, ending in a backslash
 	std::unique_ptr<Animations> animations = std::make_unique<Animations>(), previous;
+	std::vector<std::pair<size_t, SoundTrack>> sounds; // by the track they belong to
 	std::string mods_key_lost; // the shortcut that has the key instead, or
 	uint32_t mods_key_owner = None; // the script key
 
@@ -618,8 +620,14 @@ void add_section(const AnimationSection &section)
 	std::vector<Animations::Line> lines;
 	IniSectionVector *vector = NULL;
 	GetIniSection(&vector, section.id.c_str());
-	for (const auto &line : *vector)
-		lines.emplace_back(utf8(lower(line.first)), utf8(line.second));
+	bool audible = false;
+	for (const auto &line : *vector) {
+		auto key = lower(line.first);
+		if (!section.curve && key.starts_with(L"sound"))
+			audible = true; // for SoundTrack, which reads them itself
+		else
+			lines.emplace_back(utf8(key), utf8(line.second));
+	}
 
 	const auto resolve = [&](std::string_view name, bool output, std::string &error) -> float * {
 		auto full = wide(name);
@@ -647,6 +655,9 @@ void add_section(const AnimationSection &section)
 		if (name.empty())
 			name = utf8(source.substr(source.find_last_of(L"\\/") + 1));
 		error = s.animations->add_track(utf8(source), name, lines, resolve);
+		SoundTrack sound;
+		if (error.empty() && audible && sound.Parse(section.id.c_str(), space.empty() ? nullptr : &space))
+			s.sounds.emplace_back(s.animations->tracks().size() - 1, std::move(sound));
 	}
 	if (!error.empty())
 		warn(wide(error) + L"\n - [" + section.id + L"]");
@@ -661,6 +672,7 @@ void Loading()
 	s.by_namespace.clear();
 	s.keys.clear();
 	s.sections.clear();
+	s.sounds.clear();
 	s.parts.clear();
 	s.silent.clear();
 	s.paths.clear();
@@ -800,7 +812,8 @@ void Loaded()
 	if (!s.options.reload_key.empty())
 		register_key(L"reload_key", s.options.reload_key, std::make_shared<ReloadKey>());
 	bind_mods_key();
-	bind_user_keys();
+	if (!s.files.empty()) // the load at the start can leave the scripts for later
+		bind_user_keys();
 	++s.generation;
 	s.fresh = true;
 }
@@ -838,6 +851,11 @@ void FrameBegin(HackerDevice *device)
 	}
 	s.service.begin(engine);
 	s.animations->tick(host.time());
+	// A sound that is not followed falls silent by itself.
+	if (!hidden)
+		for (auto &[index, sound] : s.sounds)
+			if (const auto &track = s.animations->tracks()[index]; track.active && !track.paused && !track.stopped && !track.finished)
+				sound.Follow(device, track.seconds, track.speed);
 }
 
 void FrameInput(HackerDevice *device)

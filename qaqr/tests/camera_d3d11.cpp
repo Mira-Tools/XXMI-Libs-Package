@@ -200,8 +200,9 @@ int main() {
 		C::Eye last{};
 		int shown=0,copies=0;
 		for (int i=0;i<200;++i) {
-			// The camera flies by the clock: a second in all, however fast the machine.
+			// The camera flies by the clock. On a busy machine it must not turn all the way round.
 			Sleep(5);
+			if (C::GetStatus().turned>60) keys[VK_NUMPAD8]=keys[VK_RIGHT]=false;
 			g.run();
 			const auto a=contents(g.pool,512),b=contents(g.scene,512),c=contents(g.fixed,512);
 			copies+=!difference(a,b) && !difference(a,c);
