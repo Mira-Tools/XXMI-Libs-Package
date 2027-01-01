@@ -43,7 +43,7 @@ struct Host {
 	// Runs commands so that afterwards everything is bound as before. They see
 	// what the game has bound, also when a leaving Mod came first.
 	void (*rehearse)(CommandListState *state, const std::function<void()> &run) = nullptr;
-	// A leaving Mod is about to run commands.
+	// A leaving Mod is about to run commands. A host that gives every section what the game has bound needs none.
 	void (*witness)(CommandListState *state) = nullptr;
 	// These belong to Mods that were switched off, and nothing may have them bound any longer.
 	void (*unbind)(HackerDevice *device, std::span<ID3D11Resource *const> resources) = nullptr;
@@ -52,6 +52,9 @@ struct Host {
 	void (*shaders)(std::span<const uint32_t> groups) = nullptr;
 	// Nobody rehearses or leaves any longer.
 	void (*settled)() = nullptr;
+	// Once the frames of a rehearsal are over: whether what the Mods need is there. Asked again in every frame until
+	// it is, for a while. Without it they come after these frames.
+	bool (*ready)() = nullptr;
 };
 extern Host host;
 
@@ -66,5 +69,12 @@ bool Index(const PackFolders &folders, const Control::Share *share);
 void Apply(const PackFolders &folders, std::span<const Part> parts, HackerDevice *device);
 // Before the scripts are thrown away.
 void Forget();
+
+// What a Mod does now. For a host that runs sections by itself and keeps things of Mods outside of the engine.
+Part PartOf(uint32_t pack);
+// Of how many that is known. All others are on.
+uint32_t Count();
+// Another number whenever that changed for any of them.
+unsigned Revision();
 
 }

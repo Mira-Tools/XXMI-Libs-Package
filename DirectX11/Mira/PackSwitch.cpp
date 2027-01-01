@@ -48,6 +48,7 @@ struct Section {
 struct List {
 	CommandList *list;
 	CommandList::Commands full; // as it was loaded
+	CommandList::Commands last; // as it was left here
 	std::vector<uint32_t> packs; // by command
 	size_t shown = 0; // commands from `full` that are in the list now. [ShaderRegex] adds more behind them as it meets shaders.
 	bool whole = false; // the list of a single Mod that others look at to see whether it is empty
@@ -75,6 +76,7 @@ struct State {
 	std::vector<Part> parts;
 };
 State &s = *new State;
+unsigned revision = 0;
 
 // No draw has this instance for its first.
 void match_nothing(Section &entry)
@@ -101,6 +103,16 @@ void match_again(Section &entry)
 void fill(List &entry, std::span<const Part> parts)
 {
 	auto &commands = entry.list->commands;
+	// What was taken out since does not come back, such as the link to a [ShaderRegex]:
+	for (const auto &command : entry.last) {
+		if (std::find(commands.begin(), commands.end(), command) != commands.end())
+			continue;
+		--entry.shown;
+		if (const auto at = std::find(entry.full.begin(), entry.full.end(), command); at != entry.full.end()) {
+			entry.packs.erase(entry.packs.begin() + (at - entry.full.begin()));
+			entry.full.erase(at);
+		}
+	}
 	// What was added since:
 	CommandList::Commands added(commands.begin() + std::min(entry.shown, commands.size()), commands.end());
 	CommandList::Commands out;
@@ -109,7 +121,7 @@ void fill(List &entry, std::span<const Part> parts)
 	for (size_t i = 0; i < entry.full.size(); ++i) {
 		const uint32_t pack = entry.packs[i];
 		const Part part = pack < parts.size() ? parts[pack] : Part::On;
-		if (part == Part::On) {
+		if (part == Part::On || (part == Part::Leaves && !host.witness)) {
 			out.push_back(entry.full[i]);
 			stand.reset();
 			continue;
@@ -132,13 +144,14 @@ void fill(List &entry, std::span<const Part> parts)
 		out.back()->script = entry.full.front()->script;
 	}
 	entry.shown = out.size();
+	entry.last = out;
 	out.insert(out.end(), added.begin(), added.end());
 	commands = std::move(out);
 }
 
 void add_list(const PackFolders &folders, CommandList &list, bool whole = false)
 {
-	List entry{&list, {}, {}, 0, whole};
+	List entry{&list, {}, {}, {}, 0, whole};
 	bool any = false;
 	for (const auto &command : list.commands) {
 		entry.packs.push_back(folders.Of(command->script));
@@ -146,7 +159,7 @@ void add_list(const PackFolders &folders, CommandList &list, bool whole = false)
 	}
 	if (!any)
 		return;
-	entry.full = list.commands;
+	entry.full = entry.last = list.commands;
 	entry.shown = entry.full.size();
 	s.lists.push_back(std::move(entry));
 }
@@ -229,7 +242,7 @@ void Apply(const PackFolders &folders, std::span<const Part> parts, HackerDevice
 		if (!changed(pack))
 			continue;
 		const Part before = s.parts[pack], now = parts[pack];
-		const auto wrapped = [](Part part) { return part == Part::Rehearses || part == Part::Leaves; };
+		const auto wrapped = [](Part part) { return part == Part::Rehearses || (part == Part::Leaves && host.witness); };
 		for (Section &entry : s.sections[pack]) {
 			if (entry.off != off(pack))
 				entry.off ? match_again(entry) : match_nothing(entry);
@@ -283,6 +296,7 @@ void Apply(const PackFolders &folders, std::span<const Part> parts, HackerDevice
 		if (std::any_of(entry.packs.begin(), entry.packs.end(), changed))
 			fill(entry, parts);
 	s.parts.assign(parts.begin(), parts.end());
+	++revision;
 	if (!gone.empty() && host.unbind)
 		host.unbind(device, gone);
 	if (host.settled && std::none_of(parts.begin(), parts.end(), [](Part part) { return part == Part::Rehearses || part == Part::Leaves; }))
@@ -292,7 +306,12 @@ void Apply(const PackFolders &folders, std::span<const Part> parts, HackerDevice
 void Forget()
 {
 	s = {};
+	++revision;
 	rehearsing = false;
 }
+
+Part PartOf(uint32_t pack) { return pack < s.parts.size() ? s.parts[pack] : Part::On; }
+uint32_t Count() { return uint32_t(s.parts.size()); }
+unsigned Revision() { return revision; }
 
 }

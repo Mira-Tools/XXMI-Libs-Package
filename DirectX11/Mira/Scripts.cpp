@@ -145,6 +145,7 @@ struct State {
 	std::vector<std::optional<bool>> pack_keys; // nothing where the folders with the marker decide
 	std::vector<bool> pack_next;  // once the rehearsal is over
 	unsigned rehearsal = 0;       // frames it goes on
+	ULONGLONG rehearsed = 0;      // when it began
 	bool packs_due = false;       // some are off since the load, which has to be put into effect
 	bool index_wanted = false;    // somebody looks at them, so finding what belongs to them is next
 	std::vector<KeySection> keys;
@@ -754,6 +755,8 @@ std::optional<std::string> perf(const Control::Call &call)
 // How long a Mod rehearses. In the first frame it may only find out that it is there, in the second it gathers its
 // skeleton, which is passed on at the end of it, and one is to spare.
 constexpr unsigned RehearsalFrames = 3;
+// How long a host may hold them back for what they still load. The pipe waits for twice that.
+constexpr unsigned LongestRehearsal = 5000; // ms
 
 // What was made from the scripts for clients is another one now.
 void keys_changed()
@@ -822,6 +825,7 @@ void switch_packs()
 		return settle_packs();
 	Packs::Apply(s.folders, parts, s.device);
 	s.rehearsal = RehearsalFrames;
+	s.rehearsed = GetTickCount64();
 }
 
 // Puts what s.choices says about keys into effect.
@@ -1319,8 +1323,12 @@ void FrameBegin(HackerDevice *device)
 	if (!host.ready())
 		return;
 	packs_loaded();
-	if (s.rehearsal && !--s.rehearsal)
-		settle_packs();
+	if (s.rehearsal && !--s.rehearsal) {
+		if (Packs::host.ready && !hidden && GetTickCount64() - s.rehearsed < LongestRehearsal && !Packs::host.ready())
+			s.rehearsal = 1;
+		else
+			settle_packs();
+	}
 	if (s.index_wanted) {
 		const Control::Share share;
 		s.index_wanted = !Packs::Index(s.folders, &share);
