@@ -381,6 +381,7 @@ struct Module final : Pilot {
 		const auto shown=rig.step(scene,controls,edges);
 		notice();
 		fov=shown.fov;
+		if (source) source->Shown(shown);
 		beyond=rig.on() && rig.turned>std::atan(1/e.lens.x)*180/pi;
 		if (beyond && !std::exchange(saidBeyond,true)) say("Things the game's camera does not see are missing here");
 		if (!rig.on() && !outside) {

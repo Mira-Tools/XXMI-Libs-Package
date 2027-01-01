@@ -39,6 +39,8 @@ struct Source {
 	// Where the main character stands, when known. The free camera follows it
 	// and the shots go around it.
 	virtual bool Subject(Place &feet) {(void)feet;return false;}
+	// What the picture shows in the end, whoever led it.
+	virtual void Shown(const WorldPose &pose) {(void)pose;}
 protected:
 	~Source()=default;
 };

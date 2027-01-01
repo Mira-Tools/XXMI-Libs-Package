@@ -13,11 +13,12 @@ enum Key : unsigned {
     Toggle,Pause,Next,Previous,Lead,
     // Whom the others move: the whole stage or one dancer.
     PlaceNext,PlaceLeft,PlaceRight,PlaceForward,PlaceBack,PlaceUp,PlaceDown,PlaceTurnLeft,PlaceTurnRight,PlaceReset,
+    Drag,       // takes the part of a dancer under the cursor and pulls it along
     KeyCount
 };
 inline constexpr std::string_view keyNames[KeyCount]={"play","pause","next","previous","lead",
     "place_next","place_left","place_right","place_forward","place_back","place_up","place_down",
-    "place_turn_left","place_turn_right","place_reset"};
+    "place_turn_left","place_turn_right","place_reset","drag"};
 // The stage, then the dancers by number.
 using Places=std::array<motion::Spot,1+motion::maxCast>;
 struct Settings {

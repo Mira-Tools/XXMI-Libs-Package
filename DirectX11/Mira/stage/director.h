@@ -5,7 +5,7 @@
 #include "soundtrack.h"
 #include "../motion/clock.h"
 #include "../motion/performance.h"
-#include "../motion/contact.h"
+#include "../motion/puppet.h"
 #include "../motion/stage.h"
 #include <atomic>
 #include <chrono>
@@ -16,6 +16,9 @@
 namespace mira::stage {
 using math::Quat;
 using math::Vec3;
+// What the cursor of the system points at, in the game's units and axes.
+struct Sight {Vec3 origin{},direction{},ahead{};}; // the last two are of unit length, `ahead` is where the camera looks
+
 struct Listed {std::string id,name;uint32_t dancers{};bool camera{},music{};};
 struct Status {
     enum Phase : uint8_t {Idle,Loading,Waiting,Playing,Paused} phase{}; // Waiting: for a character that can dance
@@ -85,6 +88,11 @@ public:
     Reply command(std::span<const std::string> words);
     // Puts the stage, which is 0, or a dancer by number elsewhere. False when that is out of reach.
     bool place(uint32_t who,const motion::Spot &spot);
+    // What the key for it does: takes the part of a dancer that `sight` meets, leads it and lets it go. Drawing thread.
+    void drag(bool held,bool pressed);
+
+    // Set by who knows the camera: the ray under the cursor while the game shows one. Drawing thread.
+    std::function<bool(Sight &)> sight;
 private:
     struct Order {
         std::shared_ptr<const motion::Performance> start;
@@ -106,9 +114,12 @@ private:
         bool formed{},settled{};
         motion::Arms arms;
         motion::Twists twists;
+        std::unique_ptr<motion::Puppet> puppet; // once the mouse took hold of it
     };
     // A contact of the performance and the bone it leads to.
     struct Grip {const motion::Contact *contact{};int bone=-1;};
+    // The part of a dancer that the mouse holds, and where it took it.
+    struct Grab {int number{};motion::Puppet::Part part{};Vec3 at{};};
     std::filesystem::path folder;
     int (*keyOf)(std::string_view);
     std::function<void(const std::string &)> log;
@@ -143,6 +154,7 @@ private:
     int selected{};                             // whom the keys move
     std::vector<Grip> grips;
     bool recount{};                             // the dancers are others than the grips were made for
+    Grab grab;
     uint32_t published{};
 
     // Shared under guard.
@@ -173,6 +185,7 @@ private:
     void arrange(float seconds);
     void take_contacts();
     void hold();
+    void give_way(float seconds);
     Dancer *by_number(int number);
     int free_number() const;
     double listen(double &seconds);

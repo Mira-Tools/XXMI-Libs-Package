@@ -139,6 +139,7 @@ void Director::finish(const char *why) {
     for (const auto &d:dancers) people.release(d.actor);
     dancers.clear();
     grips.clear();
+    grab={};
     people.watch(0);
     shown=floor={};
     ending=false;
@@ -352,6 +353,7 @@ void Director::advance(double seconds) {
     for (auto &d:dancers) if (auto *who=people.dancer(d.actor)) who->step(poses[d.part],d.stage,smooth(weight),active.cloth,active.legs,step,jumped);
     // Everybody stands before the first hand reaches for somebody.
     hold();
+    give_way(paused?0:step);
     jumped=false;
 }
 
@@ -453,6 +455,57 @@ void Director::hold() {
     }
 }
 
+// Takes the part under the cursor when the key goes down, leads it in the plane of the picture and lets it swing back
+// in the end.
+void Director::drag(bool held,bool pressed) {
+    auto *d=grab.number?by_number(grab.number):nullptr;
+    if (!held) {
+        if (d && d->puppet) d->puppet->release();
+        grab={};
+        return;
+    }
+    Sight look;
+    if (!show || (!pressed && !d) || !sight || !sight(look)) return;
+    const auto stands=[&](const Dancer &who) -> std::optional<Footing> {
+        Cast::Actor a;
+        const auto *dancer=people.dancer(who.actor);
+        if (!dancer || !people.where(who.actor,a)) return {};
+        return Footing(a,dancer->shape());
+    };
+    if (d) {
+        const float deep=dot(look.direction,look.ahead);
+        const auto foot=stands(*d);
+        if (deep<.01f || !foot || !d->puppet) return;
+        const auto to=look.origin+look.direction*(dot(grab.at-look.origin,look.ahead)/deep);
+        d->puppet->pull(grab.part,foot->way(to-grab.at)*(.01f/foot->size));
+        return;
+    }
+    float nearest=std::numeric_limits<float>::infinity();
+    for (auto &who:dancers) {
+        const auto foot=stands(who);
+        if (!foot) continue;
+        auto &dancer=*people.dancer(who.actor);
+        if (!who.puppet) who.puppet=std::make_unique<motion::Puppet>(dancer.bones());
+        const auto hit=who.puppet->pick(dancer.figure(),{foot->inside(look.origin),foot->way(look.direction)});
+        const float away=hit.distance*foot->size*100;
+        if (!hit || away>=nearest) continue;
+        nearest=away;
+        grab={who.number,hit.part,look.origin+look.direction*away};
+    }
+}
+// What the mouse pulls, after everything that the motion asks for.
+void Director::give_way(float seconds) {
+    for (auto &d:dancers) if (d.puppet && d.puppet->moving()) {
+        d.puppet->step(seconds);
+        auto &figure=people.dancer(d.actor)->figure();
+        d.twists.note(figure);
+        d.puppet->apply(figure,smooth(weight));
+        figure.settle();
+        d.twists.follow(figure);
+        figure.settle();
+    }
+}
+
 bool Director::place(uint32_t who,const motion::Spot &spot) {
     // Half a turn has two signs, so the angle is only checked for its size.
     const auto next=motion::within(spot);
@@ -467,7 +520,7 @@ bool Director::place(uint32_t who,const motion::Spot &spot) {
 }
 // Held keys move whoever is selected, while there is someone to see.
 void Director::shift(unsigned held,unsigned pressed,float seconds) {
-    constexpr unsigned all=(1u<<KeyCount)-(1u<<PlaceNext);
+    constexpr unsigned all=(1u<<Drag)-(1u<<PlaceNext);
     if (!(held&all) || !show) return;
     if (pressed&1u<<PlaceNext) {
         int next=0;
@@ -549,6 +602,7 @@ void Director::shortcuts(bool focused,double seconds) {
     const unsigned pressed=now&~keys;
     keys=now;
     shift(now,pressed,float(std::min(seconds,.1)));
+    if (active.keys[Drag]) drag(now&1u<<Drag,pressed&1u<<Drag);
     if (!pressed) return;
     int32_t current,count;
     {

@@ -1,10 +1,52 @@
 #include "Stage.h"
 
+#include <windows.h>
+
 #include "Camera.h"
 #include "stage/director.h"
 
 namespace Mira {
 namespace {
+
+// The camera that the picture was last seen through.
+struct Lens {
+	std::mutex guard;
+	Camera::WorldPose pose;
+	ULONGLONG seen = 0;
+} lens;
+
+// What the cursor points at. Not while the game keeps it for its camera: then it is hidden.
+bool Point(mira::stage::Sight &out)
+{
+	CURSORINFO cursor{sizeof cursor};
+	RECT area;
+	const HWND window = GetForegroundWindow();
+	if (!GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING) || !window || !GetClientRect(window, &area) ||
+	    !ScreenToClient(window, &cursor.ptScreenPos) || !PtInRect(&area, cursor.ptScreenPos))
+		return false;
+	Camera::WorldPose pose;
+	{
+		std::lock_guard lock(lens.guard);
+		if (!lens.seen || GetTickCount64() - lens.seen > 500)
+			return false;
+		pose = lens.pose;
+	}
+	using mira::math::Quat;
+	using mira::math::Vec3;
+	const float tall = std::tan(pose.fov * mira::math::pi / 360), wide = tall * float(area.right) / float(area.bottom);
+	const float x = (2 * (float(cursor.ptScreenPos.x) + .5f) / float(area.right) - 1) * wide;
+	const float y = (1 - 2 * (float(cursor.ptScreenPos.y) + .5f) / float(area.bottom)) * tall;
+	const Quat turn{pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w};
+	// The module counts metres with X right, Y up and Z ahead, which are Y, Z and X of the world.
+	const auto world = [&](Vec3 v) {
+		v = mira::math::rotate(turn, v);
+		return Vec3{v.z, v.x, v.y};
+	};
+	out.origin = {float(pose.position.z * 100), float(pose.position.x * 100), float(pose.position.y * 100)};
+	out.direction = world(Vec3{x, y, 1} * (1 / std::sqrt(x * x + y * y + 1)));
+	out.ahead = world({0, 0, 1});
+	return true;
+}
 
 // The camera of a performance, in the terms of Mira/Camera.h. Both count metres with X right, Y up and Z ahead.
 struct PerformanceCamera final : Camera::Source {
@@ -27,6 +69,12 @@ struct PerformanceCamera final : Camera::Source {
 		feet = {view.origin.y / 100, view.origin.z / 100, view.origin.x / 100};
 		return true;
 	}
+	void Shown(const Camera::WorldPose &pose) override
+	{
+		std::lock_guard lock(lens.guard);
+		lens.pose = pose;
+		lens.seen = GetTickCount64();
+	}
 };
 
 }
@@ -40,6 +88,8 @@ void StageLeads(bool on)
 	if (leads == on || (on && !Stage()))
 		return;
 	leads = on;
+	if (on)
+		Stage()->sight = Point;
 	Camera::SetSource(on ? &camera : nullptr);
 }
 

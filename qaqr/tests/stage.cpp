@@ -426,6 +426,40 @@ int main() {
     director.stop();
     game.run(30);
 
+    // The mouse takes a hand. Two dance the same, so the difference is what it does.
+    director.option("squad","on");
+    begin("1 Solo");
+    CHECK(game.dancing(a) && game.dancing(copy));
+    const auto pulled=[&](const char *name) {return at(a,name)-a.at-(at(copy,name)-copy.at);};
+    CHECK(close(pulled("L_Hand"),{0,0,0},.05f));
+    Vec3 shift{};
+    director.sight=[&](stage::Sight &s) {
+        s.origin=at(a,"L_Hand")+front*400+shift;
+        s.direction=s.ahead=front*-1;
+        return true;
+    };
+    director.pause(true);
+    game.run(3);
+    const auto held_at=at(a,"L_Hand");
+    const auto way=at(a,"Spine1")-held_at,across=way-front*dot(way,front);
+    const auto pull=across*(15/std::max(math::distance(across,{0,0,0}),1.f));
+    director.sight=[&](stage::Sight &s) {s.origin=held_at+front*400+shift;s.direction=s.ahead=front*-1;return true;};
+    director.drag(true,true);
+    director.pause(false);
+    shift=pull;
+    for (int i=0;i<40;++i) {director.drag(true,false);game.run(1);}
+    std::cout<<"pulled by "<<math::distance(pull,{0,0,0})<<" cm, moved by "<<math::distance(pulled("L_Hand"),{0,0,0})<<" cm\n";
+    CHECK(close(pulled("L_Hand"),pull,3) && close(pulled("Pelvis"),{0,0,0},.05f));
+    director.drag(false,false);
+    game.run(10);
+    CHECK(!close(pulled("L_Hand"),{0,0,0},.2f));
+    CHECK(game.until([&] {return close(pulled("L_Hand"),{0,0,0},.05f);},300));
+    director.sight=nullptr;
+    director.option("squad","off");
+    director.stop();
+    game.run(30);
+    CHECK(game.mismatches==0 && game.foreign==0);
+
     CHECK(ask("off").empty());
     CHECK(!director.on());
 

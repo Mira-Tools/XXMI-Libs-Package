@@ -61,7 +61,7 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `faces` | `on` | Expressions, see below. |
 | `fade` | `0.4` | Seconds to blend in and out. |
 | `camera_distance`, `camera_height`, `camera_fov` | `1`, `0`, `0` | A factor, metres and degrees on top of the camera. |
-| `place_...`, `place`, `place1` to `place8` | none | See the next section. |
+| `place_...`, `place`, `place1` to `place8`, `drag` | none | See the next two sections. |
 
 Two parts of one work are placed around the first dancer. With `squad` everyone keeps their place.
 
@@ -98,6 +98,16 @@ place2=-0.400,0.000,0.000,0.0
 - Only the picture moves. The game still has the character where it stood, with its bounds, light and effects. A dancer
   who is far from there disappears at the edge of the screen sooner. Nothing tells this module where the ground is:
   on a slope use `place_up` and `place_down`.
+
+### Pulling with the mouse
+
+Bind `drag`, for example `drag=XBUTTON1`. While the game shows its cursor, press the key over a dancer and move the
+mouse. The part under the cursor comes along: a hand, a foot, the head, the chest or the hips. The dance goes on
+meanwhile. When you let go, the part swings back.
+
+An elbow leads the hand and a knee the foot. The hips leave the feet where they stand. A part moves in the plane of the
+picture and only so far: 0.8 m for a hand, 0.6 m for a foot, about 0.3 m for the rest. The camera has to be understood
+for this, which takes a moment after the stage was switched on ([camera.md](camera.md)).
 
 ### Hands that touch
 
@@ -238,7 +248,8 @@ see, which the log says after a minute. Errors are `malformed`, `stale`, `not_fo
 `Mira::Stage()->view()` returns a `mira::stage::View` once a frame: the sample of the camera track, the scale of the
 stage in centimetres per MMD unit, and the place and axes of the stage in the world. `mira::stage::to_world` turns it
 into an eye position, three axes and a vertical field of view.
-`StageCamera.cpp` hands that to the [free camera](camera.md) as its `Source` while the stage is on. The limits of
+`StageCamera.cpp` hands that to the [free camera](camera.md) as its `Source` while the stage is on, and learns from it
+through which camera the picture is seen, for the mouse. The limits of
 `mira-camera.ini` hold for it as well: 8 metres from the game's camera unless `max_distance` says otherwise.
 
 The view, like the tables, is for the frame that follows the `tick` that made it, so both show the same moment.
