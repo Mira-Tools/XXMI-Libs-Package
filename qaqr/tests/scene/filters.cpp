@@ -384,6 +384,76 @@ SCENE_CASE(hide_outlines)
 	check(game.log().find("lays them on the mesh now") != std::string::npos, "the log tells");
 }
 
+SCENE_CASE(light_characters)
+{
+	game.start("", "[light]\ncharacters = on\nbrightness = 3\n");
+	auto vertex = game.vertex_shader("float4 main(uint i : SV_VertexID) : SV_Position { i %= 3; return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }");
+	auto lamp = game.pixel_shader(R"(
+cbuffer View : register(b1) { float4 v[8]; }
+Texture2D A : register(t0);
+Texture2D B : register(t1);
+Texture2D C : register(t2);
+float4 main(float4 position : SV_Position) : SV_Target0
+{
+	int3 at = int3(position.xy, 0);
+	uint kind = uint(B.Load(at).a * 255 + 0.5) & 15;
+	bool character = (kind & 12) == 12;
+	uint model = character ? (C.Load(at).x > 0.5 ? 13 : 12) : kind;
+	float4 total = 0;
+	[branch] if (model == 1)
+		total = float4(A.Load(at).rgb, 0.5) * v[1];
+	return total;
+}
+)");
+	auto constant = [&](float x, float y, float z, float w) {
+		std::vector<float> data;
+		for (int i = 0; i < 64; i++)
+			data.insert(data.end(), {x, y, z, w});
+		const D3D11_TEXTURE2D_DESC desc = {8, 8, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
+		const D3D11_SUBRESOURCE_DATA initial = {data.data(), 8 * 16};
+		ComPtr<ID3D11Texture2D> texture;
+		ComPtr<ID3D11ShaderResourceView> view;
+		EXPECT_HR(game.device->CreateTexture2D(&desc, &initial, &texture));
+		EXPECT_HR(game.device->CreateShaderResourceView(texture.Get(), nullptr, &view));
+		return view;
+	};
+	auto albedo = constant(0.2f, 0.4f, 0.6f, 1), character = constant(0, 0, 0, 12 / 255.0f), ordinary = constant(0, 0, 0, 1 / 255.0f), zero = constant(0, 0, 0, 0);
+	const std::vector<float> ones(32, 1.0f);
+	auto view_constants = game.buffer(128, D3D11_BIND_CONSTANT_BUFFER, ones.data());
+	std::vector<uint16_t> twelve = {0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2};
+	auto indices = game.buffer(24, D3D11_BIND_INDEX_BUFFER, twelve.data());
+	ComPtr<ID3D11RenderTargetView> target_view;
+	auto target = game.target(8, 8, DXGI_FORMAT_R32G32B32A32_FLOAT, &target_view);
+	game.warm_up();
+
+	auto draw = [&](ID3D11ShaderResourceView *kind, UINT count) {
+		ID3D11DeviceContext *context = game.context.Get();
+		const D3D11_VIEWPORT viewport = {0, 0, 8, 8, 0, 1};
+		context->RSSetViewports(1, &viewport);
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		context->IASetIndexBuffer(indices.Get(), DXGI_FORMAT_R16_UINT, 0);
+		context->OMSetRenderTargets(1, target_view.GetAddressOf(), nullptr);
+		context->VSSetShader(vertex.Get(), nullptr, 0);
+		context->PSSetShader(lamp.Get(), nullptr, 0);
+		ID3D11ShaderResourceView *views[] = {albedo.Get(), kind, zero.Get()};
+		context->PSSetShaderResources(0, 3, views);
+		context->PSSetConstantBuffers(1, 1, view_constants.GetAddressOf());
+		context->DrawIndexed(count, 0, 0);
+		ComPtr<ID3D11PixelShader> after;
+		context->PSGetShader(&after, nullptr, nullptr);
+		check(after == lamp, "the game's shader is back after the draw");
+		const auto bytes = game.read(target.Get(), 16);
+		const float *pixel = reinterpret_cast<const float*>(bytes.data());
+		return std::vector<float>(pixel, pixel + 4);
+	};
+	const auto surface = draw(ordinary.Get(), 12), lit = draw(character.Get(), 12), sun = draw(character.Get(), 6);
+	printf("  a surface %.3f %.3f, a character %.3f %.3f, the sun on it %.3f\n", surface[1], surface[3], lit[1], lit[3], sun[1]);
+	check(surface == std::vector<float>{0.2f, 0.4f, 0.6f, 0.5f}, "surfaces are lit as before");
+	check(std::abs(lit[1] - 0.4f * 3 * 0.3334f) < 1e-4f && lit[3] == 0, "characters are lit, at the brightness set");
+	check(sun == std::vector<float>(4, 0.0f), "not by what covers the screen");
+	check(game.log().find("light characters too") != std::string::npos, "the log tells");
+}
+
 // The same frames under two runtimes have to be the same to the last bit, see run.ps1.
 SCENE_CASE(picture)
 {

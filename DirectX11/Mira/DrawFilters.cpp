@@ -1,5 +1,6 @@
 #include "DrawFilters.h"
 
+#include <algorithm>
 #include <string>
 #include <unordered_map>
 #include <wrl/client.h>
@@ -8,6 +9,7 @@
 #include "../HackerContext.h"
 #include "../HackerDevice.h"
 #include "../input.h"
+#include "LampShader.h"
 #include "OutlineShader.h"
 #include "UidShader.h"
 
@@ -24,6 +26,8 @@ struct PixelShader {
 	bool outline = false;
 	ComPtr<ID3D11PixelShader> cut; // the text without the UID, for a back buffer of
 	UINT cut_width = 0, cut_height = 0;
+	LampShader lamp = LampShader::NONE;
+	ComPtr<ID3D11PixelShader> lit; // the lamp that lights characters too
 };
 
 struct VertexShader {
@@ -37,7 +41,8 @@ struct Rasterizer {
 };
 
 // Everything below is guarded by G->mCriticalSection, which the shaders' code is too
-bool hide_uid, hide_outlines;
+bool hide_uid, hide_outlines, light_characters;
+float character_brightness;
 std::unordered_map<ID3D11PixelShader*, PixelShader> pixel_shaders;
 std::unordered_map<ID3D11VertexShader*, VertexShader> vertex_shaders;
 std::unordered_map<ID3D11RasterizerState*, Rasterizer> rasterizers;
@@ -48,8 +53,11 @@ std::atomic<ID3D11Resource*> back_buffer = nullptr; // only compared with
 
 void UpdateActive()
 {
-	active = hide_uid || hide_outlines || hud_hidden;
+	active = hide_uid || hide_outlines || light_characters || hud_hidden;
 }
+
+// Vertices or indices of a draw that covers the screen, at most:
+constexpr UINT FULL_SCREEN = 6;
 
 // ---------------------------------------------------- The interface ----------------------------------------------------
 
@@ -93,7 +101,11 @@ bool LoadShader(ID3D11DeviceChild *handle, Dxbc *shader)
 		&& shader->Load(i->second.byteCode->GetBufferPointer(), i->second.byteCode->GetBufferSize());
 }
 
-PixelShader &Find(ID3D11PixelShader *handle)
+// On characters lamps are as bright as on the scenery at 1, and the game's own sun is near 0.3 of that. What wwmi-dx12
+// found to look right is the 1 of the setting:
+constexpr float CHARACTER_LIGHT = 0.3334f;
+
+PixelShader &Find(ID3D11PixelShader *handle, ID3D11Device *device)
 {
 	auto [i, added] = pixel_shaders.try_emplace(handle);
 	PixelShader &found = i->second;
@@ -105,6 +117,19 @@ PixelShader &Find(ID3D11PixelShader *handle)
 		found.text = true;
 	} else if (hide_outlines && IsOutlinePixelShader(shader)) {
 		found.outline = true;
+	} else if (light_characters) {
+		const LampFinding lamp = FindLamp(shader);
+		if (lamp.kind == LampShader::NONE)
+			return found;
+		std::string why = "the changed shader is refused";
+		const std::vector<uint8_t> code = LightCharacters(shader, lamp, character_brightness * CHARACTER_LIGHT, &why);
+		if (!code.empty() && SUCCEEDED(device->CreatePixelShader(code.data(), code.size(), nullptr, &found.lit)))
+			found.lamp = lamp.kind;
+		const char *name = lamp.kind == LampShader::MANY ? "the small lamps" : "a single lamp";
+		if (found.lit)
+			LogInfo("Lights: %s of the scenery light characters too\n", name);
+		else
+			LogInfo("Lights: %s cannot light characters: %s\n", name, why.c_str());
 	}
 	return found;
 }
@@ -232,6 +257,8 @@ void OnConfigLoaded(const DisplaySettings &settings)
 	CriticalSectionGuard(&G->mCriticalSection);
 	hide_uid = settings.uid;
 	hide_outlines = settings.outlines;
+	light_characters = settings.character_lights;
+	character_brightness = settings.character_brightness;
 	UpdateActive();
 	// Each was looked at for the options of its time
 	pixel_shaders.clear();
@@ -271,7 +298,7 @@ void Forget(ID3D11DeviceChild *shader)
 	vertex_shaders.erase(static_cast<ID3D11VertexShader*>(shader));
 }
 
-bool BeforeDraw(HackerContext *hacker, Replaced *replaced)
+bool BeforeDraw(HackerContext *hacker, const DrawCallInfo &call, Replaced *replaced)
 {
 	ID3D11DeviceContext1 *context = hacker->GetPassThroughOrigContext1();
 	if (hud_hidden && IsInterface(context))
@@ -282,18 +309,22 @@ bool BeforeDraw(HackerContext *hacker, Replaced *replaced)
 		return true;
 
 	CriticalSectionGuard(&G->mCriticalSection);
-	if (!hide_uid && !hide_outlines)
+	if (!hide_uid && !hide_outlines && !light_characters)
 		return true;
 	ID3D11Device *device = hacker->GetHackerDevice()->GetPassThroughOrigDevice1();
-	PixelShader &shader = Find(handle);
+	PixelShader &shader = Find(handle, device);
 	if (shader.outline && hacker->mCurrentVertexShaderHandle)
 		return ReplaceOutline(hacker, context, device, replaced);
 
-	if (shader.text) {
-		if (ID3D11PixelShader *cut = CutUid(shader, handle, device)) {
-			context->PSGetShader(&replaced->pixel_shader, nullptr, nullptr);
-			context->PSSetShader(cut, nullptr, 0);
-		}
+	ID3D11PixelShader *instead = nullptr;
+	if (shader.text)
+		instead = CutUid(shader, handle, device);
+	// The sun has the shader of a single lamp and covers the screen. It is not meant for characters:
+	else if (shader.lamp == LampShader::MANY || (shader.lamp == LampShader::ONE && std::max(call.IndexCount, call.VertexCount) > FULL_SCREEN))
+		instead = shader.lit.Get();
+	if (instead) {
+		context->PSGetShader(&replaced->pixel_shader, nullptr, nullptr);
+		context->PSSetShader(instead, nullptr, 0);
 	}
 	return true;
 }

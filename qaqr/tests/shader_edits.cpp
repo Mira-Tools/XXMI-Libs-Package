@@ -4,12 +4,14 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 #include <string>
 #include "../../DirectX11/Mira/Dxbc.cpp"
 #include "../../DirectX11/Mira/DxbcFlow.cpp"
+#include "../../DirectX11/Mira/LampShader.cpp"
 #include "../../DirectX11/Mira/OutlineShader.cpp"
 #include "../../DirectX11/Mira/UidShader.cpp"
 
@@ -382,6 +384,156 @@ static void test_outline()
 	check(FlattenOutline(load(compile("float4 main(float4 p : ATTRIBUTE0) : SV_Position { return p; }", "vs_5_0")), &why).empty(), "no normal");
 }
 
+// -------------------------------------------------------- Lamps --------------------------------------------------------
+
+static std::string lamp_shader(bool list, const std::string &character = "(kind & 12) == 12", const std::string &kinds = "c.x > 0.5 ? 13 : 12")
+{
+	return std::string(list ? "#define LIST\n" : "") + R"(
+cbuffer View : register(b1) { float4 v[200]; }
+cbuffer Light : register(b2) { float4 light[8]; }
+Texture2D A : register(t0);
+Texture2D B : register(t1);
+Texture2D C : register(t2);
+Texture2D D : register(t3);
+#ifdef LIST
+Buffer<float4> lights : register(t4);
+#endif
+float4 main(float4 position : SV_Position) : SV_Target0
+{
+	int3 at = int3(position.xy, 0);
+	float3 n = normalize(A.Load(at).xyz * 2 - 1);
+	float4 b = B.Load(at), c = C.Load(at), albedo = D.Load(at);
+	uint kind = uint(b.a * 255 + 0.5) & 15;
+	bool character = )" + character + R"(;
+	uint model = character ? ()" + kinds + R"() : kind;
+	float4 total = 0;
+#ifdef LIST
+	[loop] for (uint i = 0; i < (uint)light[0].x; i++) {
+		float4 l = lights[i];
+#else
+	{
+		float4 l = light[1];
+#endif
+		float3 to = l.xyz - float3(position.xy, 0);
+		float falloff = l.w / (1 + dot(to, to));
+		[branch] if (model == 1)
+			total += float4(albedo.rgb * saturate(dot(n, normalize(to))) * falloff, falloff);
+		else if (model == 5)
+			total += float4(albedo.rgb * falloff, 0);
+	}
+	return total * v[199].x;
+}
+)";
+}
+
+static void test_lamps()
+{
+	auto find = [](const std::string &source) { return FindLamp(load(compile(source, "ps_5_0"))).kind; };
+	check(find(lamp_shader(false)) == LampShader::ONE, "a single light");
+	check(find(lamp_shader(true)) == LampShader::MANY, "a list of lights");
+	check(find(lamp_shader(false, "(kind & 8) == 8")) == LampShader::NONE, "another question");
+	check(find(lamp_shader(false, "(kind & 12) == 12", "c.x > 0.5 ? 14 : 13")) == LampShader::NONE, "other answers");
+	check(find(text_shader()) == LampShader::NONE, "no lamp at all");
+
+	constexpr UINT SIZE = 16;
+	auto texture = [&](auto value) {
+		std::vector<float> data;
+		for (UINT i = 0; i < SIZE * SIZE; i++) {
+			for (float f : value(i))
+				data.push_back(f);
+		}
+		D3D11_TEXTURE2D_DESC desc = {SIZE, SIZE, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
+		D3D11_SUBRESOURCE_DATA initial = {data.data(), SIZE * 16};
+		ComPtr<ID3D11Texture2D> t;
+		ComPtr<ID3D11ShaderResourceView> view;
+		device->CreateTexture2D(&desc, &initial, &t);
+		device->CreateShaderResourceView(t.Get(), nullptr, &view);
+		return view;
+	};
+	// Rows of surfaces: ordinary, a character of either kind, one that lights itself, and an unknown one
+	auto kind_at = [](UINT i) { constexpr uint32_t kinds[] = {1, 12, 15, 5}; return kinds[i / SIZE % 4]; };
+	using Four = std::array<float, 4>;
+	ComPtr<ID3D11ShaderResourceView> views[] = {
+		texture([](UINT i) { return Four{0.5f, 0.6f, 0.9f, 0}; }), texture([&](UINT i) { return Four{0, 0, 0, kind_at(i) / 255.0f}; }),
+		texture([](UINT i) { return Four{i % 2 ? 1.0f : 0.0f, 0, 0, 0}; }), texture([](UINT i) { return Four{0.2f + i % SIZE * 0.05f, 0.5f, 0.7f, 1}; }),
+	};
+	const std::vector<float> lights = {5, 5, 20, 300, 12, 3, 10, 100};
+	auto light_buffer = buffer(lights, D3D11_BIND_SHADER_RESOURCE);
+	D3D11_SHADER_RESOURCE_VIEW_DESC view_desc = {DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_SRV_DIMENSION_BUFFER};
+	view_desc.Buffer.NumElements = 2;
+	ComPtr<ID3D11ShaderResourceView> light_view;
+	device->CreateShaderResourceView(light_buffer.Get(), &view_desc, &light_view);
+	std::vector<float> light_constants(32), view_constants(800, 1.0f);
+	light_constants[0] = 2;
+	std::copy(lights.begin(), lights.begin() + 4, light_constants.begin() + 4);
+	auto light = buffer(light_constants, D3D11_BIND_CONSTANT_BUFFER), view_buffer = buffer(view_constants, D3D11_BIND_CONSTANT_BUFFER);
+	auto vertex_code = compile("float4 main(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }", "vs_5_0");
+	ComPtr<ID3D11VertexShader> vertex;
+	device->CreateVertexShader(vertex_code->GetBufferPointer(), vertex_code->GetBufferSize(), nullptr, &vertex);
+
+	auto draw = [&](const void *code, size_t size) {
+		std::vector<float> out;
+		ComPtr<ID3D11PixelShader> pixel;
+		if (FAILED(device->CreatePixelShader(code, size, nullptr, &pixel)))
+			return out;
+		D3D11_TEXTURE2D_DESC desc = {SIZE, SIZE, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+		ComPtr<ID3D11Texture2D> target, staging;
+		ComPtr<ID3D11RenderTargetView> target_view;
+		device->CreateTexture2D(&desc, nullptr, &target);
+		device->CreateRenderTargetView(target.Get(), nullptr, &target_view);
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		device->CreateTexture2D(&desc, nullptr, &staging);
+		context->ClearState();
+		const D3D11_VIEWPORT viewport = {0, 0, SIZE, SIZE, 0, 1};
+		context->RSSetViewports(1, &viewport);
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		context->OMSetRenderTargets(1, target_view.GetAddressOf(), nullptr);
+		context->VSSetShader(vertex.Get(), nullptr, 0);
+		context->PSSetShader(pixel.Get(), nullptr, 0);
+		ID3D11ShaderResourceView *srvs[] = {views[0].Get(), views[1].Get(), views[2].Get(), views[3].Get(), light_view.Get()};
+		ID3D11Buffer *cbs[] = {view_buffer.Get(), light.Get()};
+		context->PSSetShaderResources(0, 5, srvs);
+		context->PSSetConstantBuffers(1, 2, cbs);
+		context->Draw(3, 0);
+		context->CopyResource(staging.Get(), target.Get());
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+		for (UINT y = 0; y < SIZE; y++) {
+			const float *row = (const float*)((const uint8_t*)mapped.pData + y * mapped.RowPitch);
+			out.insert(out.end(), row, row + SIZE * 4);
+		}
+		context->Unmap(staging.Get(), 0);
+		return out;
+	};
+
+	for (bool list : {false, true}) {
+		// The same surfaces lit as the shader lights ordinary ones:
+		ComPtr<ID3DBlob> code = compile(lamp_shader(list), "ps_5_0"), as_ordinary = compile(lamp_shader(list, "(kind & 12) == 12", "1"), "ps_5_0");
+		const Dxbc shader = load(code);
+		std::string why;
+		const std::vector<uint8_t> changed = LightCharacters(shader, FindLamp(shader), 0.25f, &why);
+		const auto before = draw(code->GetBufferPointer(), code->GetBufferSize()), after = draw(changed.data(), changed.size());
+		const auto ordinary = draw(as_ordinary->GetBufferPointer(), as_ordinary->GetBufferSize());
+		check(!after.empty(), "the runtime accepts it: " + why);
+		if (after.empty()) {
+			std::cout << disassemble(changed);
+			continue;
+		}
+		unsigned wrong = 0, lit = 0;
+		for (UINT i = 0; i < SIZE * SIZE; i++) {
+			const bool character = (kind_at(i) & 12) == 12;
+			for (int c = 0; c < 4; c++) {
+				const float want = !character ? before[i * 4 + c] : c == 3 ? 0 : ordinary[i * 4 + c] * 0.25f;
+				wrong += std::abs(after[i * 4 + c] - want) > 1e-5f;
+			}
+			lit += character && after[i * 4 + 2] > 0 && before[i * 4 + 2] == 0;
+		}
+		check(!wrong && lit == SIZE * SIZE / 2, "characters are lit, and nothing else changes: wrong " + std::to_string(wrong) + ", lit " + std::to_string(lit));
+	}
+}
+
 // ----------------------------------------------------- Containers -----------------------------------------------------
 
 static void test_containers()
@@ -415,6 +567,7 @@ static void test_containers()
 			std::string why;
 			IsTextShader(broken);
 			IsOutlinePixelShader(broken);
+			FindLamp(broken);
 			FlattenOutline(broken, &why);
 		}
 	}
@@ -432,6 +585,7 @@ int main()
 	test_containers();
 	test_text();
 	test_outline();
+	test_lamps();
 	if (!failures)
 		std::cout << "PASS shader edits\n";
 	return failures != 0;

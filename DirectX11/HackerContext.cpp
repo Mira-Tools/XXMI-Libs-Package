@@ -948,7 +948,7 @@ void HackerContext::BeforeDraw(DrawContext &data)
 {
 	draw_number++;
 
-	if (Mira::DrawFilters::active && !Mira::DrawFilters::BeforeDraw(this, &data.replaced)) {
+	if (Mira::DrawFilters::active && !Mira::DrawFilters::BeforeDraw(this, data.call_info, &data.replaced)) {
 		data.call_info.skip = true;
 		return;
 	}

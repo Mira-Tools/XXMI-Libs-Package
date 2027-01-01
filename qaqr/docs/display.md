@@ -21,6 +21,10 @@ uid = off
 outlines = off
 hud = off
 hud_key = off
+
+[light]
+characters = off
+brightness = 1
 ```
 
 ## Copies of a character
@@ -81,6 +85,12 @@ The matching is `textures/tex_lod_*`, `tex_look_*` of wwmi-dx12 (GPL-3.0), the b
 * `hud`: `on` starts with the whole interface hidden, menus included. `hud_key` switches between hidden and shown, and Escape shows it. The key is a name as in `[Key]` sections, such as `VK_F7`, and needs Shift, Ctrl and Alt to be up unless it says otherwise. A reload returns to `hud`. Hidden are all blended draws into the back buffer, as the finished picture gets there by an opaque one. Mods do not see these draws, so a script that recognises a menu by them finds none. What Mods draw themselves on `[Present]` stays, and so do marks that are part of the scene, such as those over enemies.
 
 Shaders are recognised by what they do rather than by hashes, the first time they are drawn with. In the log: `Hide UID: the interface's text is cut for 3840x2160` and `Outlines: a vertex shader lays them on the mesh now`. Without such a line the shader was not found: what is known of these shaders comes from their DX12 form. The runtime only keeps the game's shaders while an option here is on, a Mod has a `[ShaderRegex]` section or hunting is enabled. If none was the case, an option switched on by a reload needs a restart of the game.
+
+## Light on characters
+
+Lamps, lanterns and fires light the scenery and leave characters out. With `characters = on` they light characters like an ordinary surface, `brightness` times as strong as wwmi-dx12 found to look right, from 0 to 10. Characters cast no shadows from them, and the sun is left as it is.
+
+The pixel shader that adds up a light is recognised by the question it asks the G-buffer, `(kind & 12) == 12` for a character, and by its answers, 13 or 12, for a kind that nothing lights. In the log: `Lights: a single lamp of the scenery light characters too`. Without such a line no shader was found, and nothing changes.
 
 ## Tests with a graphics card
 

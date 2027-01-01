@@ -291,6 +291,9 @@
     <ClCompile Include="Mira\TextureSignature.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\LampShader.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ResourceLoading.h" />
@@ -631,6 +634,9 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\TextureSignature.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\LampShader.h">
       <Filter>Mira</Filter>
     </ClInclude>
   </ItemGroup>

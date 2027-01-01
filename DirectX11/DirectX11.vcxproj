@@ -197,6 +197,7 @@
     <ClCompile Include="Mira\TextureLook.cpp" />
     <ClCompile Include="Mira\TextureMatches.cpp" />
     <ClCompile Include="Mira\TextureSignature.cpp" />
+    <ClCompile Include="Mira\LampShader.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d11\d3d11_resource_call_vtable.inl" />
@@ -320,6 +321,7 @@
     <ClInclude Include="Mira\TextureLook.h" />
     <ClInclude Include="Mira\TextureMatches.h" />
     <ClInclude Include="Mira\TextureSignature.h" />
+    <ClInclude Include="Mira\LampShader.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="DirectX11.rc" />
