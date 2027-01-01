@@ -22,7 +22,10 @@
     "min(), max() and clamp() in ini expressions, with functions of several values allowed in the arguments of draw commands",
     "Characters dance to MikuMikuDance motions: a skeleton is worked out from the bone tables the game binds, and the draws read the tables of the dance instead (Mira/motion, Mira/rig, Mira/stage; off without mira-stage.ini)",
     "[Resource] sections with type = Audio and the sound_ commands: up to eight voices mixed on a thread of their own next to the game's sound, decoded by Media Foundation, which is only loaded once something plays (qaqr/docs/media.md)",
-    "[Resource] sections with type = Video: a Texture2D that shows a video, decoded by the card or the processor only while something binds it (qaqr/docs/media.md)"
+    "[Resource] sections with type = Video: a Texture2D that shows a video, decoded by the card or the processor only while something binds it (qaqr/docs/media.md)",
+    "Faster parsing of names past ASCII, one listing per folder for the files of resources, and the text of the scripts released once parsed",
+    "Less CPU time per draw call and per frame with the same results: shaders and resources seen before are remembered per context, expressions run as steps, log lines are only built for an open log, buffer writes pass through untracked, outputs are saved around a custom shader only when it changes them, and a key is polled once a frame",
+    "Less memory: shader bytecode is kept compressed and once, commands keep only what they use, and the history of resource hashes is only collected with hunting or dump_usage set"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

@@ -1,0 +1,62 @@
+# CPU time and memory
+
+What the runtime keeps ready so that a draw call, a frame and a config reload do no more than they have to, and what has to be told when something under it changes. Nothing here changes what a script does: the state every draw call is made with, the variables and the saved settings are the same as without it.
+
+## Per draw call
+
+| What | Where | Out of date when |
+| ---- | ----- | ---------------- |
+| Hash, replacement, pending ShaderRegex analysis and `[ShaderOverride]` of a shader | `HackerContext::FindShaderRecord()` | `ShaderMapsChanged()` is called |
+| `ResourceHandleInfo` of a resource, which has its `[TextureOverride]` candidates | `HackerContext::FindResourceRecord()`, immediate context only. `mCriticalSection` is still taken to read the candidates of a texture, as its hash can change. `texture_override_candidates_current()` says whether they are good. That a resource is not one of the game's is remembered, too | The resource is released, or the game creates one in its place, see `ResourceGeneration()` |
+| What the vertex buffer and view slots that scripts check hold | `SlotCache::BorrowVertexBuffer()`, `BorrowShaderResource()`, for the time of one draw call | A script binds the slot or an output, see `OnVertexBufferChanged()` |
+| The `match_first_index` and `match_index_count` of all sections of a hash | `TextureOverrideList::DrawTests()` | The next load makes new ones |
+| Expressions as steps | `ExpressionSteps.inc`, written by `CommandListCommand::seal()` after the optimiser | Never, the next load parses new ones |
+| Outputs and viewports a `[CustomShader]` puts back | `SavedOutputs`, read by the first command that is about to change them | |
+
+An expression that comes down to one variable is that variable after `compile()`, and has no `evaluatable` any longer. A command that asks for that to see whether an expression was given must not compile it.
+
+Code that changes `mShaders`, `mReloadedShaders` or `mShaderOverrideMap` for a shader the game may already have bound has to call `ShaderMapsChanged()` afterwards, with `mCriticalSection` held.
+
+A command that binds a render target, depth target, stream output target or UAV straight on the context, rather than through `ResourceCopyTarget::SetResource()`, has to call `before_outputs_change()` first, and `before_viewports_change()` before it sets viewports. Otherwise a custom shader running it does not know there is anything to restore.
+
+The candidates of a buffer are read without a lock. Whoever changes them during play, as `Mira/Match` does at the end of a frame, has to keep what it replaces until the next load.
+
+`COMMAND_LIST_LOG` and the methods of `FrameAnalysisContext` only work out their arguments while a frame is analysed or `log_level = debug`.
+
+A `Map` of a buffer is passed on as it is unless `cache_resource_data` or `track_region_hashes` needs its data. Before, every constant buffer update was written to a temporary block and copied.
+
+## Per frame
+
+`GetAsyncKeyState` is asked once a frame for each key that any binding uses. All bindings see that one answer.
+
+## Loading and reloading
+
+- The lower case of characters past ASCII comes from a table filled in from the C runtime as they are met. It is only used between `enter_config_locale()` and `leave_config_locale()`.
+- The last section found is remembered, as it is asked for every key it could have. Code that removes sections from `ini_sections` has to clear `last_section_found`.
+- Whether a `[Resource]` file exists is answered from one listing of its folder.
+
+## Memory
+
+- The text of the scripts is released once it is parsed (`ReleaseScriptSections()`). Sections without a name of their own, such as `[Hunting]` or `[Rendering]`, stay. Anything that wants to read another section has to do so while the config is loaded, and keep what it needs, as `Mira/Scripts` does for the keys it lists and `Mira::Match::Keep()` for the meshes that are still looked for.
+- Expression trees, the empty lists of `if` blocks, and the arguments and resource pools most commands do not use are not kept either.
+- The original bytecode of every shader is kept compressed, and once for all shaders created from the same code (`ShaderBytecode.h`).
+- With `hunting = 0` in the `d3dx.ini`, and no `dump_usage`, the history of every resource hash is not collected. Setting `hunting` and reloading starts it, for the resources created from then on.
+
+## Measuring
+
+`qaqr/bench` runs a built DLL on the software adapter, on a desktop of its own, without a game.
+
+```
+build.cmd                                                       bench.exe and gen.exe
+gen.exe runs\small <WWMI Core directory> mods=40 chars=40       scripts of our own, in the shape of the public templates
+gen.exe runs\check <WWMI Core directory> mods=8 chars=4 vis=2 comps=4 semantics=1 log=1 extra=3 never=5 vs=6 ps=5 bgvb=10 outfits=2
+run.ps1 -Fixture small -Dll new -Mode frame                     time per draw call, dispatch, map and frame
+run.ps1 -Fixture small -Dll new -Mode frame -Options "sample=1 section=chars"    where it goes, by function
+run.ps1 -Fixture small -Dll new -Mode load -Options "reloads=20 census=20"       load, reload, memory
+run.ps1 -Fixture small -Dll new -Mode load -Options "reloads=8 leaks=1"          what one reload leaves behind in any module, by caller
+run.ps1 -Fixture small -Dll new -Mode session                   memory and time for thousands of shaders and buffers
+measure.ps1 -Dlls base,new -Rounds 5                            alternating runs, medians and ranges
+compare.ps1 base new                                            the state of every draw call, images, variables, settings and logs of two DLLs
+```
+
+`dll\<name>\d3d11.dll` with its `d3d11.pdb` is what `-Dll` names. The bench gives the software adapter another vendor, as the runtime leaves the real one unwrapped, and replaces the context the runtime holds with one that records or drops the calls.
