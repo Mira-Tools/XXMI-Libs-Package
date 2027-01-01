@@ -9,6 +9,8 @@
 #include <iostream>
 #include <string>
 #include "../../DirectX11/Mira/Dxbc.cpp"
+#include "../../DirectX11/Mira/DxbcFlow.cpp"
+#include "../../DirectX11/Mira/OutlineShader.cpp"
 #include "../../DirectX11/Mira/UidShader.cpp"
 
 #pragma comment(lib, "d3dcompiler.lib")
@@ -195,11 +197,196 @@ Out main(uint i : SV_VertexID) { Out o = (Out)0; o.position = float4(i == 1 ? 3 
 	check(corner.x1 == 3840 && corner.y1 == 2160 && std::abs(corner.x0 - (3840 - 541.44f)) < 0.01f, "places scale with the screen");
 }
 
+// ------------------------------------------------------ Outline ------------------------------------------------------
+
+static std::string outline_pixel_shader(const std::string &targets)
+{
+	return R"(
+cbuffer View : register(b0) { float4 v[200]; }
+Texture2D T : register(t0);
+SamplerState S : register(s0);
+struct In { float4 a : TEXCOORD10_centroid; float4 b : TEXCOORD11_centroid; float2 uv : TEXCOORD0; float4 previous : VELOCITY_PREV_POS; float4 position : SV_Position; bool front : SV_IsFrontFace; };
+struct Out { float4 o0 : SV_Target0; float4 o1 : SV_Target1; float4 o2 : SV_Target2; float4 o3 : SV_Target3; float4 o4 : SV_Target4; float4 o5 : SV_Target5; float4 o6 : SV_Target6; };
+Out main(In i)
+{
+	Out o;
+	float4 t = T.Sample(S, i.uv);
+	float3 n = normalize(i.b.xyz) * (i.front ? 1 : -1);
+	o.o0 = float4(t.rgb * v[0].rgb, 0);
+	o.o1 = float4(n.xy * 0.5 + 0.5, 1, v[1].x);
+	o.o2 = float4(t.a, v[2].x, v[3].y, i.uv.x);
+	o.o3 = float4(t.rgb * v[4].y, 0);
+	o.o4 = float4(i.previous.xy / i.previous.w - i.position.xy, v[5].xy);
+	o.o5 = 0;
+	o.o6 = 0;
+	)" + targets + R"(
+	return o;
+}
+)";
+}
+
+static const char OUTLINE_VERTEX_SHADER[] = R"(
+cbuffer View : register(b0) { row_major float4x4 view_projection; row_major float4x4 previous_view_projection; float4 camera; float4 settings; }
+cbuffer Primitive : register(b1) { row_major float4x4 local_to_world; row_major float4x4 previous_local_to_world; }
+cbuffer Previous : register(b3) { float4 previous_bones[96]; }
+cbuffer Bones : register(b4) { float4 bones[96]; }
+struct In {
+	float4 position : ATTRIBUTE0;
+	float3 tangent : ATTRIBUTE1;
+	float4 normal : ATTRIBUTE2;
+	uint4 indices : ATTRIBUTE3;
+	float4 weights : ATTRIBUTE4;
+	float2 uv : ATTRIBUTE5;
+	float4 color : ATTRIBUTE13;
+};
+struct Out { float4 a : TEXCOORD10_centroid; float4 b : TEXCOORD11_centroid; float2 uv : TEXCOORD0; float4 previous : VELOCITY_PREV_POS; float4 position : SV_Position; };
+float3x4 blend(float4 rows[96], uint4 i, float4 w)
+{
+	float3x4 m = 0;
+	for (int k = 0; k < 4; k++)
+		m += w[k] * float3x4(rows[i[k] * 3], rows[i[k] * 3 + 1], rows[i[k] * 3 + 2]);
+	return m;
+}
+Out main(In i)
+{
+	Out o;
+	float3x4 m = blend(bones, i.indices, i.weights), p = blend(previous_bones, i.indices, i.weights);
+	float3 local = mul(m, float4(i.position.xyz, 1)), previous_local = mul(p, float4(i.position.xyz, 1));
+	float3 normal = normalize(mul((float3x3)local_to_world, mul((float3x3)m, i.normal.xyz * 2 - 1)));
+	float3 tangent = normalize(mul((float3x3)m, i.tangent * 2 - 1));
+	float3 world = mul(float4(local, 1), local_to_world).xyz;
+	float3 previous_world = mul(float4(previous_local, 1), previous_local_to_world).xyz;
+	float width = settings.x * i.color.a * clamp(length(world - camera.xyz) * settings.y, settings.z, settings.w);
+#ifdef FLAT
+	width = 0;
+#endif
+	#ifdef TWO_STEPS
+	world += normal * width * 0.5;
+	world += normal * width * 0.5;
+	#else
+	world += normal * width;
+	#endif
+	previous_world += normal * width;
+	o.position = mul(float4(world, 1), view_projection);
+	o.previous = mul(float4(previous_world, 1), previous_view_projection);
+	o.a = float4(tangent, 0);
+	o.b = float4(normal, i.normal.w);
+	o.uv = i.uv;
+	return o;
+}
+)";
+
+// The positions a vertex shader gives some vertices, now and in the frame before:
+static std::vector<float> run_vertex_shader(const void *code, size_t size)
+{
+	constexpr UINT VERTICES = 60;
+	ComPtr<ID3D11VertexShader> shader;
+	ComPtr<ID3D11GeometryShader> stream;
+	const D3D11_SO_DECLARATION_ENTRY entries[] = {{0, "SV_Position", 0, 0, 4, 0}, {0, "VELOCITY_PREV_POS", 0, 0, 4, 0}, {0, "TEXCOORD", 11, 0, 4, 0}};
+	const UINT stride = 48;
+	if (FAILED(device->CreateVertexShader(code, size, nullptr, &shader))
+			|| FAILED(device->CreateGeometryShaderWithStreamOutput(code, size, entries, 3, &stride, 1, D3D11_SO_NO_RASTERIZED_STREAM, nullptr, &stream)))
+		return {};
+
+	struct Vertex { float position[4], tangent[3], normal[4]; uint32_t indices[4]; float weights[4], uv[2], color[4]; };
+	std::vector<Vertex> vertices(VERTICES);
+	for (UINT i = 0; i < VERTICES; i++) {
+		auto wave = [&](float k) { return std::sin(i * k + k); };
+		vertices[i] = {{wave(1.3f) * 30, wave(0.7f) * 60, wave(2.1f) * 90, 1}, {wave(0.2f), 0.4f, 0.9f}, {wave(0.9f) * 0.5f + 0.5f, 0.8f, wave(0.4f) * 0.5f + 0.5f, 1},
+			{i % 4, (i + 1) % 8, 2, 3}, {0.5f, 0.3f, 0.2f, 0}, {0, 0}, {1, 1, 1, 0.75f}};
+	}
+	std::vector<float> view(40), primitive(32), rows(96 * 4);
+	for (size_t i = 0; i < rows.size(); i++)
+		rows[i] = std::sin(i * 0.37f) * (i % 4 == 3 ? 20 : 1);
+	for (int i = 0; i < 16; i++) {
+		view[i] = std::cos(i * 1.1f) + (i % 5 == 0);
+		view[16 + i] = view[i] * 1.01f;
+		primitive[i] = primitive[16 + i] = i % 5 == 0 ? 1.0f : i >= 12 ? i * 7.0f : 0.1f;
+	}
+	const float rest[] = {100, 200, 300, 0, /* width */ 2.5f, 0.01f, 0.2f, 4};
+	std::copy(std::begin(rest), std::end(rest), view.begin() + 32);
+
+	const D3D11_INPUT_ELEMENT_DESC elements[] = {
+		{"ATTRIBUTE", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0}, {"ATTRIBUTE", 1, DXGI_FORMAT_R32G32B32_FLOAT, 0, 16}, {"ATTRIBUTE", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 28},
+		{"ATTRIBUTE", 3, DXGI_FORMAT_R32G32B32A32_UINT, 0, 44}, {"ATTRIBUTE", 4, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 60}, {"ATTRIBUTE", 5, DXGI_FORMAT_R32G32_FLOAT, 0, 76},
+		{"ATTRIBUTE", 13, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 84},
+	};
+	ComPtr<ID3D11InputLayout> layout;
+	device->CreateInputLayout(elements, ARRAYSIZE(elements), code, size, &layout);
+	auto vertex_buffer = buffer(vertices, D3D11_BIND_VERTEX_BUFFER);
+	auto out = buffer(std::vector<float>(VERTICES * stride / 4), D3D11_BIND_STREAM_OUTPUT);
+	auto staging = buffer(std::vector<float>(VERTICES * stride / 4), 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+	auto view_buffer = buffer(view, D3D11_BIND_CONSTANT_BUFFER), primitive_buffer = buffer(primitive, D3D11_BIND_CONSTANT_BUFFER), bones = buffer(rows, D3D11_BIND_CONSTANT_BUFFER);
+	ID3D11Buffer *cbs[] = {view_buffer.Get(), primitive_buffer.Get(), nullptr, bones.Get(), bones.Get()};
+	const UINT vertex_stride = sizeof(Vertex), zero = 0;
+
+	context->ClearState();
+	context->IASetInputLayout(layout.Get());
+	context->IASetVertexBuffers(0, 1, vertex_buffer.GetAddressOf(), &vertex_stride, &zero);
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+	context->VSSetShader(shader.Get(), nullptr, 0);
+	context->VSSetConstantBuffers(0, 5, cbs);
+	context->GSSetShader(stream.Get(), nullptr, 0);
+	context->SOSetTargets(1, out.GetAddressOf(), &zero);
+	context->Draw(VERTICES, 0);
+	context->ClearState();
+	context->CopyResource(staging.Get(), out.Get());
+
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+	std::vector<float> result((const float*)mapped.pData, (const float*)mapped.pData + VERTICES * stride / 4);
+	context->Unmap(staging.Get(), 0);
+	return result;
+}
+
+static float largest_difference(const std::vector<float> &a, const std::vector<float> &b)
+{
+	float largest = a.empty() || a.size() != b.size() ? INFINITY : 0;
+	for (size_t i = 0; i < std::min(a.size(), b.size()); i++)
+		largest = std::max(largest, std::abs(a[i] - b[i]) / std::max(1.0f, std::abs(b[i])));
+	return largest;
+}
+
+static void test_outline()
+{
+	auto outline = [](const std::string &targets) { return IsOutlinePixelShader(load(compile(outline_pixel_shader(targets), "ps_5_0"))); };
+	check(outline(""), "the outline's pixel shader");
+	check(outline("o.o0.rgb = pow(o.o0.rgb, 2.2) * (t.a > v[7].x ? v[8].rgb : v[9].rgb);"), "another material's outline");
+	check(outline("if (v[9].x > 0) { o.o0.rgb *= v[10].rgb; o.o2.x = t.g; }"), "an outline with a branch");
+	check(!outline("o.o5.x = t.r;"), "a character has custom data");
+	check(!outline("o.o0.w = v[1].x;"), "a character has occlusion");
+	check(!outline("o.o1.z = 0.5;"), "another constant");
+	check(!outline("o.o2.y = 0;"), "a constant more");
+	check(!IsOutlinePixelShader(load(compile("float4 main(float4 p : SV_Position) : SV_Target { return 0; }", "ps_5_0"))), "one target");
+
+	const std::string flat = std::string("#define FLAT\n") + OUTLINE_VERTEX_SHADER;
+	for (std::string kind : {"", "#define TWO_STEPS\n"}) {
+		ComPtr<ID3DBlob> code = compile(kind + OUTLINE_VERTEX_SHADER, "vs_5_0"), flat_code = compile(flat, "vs_5_0");
+		const Dxbc shader = load(code);
+		check(IsSkinnedVertexShader(shader), "a skinned vertex shader");
+		std::string why;
+		const std::vector<uint8_t> changed = FlattenOutline(shader, &why);
+		check(!changed.empty(), "the push is found: " + why);
+		if (changed.empty())
+			continue;
+
+		const auto before = run_vertex_shader(code->GetBufferPointer(), code->GetBufferSize()), after = run_vertex_shader(changed.data(), changed.size());
+		const auto wanted = run_vertex_shader(flat_code->GetBufferPointer(), flat_code->GetBufferSize());
+		check(!after.empty(), "the runtime accepts it");
+		check(!before.empty() && largest_difference(before, wanted) > 0.01f, "the outline is off the mesh as the game draws it");
+		check(largest_difference(after, wanted) < 1e-5f, "the changed one is on the mesh, off by " + std::to_string(largest_difference(after, wanted)));
+	}
+
+	std::string why;
+	check(FlattenOutline(load(compile(flat, "vs_5_0")), &why).empty() && !why.empty(), "nothing to leave out");
+	check(FlattenOutline(load(compile("float4 main(float4 p : ATTRIBUTE0) : SV_Position { return p; }", "vs_5_0")), &why).empty(), "no normal");
+}
+
 // ----------------------------------------------------- Containers -----------------------------------------------------
 
 static void test_containers()
 {
-	ComPtr<ID3DBlob> code = compile(text_shader(), "ps_5_0", false);
+	ComPtr<ID3DBlob> code = compile(OUTLINE_VERTEX_SHADER, "vs_5_0", false);
 	const Dxbc shader = load(code);
 	const std::vector<uint8_t> same = shader.Save(shader.tokens);
 	check(same.size() == code->GetBufferSize() && !memcmp(same.data(), code->GetBufferPointer(), same.size()), "writing back unchanged is the same file, checksum included");
@@ -227,7 +414,8 @@ static void test_containers()
 		if (broken.Load(bent.data(), bent.size())) {
 			std::string why;
 			IsTextShader(broken);
-			CutText(broken, UidCuts(1920, 1080), &why);
+			IsOutlinePixelShader(broken);
+			FlattenOutline(broken, &why);
 		}
 	}
 }
@@ -243,6 +431,7 @@ int main()
 	}
 	test_containers();
 	test_text();
+	test_outline();
 	if (!failures)
 		std::cout << "PASS shader edits\n";
 	return failures != 0;

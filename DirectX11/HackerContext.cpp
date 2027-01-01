@@ -1207,7 +1207,7 @@ void HackerContext::AfterDraw(DrawContext &data)
 
 	EndSlotCacheScope(this);
 
-	if (data.replaced.pixel_shader)
+	if (data.replaced.pixel_shader || data.replaced.vertex_shader)
 		Mira::DrawFilters::AfterDraw(this, &data.replaced);
 
 	if (Profiling::mode == Profiling::Mode::SUMMARY)

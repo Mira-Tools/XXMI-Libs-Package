@@ -185,6 +185,205 @@ SCENE_CASE(hide_interface)
 	check(white[2] > 200 && white[0] > 200, "blended draws to other targets stay");
 }
 
+namespace {
+
+const char OUTLINE_VERTEX_SHADER[] = R"(
+cbuffer Settings : register(b0) { float4 width; }
+cbuffer Bones : register(b4) { float4 bones[768]; }
+struct In { float4 position : ATTRIBUTE0; float4 normal : ATTRIBUTE2; uint4 indices : ATTRIBUTE3; float4 weights : ATTRIBUTE4; };
+struct Out { float4 b : TEXCOORD11_centroid; float4 previous : VELOCITY_PREV_POS; float4 position : SV_Position; };
+Out main(In i)
+{
+	Out o;
+	float3x4 m = 0;
+	for (int k = 0; k < 4; k++)
+		m += i.weights[k] * float3x4(bones[i.indices[k] * 3], bones[i.indices[k] * 3 + 1], bones[i.indices[k] * 3 + 2]);
+	float3 world = mul(m, float4(i.position.xyz, 1)), normal = normalize(mul((float3x3)m, i.normal.xyz));
+	world += normal * width.x;
+	o.position = float4(world.xy, world.z * 0.25 + 0.5, 1);
+	o.previous = o.position;
+	o.b = float4(normal, 1);
+	return o;
+}
+)";
+const char GBUFFER_SHADER[] = R"(
+cbuffer Material : register(b0) { float4 m[4]; }
+struct In { float4 b : TEXCOORD11_centroid; float4 previous : VELOCITY_PREV_POS; float4 position : SV_Position; bool front : SV_IsFrontFace; };
+struct Out { float4 o0 : SV_Target0; float4 o1 : SV_Target1; float4 o2 : SV_Target2; float4 o3 : SV_Target3; float4 o4 : SV_Target4; float4 o5 : SV_Target5; float4 o6 : SV_Target6; };
+Out main(In i)
+{
+	Out o;
+	float3 n = i.b.xyz * (i.front ? 1 : -1);
+	o.o1 = float4(n.xy, 1, m[1].x);
+	o.o2 = m[1];
+	o.o3 = float4(m[2].rgb, 0);
+	o.o4 = float4(i.previous.xy / i.previous.w - i.position.xy, m[3].xy);
+	o.o5 = 0;
+	o.o6 = 0;
+#ifdef BODY
+	o.o0 = float4(0, 0, 1, m[0].x);
+	o.o5 = m[3];
+#else
+	o.o0 = float4(m[0].rgb + float3(1, 0, 0), 0);
+#endif
+	return o;
+}
+)";
+
+struct Box {
+	std::vector<float> vertices;
+	std::vector<uint16_t> indices;
+	explicit Box(int open_side) // -1 towards the camera, 1 away from it, 0 for none
+	{
+		for (int axis = 0; axis < 3; axis++) {
+			for (int side = -1; side <= 1; side += 2) {
+				if (axis == 2 && side == open_side)
+					continue;
+				const uint16_t first = (uint16_t)(vertices.size() / 8);
+				for (int corner = 0; corner < 4; corner++) {
+					float p[3], n[3] = {};
+					p[axis] = side * 0.5f;
+					p[(axis + 1) % 3] = (corner & 1) - 0.5f;
+					p[(axis + 2) % 3] = (corner >> 1) - 0.5f;
+					// A rotation in the plane of the screen and a tilt, so that every side shows:
+					auto turn = [](float *v) {
+						const float a = 0.5f, b = 0.4f, x = v[0] * std::cos(a) - v[1] * std::sin(a), y = v[0] * std::sin(a) + v[1] * std::cos(a);
+						const float y2 = y * std::cos(b) - v[2] * std::sin(b), z = y * std::sin(b) + v[2] * std::cos(b);
+						v[0] = x; v[1] = y2; v[2] = z;
+					};
+					n[axis] = (float)side;
+					turn(p);
+					turn(n);
+					vertices.insert(vertices.end(), {p[0], p[1], p[2], 1, n[0], n[1], n[2], 0});
+				}
+				// Clockwise from outside, on a screen with y up and z into it:
+				const uint16_t outwards[] = {0, 1, 2, 2, 1, 3}, turned[] = {0, 2, 1, 1, 2, 3};
+				for (uint16_t i : side > 0 ? outwards : turned)
+					indices.push_back(first + i);
+			}
+		}
+	}
+};
+
+} // namespace
+
+SCENE_CASE(hide_outlines)
+{
+	game.start("", "[hide]\noutlines = on\n");
+	ComPtr<ID3DBlob> code;
+	auto shell = game.vertex_shader(OUTLINE_VERTEX_SHADER, &code);
+	// The same shell for something without bones, by the types of its input, is not a character's:
+	std::string rigid_source = OUTLINE_VERTEX_SHADER;
+	rigid_source.replace(rigid_source.find("uint4 indices : ATTRIBUTE3"), 26, "int4 indices : ATTRIBUTE3 ");
+	auto rigid = game.vertex_shader(rigid_source.c_str());
+	auto outline = game.pixel_shader(GBUFFER_SHADER);
+	auto body = game.pixel_shader((std::string("#define BODY\n") + GBUFFER_SHADER).c_str());
+
+	const D3D11_INPUT_ELEMENT_DESC elements[] = {
+		{"ATTRIBUTE", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0}, {"ATTRIBUTE", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16},
+		{"ATTRIBUTE", 3, DXGI_FORMAT_R8G8B8A8_UINT, 1, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1}, {"ATTRIBUTE", 4, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 4, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+	};
+	ComPtr<ID3D11InputLayout> layout;
+	EXPECT_HR(game.device->CreateInputLayout(elements, 4, code->GetBufferPointer(), code->GetBufferSize(), &layout));
+	const uint32_t skin[] = {0, 255};
+	auto skin_buffer = game.buffer(8, D3D11_BIND_VERTEX_BUFFER, skin);
+	std::vector<float> identity(256 * 12);
+	for (int b = 0; b < 256; b++)
+		identity[b * 12] = identity[b * 12 + 5] = identity[b * 12 + 10] = 1;
+	auto bones = game.buffer(256 * 48, D3D11_BIND_CONSTANT_BUFFER, identity.data());
+	const float widths[2][4] = {{0}, {0.1f}};
+	ComPtr<ID3D11Buffer> flat = game.buffer(16, D3D11_BIND_CONSTANT_BUFFER, widths[0]), wide = game.buffer(16, D3D11_BIND_CONSTANT_BUFFER, widths[1]);
+	const std::vector<float> none(16);
+	auto material = game.buffer(64, D3D11_BIND_CONSTANT_BUFFER, none.data());
+
+	ComPtr<ID3D11RenderTargetView> views[7];
+	ComPtr<ID3D11Texture2D> targets[7];
+	for (int t = 0; t < 7; t++)
+		targets[t] = game.target(256, 256, DXGI_FORMAT_R8G8B8A8_UNORM, &views[t]);
+	D3D11_TEXTURE2D_DESC depth_desc = {256, 256, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+	ComPtr<ID3D11Texture2D> depth;
+	ComPtr<ID3D11DepthStencilView> depth_view;
+	EXPECT_HR(game.device->CreateTexture2D(&depth_desc, nullptr, &depth));
+	EXPECT_HR(game.device->CreateDepthStencilView(depth.Get(), nullptr, &depth_view));
+
+	for (bool reversed : {false, true}) {
+		// The usual test, and Unreal's, where nearer is larger. The same scene is then seen from its other side:
+		D3D11_DEPTH_STENCIL_DESC test = {TRUE, D3D11_DEPTH_WRITE_MASK_ALL, reversed ? D3D11_COMPARISON_GREATER_EQUAL : D3D11_COMPARISON_LESS_EQUAL};
+		ComPtr<ID3D11DepthStencilState> depth_state;
+		EXPECT_HR(game.device->CreateDepthStencilState(&test, &depth_state));
+		D3D11_RASTERIZER_DESC raster = {D3D11_FILL_SOLID, D3D11_CULL_BACK, FALSE, 0, 0, 0, TRUE};
+		ComPtr<ID3D11RasterizerState> front_faces, back_faces;
+		EXPECT_HR(game.device->CreateRasterizerState(&raster, &front_faces));
+		raster.CullMode = D3D11_CULL_FRONT;
+		EXPECT_HR(game.device->CreateRasterizerState(&raster, &back_faces));
+
+		auto draw = [&](const Box &box, ID3D11VertexShader *shell_shader) {
+			auto vertices = game.buffer((UINT)box.vertices.size() * 4, D3D11_BIND_VERTEX_BUFFER, box.vertices.data());
+			auto indices = game.buffer((UINT)box.indices.size() * 2, D3D11_BIND_INDEX_BUFFER, box.indices.data());
+			ID3D11DeviceContext *context = game.context.Get();
+			const float clear[4] = {};
+			ID3D11RenderTargetView *rtvs[7];
+			for (int t = 0; t < 7; t++) {
+				rtvs[t] = views[t].Get();
+				context->ClearRenderTargetView(rtvs[t], clear);
+			}
+			context->ClearDepthStencilView(depth_view.Get(), D3D11_CLEAR_DEPTH, reversed ? 0.0f : 1.0f, 0);
+			const D3D11_VIEWPORT viewport = {0, 0, 256, 256, 0, 1};
+			context->RSSetViewports(1, &viewport);
+			context->OMSetRenderTargets(7, rtvs, depth_view.Get());
+			context->OMSetDepthStencilState(depth_state.Get(), 0);
+			context->OMSetBlendState(nullptr, nullptr, ~0u);
+			context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			context->IASetInputLayout(layout.Get());
+			context->IASetIndexBuffer(indices.Get(), DXGI_FORMAT_R16_UINT, 0);
+			ID3D11Buffer *vbs[] = {vertices.Get(), skin_buffer.Get()};
+			const UINT strides[] = {32, 8}, offsets[] = {0, 0};
+			context->IASetVertexBuffers(0, 2, vbs, strides, offsets);
+			context->VSSetConstantBuffers(4, 1, bones.GetAddressOf());
+			context->PSSetConstantBuffers(0, 1, material.GetAddressOf());
+
+			context->RSSetState((reversed ? back_faces : front_faces).Get());
+			context->VSSetShader(shell.Get(), nullptr, 0);
+			context->VSSetConstantBuffers(0, 1, flat.GetAddressOf());
+			context->PSSetShader(body.Get(), nullptr, 0);
+			context->DrawIndexed((UINT)box.indices.size(), 0, 0);
+			auto alone = game.read(targets[0].Get(), 4);
+
+			context->OMSetRenderTargets(7, rtvs, depth_view.Get());
+			context->RSSetState((reversed ? front_faces : back_faces).Get());
+			context->VSSetShader(shell_shader, nullptr, 0);
+			context->VSSetConstantBuffers(0, 1, wide.GetAddressOf());
+			context->PSSetShader(outline.Get(), nullptr, 0);
+			context->DrawIndexed((UINT)box.indices.size(), 0, 0);
+
+			ComPtr<ID3D11VertexShader> after;
+			ComPtr<ID3D11RasterizerState> state_after;
+			context->VSGetShader(&after, nullptr, nullptr);
+			context->RSGetState(&state_after);
+			check(after.Get() == shell_shader && state_after == (reversed ? front_faces : back_faces), "the game's state is back after the draw");
+
+			struct { unsigned ring = 0, inside = 0, body = 0; } seen;
+			auto both = game.read(targets[0].Get(), 4);
+			for (size_t i = 0; i < both.size(); i += 4) {
+				const bool red = both[i] > 128, was_body = alone[i + 2] > 128;
+				seen.ring += red && !was_body;
+				seen.inside += red && was_body;
+				seen.body += was_body;
+			}
+			return seen;
+		};
+
+		const Box closed(0), open(reversed ? 1 : -1);
+		const auto a = draw(closed, shell.Get()), b = draw(open, shell.Get()), c = draw(closed, rigid.Get());
+		printf("  %s: closed %u of %u pixels outside the mesh and %u on it, open %u and %u, without bones %u outside\n", reversed ? "greater" : "less", a.ring, a.body, a.inside, b.ring, b.inside, c.ring);
+		check(!a.ring && !a.inside, "a closed mesh shows nothing of its outline");
+		// What the camera sees through the missing face is now the back of the others, which the body's draw culls:
+		check(b.ring > 500, "an open mesh still has its inside");
+		check(c.ring > 500, "what has no bones keeps its outline");
+	}
+	check(game.log().find("lays them on the mesh now") != std::string::npos, "the log tells");
+}
+
 // The same frames under two runtimes have to be the same to the last bit, see run.ps1.
 SCENE_CASE(picture)
 {

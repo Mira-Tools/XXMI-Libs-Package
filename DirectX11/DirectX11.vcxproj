@@ -191,6 +191,8 @@
     <ClCompile Include="Mira\DrawFilters.cpp" />
     <ClCompile Include="Mira\Dxbc.cpp" />
     <ClCompile Include="Mira\UidShader.cpp" />
+    <ClCompile Include="Mira\DxbcFlow.cpp" />
+    <ClCompile Include="Mira\OutlineShader.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d11\d3d11_resource_call_vtable.inl" />
@@ -307,6 +309,8 @@
     <ClInclude Include="Mira\Dxbc.h" />
     <ClInclude Include="Mira\DxbcWriter.h" />
     <ClInclude Include="Mira\UidShader.h" />
+    <ClInclude Include="Mira\DxbcFlow.h" />
+    <ClInclude Include="Mira\OutlineShader.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="DirectX11.rc" />

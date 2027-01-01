@@ -26,6 +26,9 @@ namespace Mira::DrawFilters {
 	// What a draw found bound and has to put back. Null: not replaced.
 	struct Replaced {
 		ID3D11PixelShader *pixel_shader = nullptr;
+		ID3D11VertexShader *vertex_shader = nullptr;
+		ID3D11RasterizerState *rasterizer = nullptr;
+		bool rasterizer_replaced = false; // null is a state too
 	};
 	// Before anything else is done with a draw. False: it is left out, Mods do not see it either.
 	bool BeforeDraw(HackerContext *context, Replaced *replaced);

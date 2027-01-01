@@ -8,6 +8,7 @@
 #include "../HackerContext.h"
 #include "../HackerDevice.h"
 #include "../input.h"
+#include "OutlineShader.h"
 #include "UidShader.h"
 
 using Microsoft::WRL::ComPtr;
@@ -20,13 +21,26 @@ namespace {
 
 struct PixelShader {
 	bool text = false;
+	bool outline = false;
 	ComPtr<ID3D11PixelShader> cut; // the text without the UID, for a back buffer of
 	UINT cut_width = 0, cut_height = 0;
 };
 
+struct VertexShader {
+	bool skinned = false;
+	ComPtr<ID3D11VertexShader> flat; // the outline laid on the mesh
+};
+
+struct Rasterizer {
+	ComPtr<ID3D11RasterizerState> original; // kept, so that its address stays its own
+	ComPtr<ID3D11RasterizerState> away[2];  // biased to smaller and to larger depths
+};
+
 // Everything below is guarded by G->mCriticalSection, which the shaders' code is too
-bool hide_uid;
+bool hide_uid, hide_outlines;
 std::unordered_map<ID3D11PixelShader*, PixelShader> pixel_shaders;
+std::unordered_map<ID3D11VertexShader*, VertexShader> vertex_shaders;
+std::unordered_map<ID3D11RasterizerState*, Rasterizer> rasterizers;
 UINT back_buffer_width, back_buffer_height;
 
 std::atomic<bool> hud_hidden = false;
@@ -34,7 +48,7 @@ std::atomic<ID3D11Resource*> back_buffer = nullptr; // only compared with
 
 void UpdateActive()
 {
-	active = hide_uid || hud_hidden;
+	active = hide_uid || hide_outlines || hud_hidden;
 }
 
 // ---------------------------------------------------- The interface ----------------------------------------------------
@@ -87,8 +101,31 @@ PixelShader &Find(ID3D11PixelShader *handle)
 	if (!added || !LoadShader(handle, &shader))
 		return found;
 
-	found.text = IsTextShader(shader);
+	if (hide_uid && IsTextShader(shader)) {
+		found.text = true;
+	} else if (hide_outlines && IsOutlinePixelShader(shader)) {
+		found.outline = true;
+	}
 	return found;
+}
+
+VertexShader &Find(ID3D11VertexShader *handle, ID3D11Device *device)
+{
+	auto [i, added] = vertex_shaders.try_emplace(handle);
+	Dxbc shader;
+	if (!added || !LoadShader(handle, &shader) || !IsSkinnedVertexShader(shader))
+		return i->second;
+
+	std::string why;
+	const std::vector<uint8_t> code = FlattenOutline(shader, &why);
+	i->second.skinned = true;
+	if (!code.empty() && FAILED(device->CreateVertexShader(code.data(), code.size(), nullptr, &i->second.flat)))
+		why = "the changed shader is refused";
+	if (i->second.flat)
+		LogInfo("Outlines: a vertex shader lays them on the mesh now\n");
+	else
+		LogInfo("Outlines: draws are left out, as their vertex shader cannot be changed: %s\n", why.c_str());
+	return i->second;
 }
 
 ID3D11PixelShader *CutUid(PixelShader &shader, ID3D11PixelShader *handle, ID3D11Device *device)
@@ -113,6 +150,65 @@ ID3D11PixelShader *CutUid(PixelShader &shader, ID3D11PixelShader *handle, ID3D11
 	return shader.cut.Get();
 }
 
+// ------------------------------------------------------- Outlines -------------------------------------------------------
+
+// Enough for the shell's back faces to lose where they meet the front faces at a silhouette, and far less than a
+// centimetre of cloth, so that a back face nothing covers is still seen.
+constexpr INT SHELL_DEPTH_BIAS = 16;
+constexpr FLOAT SHELL_SLOPE_BIAS = 2.0f;
+
+ID3D11RasterizerState *AwayFromCamera(ID3D11DeviceContext1 *context, ID3D11Device *device, ID3D11RasterizerState *original)
+{
+	ComPtr<ID3D11DepthStencilState> depth;
+	D3D11_DEPTH_STENCIL_DESC depth_desc = {};
+	UINT stencil;
+	context->OMGetDepthStencilState(&depth, &stencil);
+	if (depth)
+		depth->GetDesc(&depth_desc);
+	else
+		depth_desc = {TRUE, D3D11_DEPTH_WRITE_MASK_ALL, D3D11_COMPARISON_LESS};
+
+	bool larger;
+	if (depth_desc.DepthEnable && (depth_desc.DepthFunc == D3D11_COMPARISON_LESS || depth_desc.DepthFunc == D3D11_COMPARISON_LESS_EQUAL))
+		larger = true;
+	else if (depth_desc.DepthEnable && (depth_desc.DepthFunc == D3D11_COMPARISON_GREATER || depth_desc.DepthFunc == D3D11_COMPARISON_GREATER_EQUAL))
+		larger = false;
+	else
+		return nullptr;
+
+	Rasterizer &r = rasterizers[original];
+	r.original = original;
+	ComPtr<ID3D11RasterizerState> &state = r.away[larger];
+	if (!state) {
+		D3D11_RASTERIZER_DESC desc = {D3D11_FILL_SOLID, D3D11_CULL_BACK, FALSE, 0, 0, 0, TRUE};
+		if (original)
+			original->GetDesc(&desc);
+		desc.DepthBias += larger ? SHELL_DEPTH_BIAS : -SHELL_DEPTH_BIAS;
+		desc.SlopeScaledDepthBias += larger ? SHELL_SLOPE_BIAS : -SHELL_SLOPE_BIAS;
+		device->CreateRasterizerState(&desc, &state);
+	}
+	return state.Get();
+}
+
+// False: the draw has to be left out.
+bool ReplaceOutline(HackerContext *hacker, ID3D11DeviceContext1 *context, ID3D11Device *device, Replaced *replaced)
+{
+	const VertexShader &vertex = Find(hacker->mCurrentVertexShaderHandle, device);
+	if (!vertex.skinned)
+		return true;
+	if (!vertex.flat)
+		return false;
+
+	context->VSGetShader(&replaced->vertex_shader, nullptr, nullptr);
+	context->VSSetShader(vertex.flat.Get(), nullptr, 0);
+	context->RSGetState(&replaced->rasterizer);
+	if (ID3D11RasterizerState *away = AwayFromCamera(context, device, replaced->rasterizer)) {
+		context->RSSetState(away);
+		replaced->rasterizer_replaced = true;
+	}
+	return true;
+}
+
 } // namespace
 
 bool InterfaceHidden()
@@ -135,9 +231,12 @@ void OnConfigLoaded(const DisplaySettings &settings)
 
 	CriticalSectionGuard(&G->mCriticalSection);
 	hide_uid = settings.uid;
+	hide_outlines = settings.outlines;
 	UpdateActive();
 	// Each was looked at for the options of its time
 	pixel_shaders.clear();
+	vertex_shaders.clear();
+	rasterizers.clear();
 
 	if (!settings.hud_key.empty()) {
 		std::wstring key(settings.hud_key.begin(), settings.hud_key.end());
@@ -169,6 +268,7 @@ void Forget(ID3D11DeviceChild *shader)
 {
 	CriticalSectionGuard(&G->mCriticalSection);
 	pixel_shaders.erase(static_cast<ID3D11PixelShader*>(shader));
+	vertex_shaders.erase(static_cast<ID3D11VertexShader*>(shader));
 }
 
 bool BeforeDraw(HackerContext *hacker, Replaced *replaced)
@@ -182,10 +282,13 @@ bool BeforeDraw(HackerContext *hacker, Replaced *replaced)
 		return true;
 
 	CriticalSectionGuard(&G->mCriticalSection);
-	if (!hide_uid)
+	if (!hide_uid && !hide_outlines)
 		return true;
 	ID3D11Device *device = hacker->GetHackerDevice()->GetPassThroughOrigDevice1();
 	PixelShader &shader = Find(handle);
+	if (shader.outline && hacker->mCurrentVertexShaderHandle)
+		return ReplaceOutline(hacker, context, device, replaced);
+
 	if (shader.text) {
 		if (ID3D11PixelShader *cut = CutUid(shader, handle, device)) {
 			context->PSGetShader(&replaced->pixel_shader, nullptr, nullptr);
@@ -202,6 +305,14 @@ void AfterDraw(HackerContext *hacker, Replaced *replaced)
 		context->PSSetShader(replaced->pixel_shader, nullptr, 0);
 		replaced->pixel_shader->Release();
 	}
+	if (replaced->vertex_shader) {
+		context->VSSetShader(replaced->vertex_shader, nullptr, 0);
+		replaced->vertex_shader->Release();
+	}
+	if (replaced->rasterizer_replaced)
+		context->RSSetState(replaced->rasterizer);
+	if (replaced->rasterizer)
+		replaced->rasterizer->Release();
 	*replaced = Replaced();
 }
 

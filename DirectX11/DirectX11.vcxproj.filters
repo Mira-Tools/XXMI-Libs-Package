@@ -273,6 +273,12 @@
     <ClCompile Include="Mira\UidShader.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\DxbcFlow.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\OutlineShader.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ResourceLoading.h" />
@@ -592,6 +598,12 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\UidShader.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\DxbcFlow.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\OutlineShader.h">
       <Filter>Mira</Filter>
     </ClInclude>
   </ItemGroup>
