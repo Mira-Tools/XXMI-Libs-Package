@@ -180,6 +180,7 @@ global $gate = 0
 global $gated = 0
 global $lamp = 0
 global $held = 0
+global $late = 0
 global $ran = 0
 [KeyCoat]
 key = no_modifiers VK_F8
@@ -198,6 +199,12 @@ $lamp = 1
 key = VK_F18
 type = hold
 $held = 1
+[KeyLate]
+key = VK_F14
+type = hold
+delay = 150
+release_delay = 150
+$late = 1
 [KeyValues]
 key = VK_F17
 $gate = 1
@@ -415,6 +422,20 @@ int operate(const fs::path &root)
 		Sleep(5);
 	CHECK(t.value(drive + "out") == 30 && t.value(drive + "phase") == 1 && t.value(drive + "glow") == .5 && has(t.list, "\"stopped\":false,\"finished\":true"));
 	CHECK(ok(t.use("stop", t.track("Move"))) && t.value(drive + "out") == 22 && t.value(drive + "done") == 0);
+
+	// Nothing changes at the keyboard when this one is due:
+	down[0] = VK_F14;
+	wait_frames(4);
+	CHECK(t.value(keys + "late") == 0);
+	Sleep(200);
+	wait_frames(4);
+	CHECK(t.value(keys + "late") == 1);
+	down[0] = 0;
+	wait_frames(4);
+	CHECK(t.value(keys + "late") == 1);
+	Sleep(200);
+	wait_frames(4);
+	CHECK(t.value(keys + "late") == 0);
 
 	// ---- Hidden ----
 	const std::string paint = "paint.ini\\\\";

@@ -140,6 +140,7 @@ static struct {
 		unsigned frame = 0;
 		bool down = false;
 	} keys[256];
+	std::vector<unsigned char> asked; // the ones of this frame
 
 	bool Down(int vkey)
 	{
@@ -149,10 +150,35 @@ static struct {
 		if (keys[vkey].frame != frame) {
 			keys[vkey].down = GetAsyncKeyState(vkey) < 0;
 			keys[vkey].frame = frame;
+			asked.push_back((unsigned char)vkey);
 		}
 		return keys[vkey].down;
 	}
+
+	void NextFrame()
+	{
+		// 0 is what a key never asked for has:
+		if (!++frame)
+			frame = 1;
+		asked.clear();
+	}
+
+	// Whether every key that was asked for is as it was then. What the
+	// bindings made of their keys would be the same as well, including
+	// which ones they did not get to ask for:
+	bool Same() const
+	{
+		for (unsigned char vkey : asked) {
+			if ((GetAsyncKeyState(vkey) < 0) != keys[vkey].down)
+				return false;
+		}
+		return true;
+	}
 } key_states;
+
+// An action that may do something without any key changing has the next frame
+// look at all of them again:
+static bool actions_waiting = true;
 
 // The check for < 0 is a little odd.  The reason to use this form is because
 // the call can also set the low bit in different situations that can theoretically
@@ -188,8 +214,10 @@ RepeatingInputAction::RepeatingInputAction(InputButton *button, shared_ptr<Input
 bool RepeatingInputAction::Dispatch(HackerDevice *device)
 {
 	int ms = (1000 / repeatRate);
-	if (GetTickCount64() < (lastTick + ms))
+	if (GetTickCount64() < (lastTick + ms)) {
+		actions_waiting = true;
 		return false;
+	}
 
 	bool state = button->CheckState();
 
@@ -237,6 +265,7 @@ bool DelayedInputAction::Dispatch(HackerDevice *device)
 			listener->UpEvent(device);
 			return true;
 		}
+		actions_waiting = true;
 	}
 
 	return false;
@@ -513,6 +542,7 @@ void RegisterKeyBinding(LPCWSTR iniKey, const wchar_t *keyName,
 
 	LogInfoW(L"  %s=%s\n", iniKey, keyName);
 	actions.push_back(action);
+	actions_waiting = true;
 }
 
 bool RegisterIniKeyBinding(LPCWSTR app, LPCWSTR iniKey,
@@ -574,6 +604,7 @@ void ClearKeyBindings()
 		delete *i;
 
 	actions.clear();
+	actions_waiting = true;
 }
 
 static bool IsAdditionalForegroundWindow(HWND hwnd)
@@ -625,15 +656,28 @@ bool DispatchInputEvents(HackerDevice *device)
 		if (!XInputState[j].connected && ((now == last_time) || (now % 4 != j)))
 			continue;
 
-		XInputState[j].connected =
-			(_XInputGetState(j, &XInputState[j].state) == ERROR_SUCCESS);
+		XInputState_t &pad = XInputState[j], last = pad;
+		pad.connected = (_XInputGetState(j, &pad.state) == ERROR_SUCCESS);
+		// The sticks are of no interest and hardly ever rest:
+		if (pad.connected != last.connected
+				|| pad.state.Gamepad.wButtons != last.state.Gamepad.wButtons
+				|| pad.state.Gamepad.bLeftTrigger != last.state.Gamepad.bLeftTrigger
+				|| pad.state.Gamepad.bRightTrigger != last.state.Gamepad.bRightTrigger)
+			actions_waiting = true;
 	}
 
 	last_time = now;
 
-	// 0 is what a key never asked for has:
-	if (!++key_states.frame)
-		key_states.frame = 1;
+	// A large library has over a thousand bindings, and in nearly every
+	// frame none of them has anything to do:
+	static bool was_disabled;
+	static InputDisableScope was_scope;
+	if (!actions_waiting && was_disabled == G->disable_input && was_scope == G->input_disable_scope && key_states.Same())
+		return false;
+	was_disabled = G->disable_input;
+	was_scope = G->input_disable_scope;
+	actions_waiting = false;
+	key_states.NextFrame();
 
 	for (i = actions.begin(); i != actions.end(); i++) {
 		action = *i;
@@ -645,6 +689,10 @@ bool DispatchInputEvents(HackerDevice *device)
 
 		input_processed |= action->Dispatch(device);
 	}
+
+	// What was done may have disabled others or brought them back:
+	if (input_processed)
+		actions_waiting = true;
 
 	return input_processed;
 }
