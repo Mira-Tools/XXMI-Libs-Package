@@ -2180,7 +2180,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateBuffer(const D3D11_BUFFER_DESC *pD
 
 		EnterCriticalSectionPretty(&G->mCriticalSection);
 			// For stat collection and hash contamination tracking:
-			if (G->hunting && pDesc) {
+			if (G->collect_resource_info && pDesc) {
 				G->mResourceInfo[hash] = *pDesc;
 				G->mResourceInfo[hash].initial_data_used_in_hash = !!data_hash;
 			}
@@ -2228,7 +2228,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture1D(const D3D11_TEXTURE1D_DE
 		EnterCriticalSectionPretty(&G->mCriticalSection);
 
 			// For stat collection and hash contamination tracking:
-			if (G->hunting && pDesc) {
+			if (G->collect_resource_info && pDesc) {
 				G->mResourceInfo[hash] = *pDesc;
 				G->mResourceInfo[hash].initial_data_used_in_hash = !!data_hash;
 			}
@@ -2339,7 +2339,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture2D(const D3D11_TEXTURE2D_DE
 		LeaveCriticalSection(&G->mResourcesLock);
 
 		EnterCriticalSectionPretty(&G->mCriticalSection);
-			if (G->hunting && pDesc) {
+			if (G->collect_resource_info && pDesc) {
 				G->mResourceInfo[hash] = *pDesc;
 				G->mResourceInfo[hash].initial_data_used_in_hash = !!data_hash;
 			}
@@ -2405,7 +2405,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateTexture3D(const D3D11_TEXTURE3D_DE
 				memcpy(&handle_info->desc3D, pDesc, sizeof(D3D11_TEXTURE3D_DESC));
 		LeaveCriticalSection(&G->mResourcesLock);
 		EnterCriticalSectionPretty(&G->mCriticalSection);
-			if (G->hunting && pDesc) {
+			if (G->collect_resource_info && pDesc) {
 				G->mResourceInfo[hash] = *pDesc;
 				G->mResourceInfo[hash].initial_data_used_in_hash = !!data_hash;
 			}

@@ -249,8 +249,10 @@ void FrameAnalysisContext::FrameAnalysisLogResourceHashInline(ID3D11Resource *re
 		if (orig_hash != hash)
 			fprintf(frame_analysis_log, " orig_hash=%08x", orig_hash);
 
-		info = &G->mResourceInfo.at(orig_hash);
-		if (info->hash_contaminated) {
+		// Not collected for what was created while hunting was off:
+		auto info_i = G->mResourceInfo.find(orig_hash);
+		info = info_i == G->mResourceInfo.end() ? nullptr : &info_i->second;
+		if (info && info->hash_contaminated) {
 			fprintf(frame_analysis_log, " hash_contamination=");
 			if (!info->map_contamination.empty())
 				fprintf(frame_analysis_log, "Map,");

@@ -494,6 +494,9 @@ struct Globals
 	MarkingAction marking_actions;
 
 	UINT hunting;
+	// Whether to collect mResourceInfo. hunting itself never stays at 0, but
+	// with it set to 0 in the d3dx.ini nothing can show what is collected:
+	bool collect_resource_info = false;
 	int overlay_buffer_hash_lifetime;
 	bool fix_enabled;
 	bool config_reloadable;

@@ -1281,7 +1281,7 @@ void MarkResourceHashContaminated(ID3D11Resource *dest, UINT DstSubresource,
 	D3D11_RESOURCE_DIMENSION dim;
 	Profiling::State profiling_state;
 
-	if (!dest)
+	if (!dest || !G->collect_resource_info)
 		return;
 
 	if (Profiling::mode == Profiling::Mode::SUMMARY) {

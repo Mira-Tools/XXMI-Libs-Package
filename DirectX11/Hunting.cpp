@@ -1961,6 +1961,7 @@ void ParseHuntingSection()
 
 	LogInfo("[Hunting]\n");
 	G->hunting = GetIniInt(L"Hunting", L"hunting", 0, NULL);
+	G->collect_resource_info = G->hunting != HUNTING_MODE_DISABLED || G->DumpUsage;
 
 	// Number of frames a IB/VB buffer hash can remain in the overlay tracking
 	// cache without being encountered again before it is purged.
