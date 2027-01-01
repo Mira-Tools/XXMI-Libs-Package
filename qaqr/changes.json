@@ -12,7 +12,8 @@
     "A config reload with unchanged ShaderRegex sections relinks each shader's matched groups and reuses its patched shader instead of reading the cache files and creating it again",
     "The ShaderRegex cache hash covers whole lines (lengths were in characters, not bytes), so editing the end of a pattern or replacement no longer keeps a stale cached patch",
     "Faster config parsing with identical results: scan the UTF-8 text decoded by the upstream reader line by line, ASCII case folding without per-character locale lookups, and the command list optimiser collapsing else-if chains in one pass",
-    "A DirectComposition swap chain (no window, such as EFF's Ins panel) is handed back unwrapped with no display overrides, so DirectComposition can take it, and only the swap chain of the game's window sets res_width and res_height"
+    "A DirectComposition swap chain (no window, such as EFF's Ins panel) is handed back unwrapped with no display overrides, so DirectComposition can take it, and only the swap chain of the game's window sets res_width and res_height",
+    "Count which [TextureOverride] sections match, and let mesh sections go by the new hash of their mesh after a game update when segments, bones and shape keys agree and nothing else fits (mira-match.ini, mira-remap.txt)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

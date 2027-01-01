@@ -222,6 +222,12 @@
     <ClCompile Include="Mira\Match.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\MatchMesh.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\MatchRules.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ResourceLoading.h" />
@@ -478,6 +484,12 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\MatchTally.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\MatchMesh.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\MatchRules.h">
       <Filter>Mira</Filter>
     </ClInclude>
   </ItemGroup>

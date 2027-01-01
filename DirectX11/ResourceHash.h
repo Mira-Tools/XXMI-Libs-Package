@@ -402,9 +402,11 @@ struct TextureOverride;
 // match_index_count still runs on each lookup. Lists keep the order of the
 // uncached lookup: hash_matches points into G->mTextureOverrideMap and
 // fuzzy_matches is the matching subset of G->mFuzzyTextureOverrides.
+// remapped are sections of another hash, see Mira/Match.h.
 struct TextureOverrideCandidates
 {
 	std::vector<TextureOverride>* hash_matches = nullptr;
+	const std::vector<TextureOverride*>* remapped = nullptr;
 	std::vector<TextureOverride*> fuzzy_matches;
 };
 

@@ -390,6 +390,14 @@ static bool get_namespaced_section_path(const wchar_t *section, wstring *ret)
 	return _get_namespaced_section_path(&ini_sections, section, ret);
 }
 
+void for_each_ini_section(const wchar_t *prefix, const std::function<void(const wstring &section, const wstring &path, const wstring &ini_namespace, const IniSectionVector &lines)> &visit)
+{
+	IniSections::iterator i, upper = prefix_upper_bound(ini_sections, wstring(prefix));
+
+	for (i = ini_sections.lower_bound(wstring(prefix)); i != upper; i++)
+		visit(i->first, i->second.ini_path.empty() ? i->second.ini_namespace : i->second.ini_path, i->second.ini_namespace, i->second.kv_vec);
+}
+
 static void ParseIniSectionLine(wstring *wline, wstring *section,
 		int *warn_duplicates, bool *warn_lines_without_equals,
 		IniSection **section_entry, const wstring *ini_namespace,

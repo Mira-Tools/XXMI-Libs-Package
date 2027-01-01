@@ -22,6 +22,7 @@
 #include "Hunting.h"
 #include "cursor.h"
 #include "Mira/Scripts.h"
+#include "Mira/Match.h"
 
 #include <D3DCompiler.h>
 
@@ -11696,6 +11697,9 @@ void ResourceCopyTarget::MatchTextureOverrides(CommandListState *state, const Re
 	{
 		find_texture_overrides_for_resource(resource, matches, state->call_info);
 	}
+
+	if (Mira::Match::Concerned(*this, state->call_info))
+		Mira::Match::Observe(*this, state, resource);
 
 	//COMMAND_LIST_LOG(state, "  found texture hash = %08llx\n", hash);
 }

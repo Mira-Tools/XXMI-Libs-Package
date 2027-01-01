@@ -13,6 +13,7 @@
 #include "CommandList.h"
 #include "profiling.h"
 #include "Mira/Scripts.h"
+#include "Mira/Match.h"
 #include "ReShadeRuntime.hpp"
 #include "dll_log.hpp"
 #include "com_ptr.hpp"
@@ -312,6 +313,7 @@ void HackerSwapChain::RunFrameActions()
 	// incremented when we call the original present call:
 	G->frame_no++;
 	mHackerContext->ResetCallCounters();
+	Mira::Match::FrameEnd(mHackerContext);
 
 	// When not hunting most keybindings won't have been registered, but
 	// still skip the below logic that only applies while hunting.

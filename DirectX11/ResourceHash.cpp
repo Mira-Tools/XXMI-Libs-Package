@@ -6,6 +6,7 @@
 #include "globals.h"
 #include "profiling.h"
 #include "overlay.h"
+#include "Mira/Match.h"
 
 #include <DirectXTex.h>
 
@@ -1943,6 +1944,7 @@ void find_texture_override_for_hash(uint32_t hash, TextureOverrideMatches *match
 	i = lookup_textureoverride(hash);
 	if (i == G->mTextureOverrideMap.end())
 		return;
+	Mira::Match::Seen(hash);
 
 	for (j = i->second.begin(); j != i->second.end(); j++) {
 		if (matches_draw_info(&(*j), call_info))
@@ -2098,11 +2100,14 @@ TextureOverrideCandidates* get_texture_override_candidates(ID3D11Resource *resou
 
 	if (handle_info->texture_override_hash != handle_info->hash) {
 		candidates->hash_matches = NULL;
+		candidates->remapped = Mira::Match::Remapped(handle_info->hash);
 
 		if (handle_info->hash && !G->mTextureOverrideMap.empty()) {
 			TextureOverrideMap::iterator i = lookup_textureoverride(handle_info->hash);
-			if (i != G->mTextureOverrideMap.end())
+			if (i != G->mTextureOverrideMap.end()) {
 				candidates->hash_matches = &i->second;
+				Mira::Match::Seen(handle_info->hash);
+			}
 		}
 
 		handle_info->texture_override_hash = handle_info->hash;
@@ -2211,6 +2216,12 @@ void find_texture_overrides_for_resource(ID3D11Resource *resource, TextureOverri
 			for (TextureOverride &to : *candidates->hash_matches) {
 				if (matches_draw_info(&to, call_info))
 					matches->push_back(&to);
+			}
+		}
+		if (candidates->remapped) {
+			for (TextureOverride *to : *candidates->remapped) {
+				if (matches_draw_info(to, call_info))
+					matches->push_back(to);
 			}
 		}
 		for (TextureOverride *to : candidates->fuzzy_matches) {
