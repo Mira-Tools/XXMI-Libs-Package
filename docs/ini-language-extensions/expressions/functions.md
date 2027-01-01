@@ -1,6 +1,6 @@
 # Functions
 
-Expressions support a set of HLSL-style unary functions. All functions use explicit function-call syntax with required `()` to provide unambiguous parsing.
+Expressions support a set of HLSL-style functions. All functions use explicit function-call syntax with required `()` to provide unambiguous parsing.
 
 Function behavior follows the corresponding HLSL functions where an equivalent exists.
 
@@ -41,6 +41,9 @@ Function behavior follows the corresponding HLSL functions where an equivalent e
 
 ## Clamping
 
+* [`min`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-min) — returns the smallest of two or more values: `min($a, $b, 1)`.
+* [`max`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-max) — returns the largest of two or more values.
+* [`clamp`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-clamp) — clamps a value to a range: `clamp($x, $min, $max)`.
 * [`saturate`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-saturate) — clamps the input value to the range `[0, 1]`.
 
 ## Procedural Functions

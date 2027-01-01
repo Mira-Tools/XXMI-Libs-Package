@@ -1216,6 +1216,20 @@ bail:
 	return false;
 }
 
+// The comma that ends an argument, as opposed to one between the values of a function in it.
+static size_t find_argument_end(const wstring &val, size_t pos)
+{
+	for (int depth = 0; pos < val.size(); pos++) {
+		if (val[pos] == L'(')
+			depth++;
+		else if (val[pos] == L')')
+			depth--;
+		else if (val[pos] == L',' && depth <= 0)
+			return pos;
+	}
+	return wstring::npos;
+}
+
 static bool ParseDrawCommandArgs(const wchar_t* section, wstring *val, DrawCommand *operation, bool indirect, int nargs, const wstring *ini_namespace, CommandListScope *scope)
 {
 	size_t start = 0, end;
@@ -1243,7 +1257,7 @@ static bool ParseDrawCommandArgs(const wchar_t* section, wstring *val, DrawComma
 	}
 
 	for (i = 0; i < nargs; i++) {
-		end = val->find(L',', start);
+		end = find_argument_end(*val, start);
 
 		sub = val->substr(start, end - start);
 		if (!operation->args[i].parse(&sub, ini_namespace, scope))
@@ -5109,6 +5123,20 @@ static constexpr std::wstring_view function_tokens[] = {
 	L"random"
 };
 
+// Functions of several values. min(a, b, c) is parsed as (a ,min b ,min c),
+// each comma being an operator of the lowest precedence for the function whose parentheses it is in.
+struct MultiArgumentFunction {
+	std::wstring_view name;
+	const wchar_t* separators[2]; // for the first comma, and for the ones after it
+	size_t max_arguments;
+	size_t min_arguments;
+};
+static constexpr MultiArgumentFunction multi_argument_functions[] = {
+	{ L"min",   { L",min", L",min" }, SIZE_MAX, 2 },
+	{ L"max",   { L",max", L",max" }, SIZE_MAX, 2 },
+	{ L"clamp", { L",max", L",min" }, 3, 3 },
+};
+
 static constexpr std::wstring_view operator_tokens[] = {
 	// Three character tokens first:
 	L"===", L"!==",
@@ -5131,7 +5159,8 @@ enum CommandListOperatorMask
 	OP_BITWISE_XOR = 1 << 8,
 	OP_BITWISE_OR = 1 << 9,
 	OP_AND = 1 << 10,
-	OP_OR = 1 << 11
+	OP_OR = 1 << 11,
+	OP_ARGUMENT = 1 << 12
 };
 
 static uint32_t GetOperatorMask(const wchar_t* token, size_t length)
@@ -5219,6 +5248,17 @@ static std::wstring_view lex_function(std::wstring_view remain)
 	}
 
 	return {};
+}
+
+static const MultiArgumentFunction* lex_multi_argument_function(std::wstring_view remain)
+{
+	for (const MultiArgumentFunction& fn : multi_argument_functions)
+	{
+		if (remain.size() > fn.name.size() && remain.starts_with(fn.name) && remain[fn.name.size()] == L'(')
+			return &fn;
+	}
+
+	return nullptr;
 }
 
 // Lexes and constructs the operand at the start of `remain`, which must not begin with whitespace.
@@ -5392,6 +5432,13 @@ static void tokenise(const wstring* expression, CommandListSyntaxTree* tree, con
 	size_t pos = 0;
 	bool last_was_operand = false;
 
+	// The open parentheses, with the function of several values they belong to, if any:
+	struct OpenParenthesis {
+		const MultiArgumentFunction* function;
+		size_t arguments;
+	};
+	std::vector<OpenParenthesis> open;
+
 	LogDebug("    Tokenising \"%S\"\n", expr.c_str());
 
 	while (true)
@@ -5414,9 +5461,44 @@ static void tokenise(const wstring* expression, CommandListSyntaxTree* tree, con
 
 			LogDebug("      Operator: \"%S\"\n", op.data());
 
+			if (op == L"(") {
+				open.push_back({nullptr, 1});
+			} else if (op == L")" && !open.empty()) {
+				if (open.back().function && open.back().arguments < open.back().function->min_arguments)
+					throw CommandListSyntaxError(L"Not enough values for " + wstring(open.back().function->name), friendly_pos);
+				open.pop_back();
+			}
+
 			tree->tokens.emplace_back(make_shared<CommandListOperatorToken>(friendly_pos, wstring(op)));
 
 			pos += op.size();
+			last_was_operand = false;
+			continue;
+		}
+
+		if (const MultiArgumentFunction* fn = lex_multi_argument_function(remain))
+		{
+			*operator_mask |= OP_ARGUMENT;
+			open.push_back({fn, 1});
+
+			tree->tokens.emplace_back(make_shared<CommandListOperatorToken>(friendly_pos, L"("));
+
+			pos += fn->name.size() + 1;
+			last_was_operand = false;
+			continue;
+		}
+
+		if (remain[0] == L',' && !open.empty() && open.back().function)
+		{
+			const MultiArgumentFunction* fn = open.back().function;
+
+			if (open.back().arguments == fn->max_arguments)
+				throw CommandListSyntaxError(L"Too many values for " + wstring(fn->name), friendly_pos);
+
+			tree->tokens.emplace_back(make_shared<CommandListOperatorToken>(friendly_pos, fn->separators[open.back().arguments > 1]));
+			open.back().arguments++;
+
+			pos++;
 			last_was_operand = false;
 			continue;
 		}
@@ -5591,6 +5673,10 @@ DEFINE_OPERATOR(and_operator,           "&&", (lhs && rhs));
 
 DEFINE_OPERATOR(or_operator,            "||", (lhs || rhs));
 
+// The commas in min(), max() and clamp(), see multi_argument_functions
+DEFINE_OPERATOR(min_operator,           ",min", (std::min(lhs, rhs)));
+DEFINE_OPERATOR(max_operator,           ",max", (std::max(lhs, rhs)));
+
 // TODO: Ternary if operator
 
 static CommandListOperatorFactoryBase *unary_operators[] = {
@@ -5671,6 +5757,10 @@ static CommandListOperatorFactoryBase *and_operators[] = {
 };
 static CommandListOperatorFactoryBase *or_operators[] = {
 	&or_operator,
+};
+static CommandListOperatorFactoryBase *argument_operators[] = {
+	&min_operator,
+	&max_operator,
 };
 
 static CommandListSyntaxTree::Tokens::iterator transform_operators_token(
@@ -5939,6 +6029,9 @@ bool CommandListExpression::parse(const wstring *expression, const wstring *ini_
 
 		if (operator_mask & OP_OR)
 			transform_operators_recursive(&tree, or_operators, ARRAYSIZE(or_operators), false, false);
+
+		if (operator_mask & OP_ARGUMENT)
+			transform_operators_recursive(&tree, argument_operators, ARRAYSIZE(argument_operators), false, false);
 
 		evaluatable = tree.finalise();
 		log_syntax_tree(evaluatable, "Final syntax tree:\n");
