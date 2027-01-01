@@ -11808,6 +11808,7 @@ void ResourceCopyTarget::SetResource(CommandListState *state, const ResourceCopy
 		vb_stride = binding.stride;
 		vb_offset = binding.offset;
 		mOrigContext1->IASetVertexBuffers(slot, 1, &buf, &vb_stride, &vb_offset);
+		state->slot_cache->OnVertexBufferChanged(slot);
 		break;
 
 	case ResourceCopyTargetType::INDEX_BUFFER:
@@ -12223,11 +12224,14 @@ static_assert(std::is_trivially_destructible_v<ResolvedResource>);
 
 void ResolvedResource::Release()
 {
-	if (info.resource)
-		info.resource->Release();
-	if (info.view)
-		info.view->Release();
+	if (!borrowed) {
+		if (info.resource)
+			info.resource->Release();
+		if (info.view)
+			info.view->Release();
+	}
 
+	borrowed = false;
 	key = ResolvedResourceKey();
 	info = ResourceCopyInfo();
 	described = false;
@@ -12299,6 +12303,25 @@ ResolvedResource *ResourceCopyTarget::ResolveForProperty(CommandListState *state
 
 	if (!entry)
 		entry = new (local) ResolvedResource();
+
+	// What scripts check on every draw call. Most of the work of GetResource() for these is taking references:
+	if (type == ResourceCopyTargetType::VERTEX_BUFFER && !slot_expression && slot < D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT) {
+		const SlotCache::VertexBuffer &bound = state->slot_cache->BorrowVertexBuffer(state->mOrigContext1, slot);
+
+		entry->borrowed = true;
+		entry->info.resource = bound.buffer;
+		entry->info.stride = bound.stride;
+		entry->info.offset = bound.offset;
+		return entry;
+	}
+	if (type == ResourceCopyTargetType::SHADER_RESOURCE && !slot_expression) {
+		const SlotCache::BorrowedView bound = state->slot_cache->BorrowShaderResource(state->mOrigContext1, shader_type, slot);
+
+		entry->borrowed = true;
+		entry->info.resource = bound.resource;
+		entry->info.view = bound.resource ? bound.view : NULL;
+		return entry;
+	}
 
 	state->describing = true;
 	entry->info.resource = GetResource(state, &entry->info, NULL, custom_resource);

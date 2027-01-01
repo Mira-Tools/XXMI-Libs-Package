@@ -1253,7 +1253,8 @@ struct ResolvedResourceKey {
 
 // A target resolved to what it holds, with the description read off it at most once however many properties ask,
 // and the texture filter index worked out at most once however many conditions compare it.
-// Owns the references it resolved.
+// Owns the references it resolved, unless they are borrowed from the slot cache:
+// whatever makes that let go of them invalidates the resolves of the run first.
 struct ResolvedResource {
 	ResolvedResource() = default;
 	ResolvedResource(const ResolvedResource &) = delete;
@@ -1261,6 +1262,7 @@ struct ResolvedResource {
 
 	ResolvedResourceKey key;
 	ResourceCopyInfo info;
+	bool borrowed = false;
 
 	// Only once info.resource is known to be there:
 	// a target with nothing bound resolves to no resource, and has no description to read:

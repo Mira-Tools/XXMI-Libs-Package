@@ -313,6 +313,8 @@ struct SlotCache::Helpers {
 
 SlotCache::SlotCache() :
 	stages(),
+	vertex_buffers(),
+	vertex_buffers_known(0),
 	dirty_stages(0),
 	used_stages(0),
 	output_generation(0)
@@ -357,6 +359,60 @@ void SlotCache::GetShaderResources(ID3D11DeviceContext1 *context, wchar_t shader
 		views[i] = table.current[first + i];
 		Helpers::add_ref(views[i]);
 	}
+}
+
+SlotCache::BorrowedView SlotCache::BorrowShaderResource(ID3D11DeviceContext1 *context, wchar_t shader_type, UINT slot)
+{
+	int index = FindStage(shader_type, slot, 1, SRV_SLOT_COUNT);
+	if (index < 0)
+		return {};
+
+	FillShaderResources(context, index, slot, 1);
+
+	Stage &stage = stages[index];
+	ID3D11ShaderResourceView *view = stage.srv.current[slot];
+	if (!view)
+		return {};
+
+	if (!stage.srv_resource_known[slot]) {
+		ID3D11Resource *resource = nullptr;
+		view->GetResource(&resource);
+		if (resource)
+			resource->Release();
+		stage.srv_resource[slot] = resource;
+		stage.srv_resource_known.set(slot);
+	}
+
+	return { view, stage.srv_resource[slot] };
+}
+
+const SlotCache::VertexBuffer &SlotCache::BorrowVertexBuffer(ID3D11DeviceContext1 *context, UINT slot)
+{
+	VertexBuffer &vb = vertex_buffers[slot];
+
+	if (!(vertex_buffers_known & 1u << slot)) {
+		vb = {};
+		context->IAGetVertexBuffers(slot, 1, &vb.buffer, &vb.stride, &vb.offset);
+		vertex_buffers_known |= 1u << slot;
+	}
+
+	return vb;
+}
+
+void SlotCache::ForgetVertexBuffers(uint32_t slots)
+{
+	slots &= vertex_buffers_known;
+	vertex_buffers_known &= ~slots;
+
+	for (unsigned slot = 0; slots; slot++, slots >>= 1) {
+		if (slots & 1)
+			Helpers::release(vertex_buffers[slot].buffer);
+	}
+}
+
+void SlotCache::OnVertexBufferChanged(UINT slot)
+{
+	ForgetVertexBuffers(1u << slot);
 }
 
 void SlotCache::GetConstantBuffers(ID3D11DeviceContext1 *context, wchar_t shader_type, UINT first, UINT count,
@@ -405,6 +461,7 @@ void SlotCache::SetShaderResources(ID3D11DeviceContext1 *context, wchar_t shader
 		}
 
 		Helpers::set_current(stage.srv, slot, views[i]);
+		stage.srv_resource_known.reset(slot);
 	}
 }
 
@@ -453,6 +510,7 @@ void SlotCache::FillShaderResources(ID3D11DeviceContext1 *context, int index, UI
 
 		for (unsigned i = 0; i < run_count; i++) {
 			Helpers::set_both(table, run_first + i, views[i]);
+			stages[index].srv_resource_known.reset(run_first + i);
 			generation[run_first + i] = output_generation;
 			Helpers::release(views[i]);
 		}
@@ -560,6 +618,7 @@ void SlotCache::FlushConstantBuffers(ID3D11DeviceContext1 *context, int index, D
 void SlotCache::OnOutputsChanged()
 {
 	output_generation++;
+	ForgetVertexBuffers(~0u);
 }
 
 void SlotCache::Reset()
@@ -568,10 +627,12 @@ void SlotCache::Reset()
 	uint32_t used = used_stages;
 	used_stages = 0;
 	dirty_stages = 0;
+	ForgetVertexBuffers(~0u);
 
 	for (unsigned index = 0; used; index++, used >>= 1) {
 		if (!(used & 1))
 			continue;
+		stages[index].srv_resource_known.reset();
 		Helpers::drop_all(stages[index].srv);
 		Helpers::drop_all(stages[index].cb);
 	}

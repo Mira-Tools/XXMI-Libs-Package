@@ -25,6 +25,25 @@ public:
 	void GetShaderResources(ID3D11DeviceContext1 *context, wchar_t shader_type, UINT first, UINT count,
 			ID3D11ShaderResourceView **views);
 
+	// One slot without a reference for the caller, for a read that is over before the slot is set, the outputs change
+	// or the cache is emptied. Until then the cache holds the view, and that its resource.
+	struct BorrowedView {
+		ID3D11ShaderResourceView *view;
+		ID3D11Resource *resource;
+	};
+	BorrowedView BorrowShaderResource(ID3D11DeviceContext1 *context, wchar_t shader_type, UINT slot);
+
+	// The same for a vertex buffer slot, which is only ever read through here.
+	struct VertexBuffer {
+		ID3D11Buffer *buffer;
+		UINT stride;
+		UINT offset;
+	};
+	const VertexBuffer &BorrowVertexBuffer(ID3D11DeviceContext1 *context, UINT slot);
+
+	// For after a vertex buffer was bound straight on the context.
+	void OnVertexBufferChanged(UINT slot);
+
 	// Windows are given in constants of 16 bytes, as XXGetConstantBuffers1 gives them.
 	// A buffer bound whole, rather than with a window, comes back with both at 0.
 	void GetConstantBuffers(ID3D11DeviceContext1 *context, wchar_t shader_type, UINT first, UINT count,
@@ -58,7 +77,7 @@ public:
 
 	// For after the outputs of the context changed, which Flush must have preceded:
 	// binding a render target, depth target, UAV or stream output unbinds whatever view of the same resource is bound.
-	// Which slots that hit is not asked: every shader resource slot confirmed before this is distrusted.
+	// Which slots that hit is not asked: every shader resource and vertex buffer slot confirmed before this is distrusted.
 	void OnOutputsChanged();
 
 	// Drops everything, pending writes included, so Flush first.
@@ -93,6 +112,9 @@ private:
 		Table<ID3D11ShaderResourceView*, SRV_SLOT_COUNT> srv;
 		// The output generation at which each slot's context value was last confirmed.
 		uint32_t srv_generation[SRV_SLOT_COUNT];
+		// The resource of each current view that was asked for, which the view keeps.
+		ID3D11Resource *srv_resource[SRV_SLOT_COUNT];
+		std::bitset<SRV_SLOT_COUNT> srv_resource_known;
 		Table<ConstantBuffer, CB_SLOT_COUNT> cb;
 	};
 
@@ -100,6 +122,10 @@ private:
 	struct Helpers;
 
 	Stage stages[STAGE_COUNT];
+
+	VertexBuffer vertex_buffers[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+	uint32_t vertex_buffers_known; // a bit each, and those are owned
+	void ForgetVertexBuffers(uint32_t slots);
 
 	// The stages that may have a dirty slot, and those that may have any slot at all, a bit each.
 	// Most draws leave both empty, and the masks of the tables are spread over a dozen cache lines.
