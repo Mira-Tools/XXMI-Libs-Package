@@ -8,7 +8,8 @@ What the runtime keeps ready so that a draw call, a frame and a config reload do
 | ---- | ----- | ---------------- |
 | Hash, replacement, pending ShaderRegex analysis and `[ShaderOverride]` of a shader | `HackerContext::FindShaderRecord()` | `ShaderMapsChanged()` is called |
 | `ResourceHandleInfo` of a resource, which has its `[TextureOverride]` candidates | `HackerContext::FindResourceRecord()`, immediate context only. `mCriticalSection` is still taken to read the candidates of a texture, as its hash can change. `texture_override_candidates_current()` says whether they are good. That a resource is not one of the game's is remembered, too | The resource is released, or the game creates one in its place, see `ResourceGeneration()` |
-| What the vertex buffer and view slots that scripts check hold | `SlotCache::BorrowVertexBuffer()`, `BorrowShaderResource()`, for the time of one draw call | A script binds the slot or an output, see `OnVertexBufferChanged()` |
+| What the vertex buffer and view slots that scripts check hold | `SlotCache::BorrowVertexBuffer()`, `BorrowShaderResource()`, for the time of one draw call. View slots checked one after the other are read seven at a time | A script binds the slot or an output, see `OnVertexBufferChanged()` |
+| The resource of a view that scripts check | `Mira::ViewResources::Of()`, from any thread | The view is destroyed, which an object of ours in its private data tells |
 | The `match_first_index` and `match_index_count` of all sections of a hash | `TextureOverrideList::DrawTests()` | The next load makes new ones |
 | Expressions as steps | `ExpressionSteps.inc`, written by `CommandListCommand::seal()` after the optimiser | Never, the next load parses new ones |
 | Outputs and viewports a `[CustomShader]` puts back | `SavedOutputs`, read by the first command that is about to change them | |

@@ -4,6 +4,7 @@
 
 #include "log.h"
 #include "profiling.h"
+#include "Mira/ViewResources.h"
 
 enum StageIndex { VS, HS, DS, GS, PS, CS };
 
@@ -395,11 +396,7 @@ SlotCache::BorrowedView SlotCache::BorrowShaderResource(ID3D11DeviceContext1 *co
 		return {};
 
 	if (!stage.srv_resource_known[slot]) {
-		ID3D11Resource *resource = nullptr;
-		view->GetResource(&resource);
-		if (resource)
-			resource->Release();
-		stage.srv_resource[slot] = resource;
+		stage.srv_resource[slot] = Mira::ViewResources::Of(view);
 		stage.srv_resource_known.set(slot);
 	}
 
