@@ -41,7 +41,7 @@ try {
         Import-Module (Join-Path $taskVisualStudio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
         Enter-VsDevShell -VsInstallPath $taskVisualStudio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
         # Every test is one file that passes when its program ends with 0. A line "// with: ..." near its top names the
-        # sources of the runtime it is compiled with. Tests do not depend on each other and run side by side.
+        # sources of the runtime it is compiled with. It gets the path of the runtime just built. Tests do not depend on each other and run side by side.
         $taskQueue = [Collections.Generic.Queue[object]]::new()
         foreach ($taskFile in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp') {
             $taskFolder = Join-Path $taskWork ('tests/' + $taskFile.BaseName)
@@ -57,7 +57,7 @@ try {
             while ($taskQueue.Count -and $taskRunning.Count -lt $taskSlots) {
                 $taskItem = $taskQueue.Dequeue()
                 # Compiling and running are one unit of work, so a test starts as soon as it is built.
-                $taskCommand = '/d /c "cl.exe ' + $taskItem.Compile + ' && .\test.exe"'
+                $taskCommand = '/d /c "cl.exe ' + $taskItem.Compile + ' && .\test.exe "' + (Join-Path $taskWork 'd3d11.dll') + '""'
                 $taskItem.Process = Start-Process -FilePath $env:ComSpec -ArgumentList $taskCommand -WorkingDirectory $taskItem.Folder -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $taskItem.Folder 'output.txt') -RedirectStandardError (Join-Path $taskItem.Folder 'errors.txt')
                 # Without this the exit code is lost once the process has ended.
                 $null = $taskItem.Process.Handle
@@ -65,7 +65,8 @@ try {
             }
             Start-Sleep -Milliseconds 200
             foreach ($taskItem in @($taskRunning | Where-Object { $_.Process.HasExited })) {
-                $taskLines = @(Get-Content -LiteralPath (Join-Path $taskItem.Folder 'output.txt') -Encoding UTF8) + @(Get-Content -LiteralPath (Join-Path $taskItem.Folder 'errors.txt') -Encoding UTF8) | Where-Object { $_.Trim() }
+                # The program's last line comes last.
+                $taskLines = @(Get-Content -LiteralPath (Join-Path $taskItem.Folder 'errors.txt') -Encoding UTF8) + @(Get-Content -LiteralPath (Join-Path $taskItem.Folder 'output.txt') -Encoding UTF8) | Where-Object { $_.Trim() }
                 if ($taskItem.Process.ExitCode) {
                     $taskFailures += $taskItem.Name
                     Write-Output ('FAIL ' + $taskItem.Name)
