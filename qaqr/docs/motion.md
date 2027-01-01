@@ -241,6 +241,11 @@ Send `motion faces` to list the faces on screen with the keys the game uses at t
 value, silent ones rest, and keys that are not named stay the game's. Scripts that replace shape keys see the changed
 weights. The game must run the shader for the face, which it does while any key is in use.
 
+## Scripts
+
+A Mod can follow the performance with a `[NativeMotionClock…]` section: whether one plays, its seconds and its progress,
+for all performances or for one. See [animation.md](animation.md#performances).
+
 ## Commands
 
 Requests of a tool have the form of `Mira/Control.h`: the words after `motion` go to `Mira::StageCommand`, which

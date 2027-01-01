@@ -174,6 +174,47 @@ $phase = 0
 $done = 0
 $glow = 0
 )");
+	write(root / "Mods/Role/Film/film.ini", R"([Constants]
+global $shown = 0
+global $second = 0
+global $part = 0
+global $other = 0
+global $late = 0
+[NativeMotionClock]
+set = a film
+active = $shown
+time = $second
+phase = $part
+[NativeMotionClockOther]
+set = Another
+active = $other
+[Present]
+if $shown && $second == 0
+  $late = $late + 1
+endif
+[KeyFilm]
+key = VK_F13
+$shown = 0
+$second = 0
+$part = 0
+$other = 0
+$late = 0
+)");
+	// A camera alone: two keys, ten seconds apart.
+	{
+		std::string film = "Vocaloid Motion Data 0002";
+		film.resize(50);
+		const auto put = [&](auto value) { film.append(reinterpret_cast<const char *>(&value), sizeof value); };
+		put(0u), put(0u), put(2u);
+		for (const unsigned frame : {0u, 300u}) {
+			put(frame), put(-45.f);
+			for (int i = 0; i < 6; ++i)
+				put(i == 1 ? 10.f : 0.f);
+			film.append(24, 20);
+			put(30u), put('\0');
+		}
+		write(root / "MMD/A film/camera.vmd", film);
+	}
 	write(root / "Mods/Role/Keys/keys.ini", R"([Constants]
 global persist $coat = 0
 global $gate = 0
@@ -344,7 +385,7 @@ int operate(const fs::path &root)
 	std::string status;
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
-	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":9,"));
+	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":10,"));
 	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\"]"));
 
 	// ---- What is there ----
@@ -468,7 +509,7 @@ int operate(const fs::path &root)
 	const int before = t.generation;
 	CHECK(ok(t.use("files", 0)));
 	const auto reloaded = t.ask("reload");
-	CHECK(has(reloaded, "\"ok\":true,\"generation\":" + std::to_string(before + 1) + ",\"scripts\":9,") && number_after(reloaded, "\"ms\":") > 0);
+	CHECK(has(reloaded, "\"ok\":true,\"generation\":" + std::to_string(before + 1) + ",\"scripts\":10,") && number_after(reloaded, "\"ms\":") > 0);
 	CHECK(refused(t.use("key", coat), "stale") && has(t.ask("status"), "\"hidden\":false"));
 	CHECK(refused(t.use("matches", 0), "stale") && has(t.ask("matches"), "\"generation\":" + std::to_string(before + 1)));
 	CHECK(t.value(keys + "coat") == coat_was && t.value(drive + "out") == 22);
@@ -497,6 +538,22 @@ int operate(const fs::path &root)
 	CHECK(has(settings("mira-display.ini", "[skeleton]\ncopies = on\n[light]\nbrightness = 2.5\n"), R"("failed":[],"reload":false})"));
 	CHECK(has(settings("mira-display.ini", "[light]\nbrightness = bright\n"), R"("failed":[{"file":"mira-display.ini","line":2,"problem":"unknown option or value: brightness = bright"}])"));
 	CHECK(has(settings("mira-stage.ini", "[stage]\nloop=on\n"), R"("read":["stage"])") && has(t.ask("motion"), "\"enabled\":true"));
+	// A script follows the performance.
+	const std::string film = "film.ini\\\\";
+	std::string stage;
+	for (int tries = 0; tries < 400 && !has(stage, "\"id\":\"A film\""); ++tries, Sleep(5))
+		stage = t.ask("motion");
+	CHECK(t.value(film + "shown") == 0 && ok(t.ask("motion play " + std::to_string(int(number_after(stage, "\"library\":"))) + " 0")));
+	for (int tries = 0; tries < 400 && t.value(film + "second") < .1; ++tries)
+		Sleep(5);
+	CHECK(t.value(film + "shown") == 1 && t.value(film + "other") == 0 && ok(t.ask("motion seek 4")) && ok(t.ask("motion pause")));
+	wait_frames(3);
+	CHECK(std::abs(t.value(film + "second") - number_after(t.ask("motion status"), "\"time\":")) < .006 && t.value(film + "second") >= 4);
+	CHECK(std::abs(t.value(film + "second") / 10 - t.value(film + "part")) < 1e-4 && t.value(film + "late") <= 1);
+	CHECK(ok(t.ask("motion stop")));
+	for (int tries = 0; tries < 400 && t.value(film + "shown") != 0; ++tries)
+		Sleep(5);
+	CHECK(t.value(film + "shown") == 0 && t.value(film + "second") == 0 && t.value(film + "part") == 0);
 	CHECK(has(settings("mira-stage.ini", "[stage]\nloop=on\nfade=long\n"), R"("failed":[{"file":"mira-display.ini",)") &&
 		has(t.ask("settings"), R"({"file":"mira-stage.ini","line":3,"problem":"it is not understood"}])") && has(t.ask("motion"), "\"enabled\":true"));
 	CHECK(has(settings("mira-stage.ini", "[stage]\nenabled=off\n"), R"("read":["stage"])") && has(t.ask("motion"), "\"enabled\":false"));

@@ -27,6 +27,9 @@ struct Track {
 	bool driven = false, stopped = false, finished = false; // with a duration or frequency
 };
 
+// The performance that characters dance to now (qaqr/docs/motion.md). `set` is the name of its folder.
+struct Performed { bool on = false; double time = 0, length = 0; std::string_view set; };
+
 class Animations {
 public:
 	using Line = std::pair<std::string, std::string>; // key in lower case
@@ -44,6 +47,8 @@ public:
 	// Add a section. Returns what is wrong with it, and then it is left out.
 	std::string add_track(std::string source, std::string name, std::span<const Line> lines, const Resolve &resolve);
 	std::string add_curve(std::span<const Line> lines, const Resolve &resolve);
+	// [NativeMotionClock...]: tells a script where the performance is.
+	std::string add_motion_clock(std::span<const Line> lines, const Resolve &resolve);
 	// After the last section: takes the playback of unchanged tracks over.
 	// Returns the number of curves dropped because they read another's output.
 	size_t finish(const Animations *previous);
@@ -58,6 +63,9 @@ public:
 	// have seen, then requests for this frame, then the time in seconds.
 	void observe(double number) { last_number = number; }
 	void tick(double now);
+	// Before tick(), while any section asks for it.
+	bool watches_motion() const { return !motions.empty(); }
+	void perform(const Performed &now);
 	// Writes every output again, for baselines that have just changed.
 	void publish();
 	// After the scripts of a frame, so that the next draws see its changes.
@@ -68,7 +76,7 @@ private:
 		enum Playback { Loop, Once, Release } playback = Loop;
 		enum Wave { Sawtooth, Pingpong, Sine, Jitter, Step } wave = Sawtooth;
 		double duration = 0;
-		float *phase{}, *value{}, *finished{}, *baseline{};
+		float *phase{}, *value{}, *finished{}, *playing{}, *baseline{};
 		float low = 0, high = 1;
 	};
 	struct Clock {
@@ -76,6 +84,11 @@ private:
 		float *seconds{}, *frame{}, *active{};
 		Driver driver;
 		bool running = false; // had a frame since it was loaded or restarted
+	};
+	struct Motion {
+		std::string set; // in lower case, empty for any
+		float *active{}, *time{}, *phase{};
+		float values[3]{};
 	};
 	struct Curve {
 		struct Point { float coordinate = 0, value = 0; float *weight{}; };
@@ -90,10 +103,12 @@ private:
 	bool claim(std::span<float *const> outputs);
 	void leave_engine(size_t index);
 	void publish(size_t index);
+	static void publish(const Motion &motion);
 
 	std::vector<Track> rows;
 	std::vector<Clock> clocks;
 	std::vector<Curve> curves;
+	std::vector<Motion> motions;
 	std::deque<ScriptClock> scripts; // operands point into it
 	std::unordered_set<const float *> written;
 	double last_time = 0, last_number = 0;

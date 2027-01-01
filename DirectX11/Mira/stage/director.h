@@ -72,6 +72,8 @@ public:
     // How far the dance has taken over from the game, 0 to 1.
     float presence() const;
     bool playing() const {return show!=nullptr;}
+    // Null without one. The time is the one of the last tick.
+    const motion::Performance *performing(double &time) const {time=clock.time;return show.get();}
     // The part a character dances, or nothing.
     std::optional<size_t> part(uint32_t actor) const;
 

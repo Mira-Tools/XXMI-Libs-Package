@@ -29,6 +29,7 @@
     "The folders and files of the scripts are read ahead of the parser by a few threads, which a reload used to wait for one by one",
     "The line each command was made from is kept in a fifth of the memory, which is a quarter of what a loaded library takes",
     "The game's own sound is turned down while the music of a performance plays, and comes back with every pause, at the end and after a crash (game_volume in mira-stage.ini)",
+    "Scripts follow a performance with [NativeMotionClock...] sections, and [NativeAnimation...] tracks tell with playing = whether their clock runs, as in EFMR",
     "A tool that asks for all keys or matches every few seconds no longer holds up a frame for milliseconds: the answer is put together in slices and formatted on the pipe's thread",
     "A fifth less time for the draw calls of characters: the texture slots that scripts check are read together, and the resource of a view is remembered while the view exists",
     "A reload compiles a [CustomShader] again only when its source, an include or a setting of it changed, whatever cache_shaders says",

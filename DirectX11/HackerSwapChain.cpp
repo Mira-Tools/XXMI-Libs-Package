@@ -240,6 +240,8 @@ void HackerSwapChain::RunFrameActions()
 
 	G->gFPSCounter.Update(system_tick_count);
 
+	// First the pose of the next picture, so that scripts read the time of that one.
+	Mira::StageTick(mHackerDevice, mHackerContext);
 	Mira::Scripts::FrameBegin(mHackerDevice);
 
 	// Run the command list here, before drawing the overlay so that a
@@ -251,7 +253,6 @@ void HackerSwapChain::RunFrameActions()
 	RunCommandList(mHackerDevice, mHackerContext, &G->present_command_list, NULL, false);
 	PublishActivityChannel();
 	Mira::Display::OnPresent(mHackerDevice, mHackerContext, _orig);
-	Mira::StageTick(mHackerDevice, mHackerContext);
 
 	if (G->analyse_frame) {
 		// We don't allow hold to be changed mid-frame due to potential

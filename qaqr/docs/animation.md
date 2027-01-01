@@ -54,6 +54,7 @@ baseline = $manual
 phase = $phase
 active = $enabled
 finished = $done
+playing = $moving
 ```
 
 | Setting | Meaning |
@@ -66,6 +67,7 @@ finished = $done
 | `value`, `range`, `waveform` | Output: the waveform scaled to the range, 0 to 1 without one. |
 | `baseline` | The variable whose value `value` has while the track is stopped or not selected. Without it that is the lower end of the range. |
 | `active`, `finished` | Outputs, 0 or 1. |
+| `playing` | Output: 1 only while the clock runs, so not while the track is paused, stopped, finished or not selected. |
 | `time`, `frame` | Outputs: seconds and frames within this cycle. |
 
 `sound`, `sound_gain`, `sound_loop` and `sound_offset` give a track, with or without a duration, a [sound](media.md#commands) that plays along. It follows the time and speed of the track and falls silent while the track is paused, stopped, finished or not selected and while the Mods are hidden.
@@ -97,6 +99,20 @@ frame = 1000, $longest
 * A curve cannot read the output of another curve.
 
 Curves run before the `[Present]` list and again after the last script of the frame, so a value changed by a key reaches the next draw.
+
+## Performances
+
+```ini
+[NativeMotionClockFan]
+set = My dance
+active = $dancing
+time = $dance
+phase = $progress
+```
+
+A script can follow a [performance](motion.md), for props, shapes or materials that belong to it. `active` is 1 while it plays or is paused, `time` its seconds and `phase` its progress from 0 to 1. All three are 0 otherwise. `set` limits the clock to the performance of one folder. Without it any counts. Each output needs a variable of its own that is not `persist`, and one of the three is enough.
+
+The values are written before the `[Present]` list and belong to the picture that is drawn next, so a prop that is placed by `$dance` moves with the hand that holds it. They can be the source of a curve.
 
 ## In the log
 

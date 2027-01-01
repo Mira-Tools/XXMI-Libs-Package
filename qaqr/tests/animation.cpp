@@ -4,6 +4,7 @@
 
 #include "../../DirectX11/Mira/Animation.cpp"
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -42,6 +43,8 @@ struct Script {
 			lines.emplace_back(line.substr(0, eq), line.substr(eq + 1));
 		}
 		const auto find = [this](std::string_view name, bool output, std::string &error) { return resolve(name, output, error); };
+		if (!strcmp(kind, "motion"))
+			return tracks->add_motion_clock(lines, find);
 		return !strcmp(kind, "curve") ? tracks->add_curve(lines, find) : tracks->add_track(source, name, lines, find);
 	}
 
@@ -266,9 +269,63 @@ int curves()
 	return 0;
 }
 
+int motion_clocks()
+{
+	Script s;
+	s.values = {{"$on", 9.f}, {"$dance", 9.f}, {"$progress", 9.f}, {"$mine", 9.f}, {"$lit", 9.f}, {"$kept", 9.f}, {"$p", 9.f}};
+	s.persistent = {"$kept"};
+	auto &v = s.values;
+	CHECK(s.add("motion", "", "set=My Dance\nactive=$on\ntime=$dance\nphase=$progress").empty());
+	CHECK(s.add("motion", "", "active=$mine").empty());
+	CHECK(s.add("motion", "", "set=x") == "needs active, time or phase");
+	CHECK(s.add("motion", "", "time=$kept") == "persistent" && s.add("motion", "", "time=$dance") == "an output already has a writer");
+	CHECK(s.add("motion", "", "time=$p\nspeed=2") == "unknown setting speed" && s.add("motion", "", "time=$p\ntime=$p") == "missing or duplicate setting time");
+	CHECK(s.add("motion", "", "time=$p + 1") == "expected a variable of this file, not $p + 1");
+	CHECK(s.add("curve", "", "source=$progress\ntarget=$lit\nsamples=0,2,4").empty() && !s.tracks->finish(nullptr));
+	CHECK(s.tracks->watches_motion() && !Animations().watches_motion());
+	const auto at = [&](const Performed &now) {
+		s.tracks->perform(now);
+		s.tracks->tick(0);
+		return std::array{v["$on"], v["$dance"], v["$progress"], v["$mine"], v["$lit"]};
+	};
+	CHECK((at({}) == std::array{0.f, 0.f, 0.f, 0.f, 0.f}));
+	CHECK((at({true, 5, 20, "MY dance"}) == std::array{1.f, 5.f, .25f, 1.f, 1.f}));
+	// The values hold over a reload of [Constants], which sets them to what the script says.
+	v["$dance"] = v["$on"] = 0;
+	s.tracks->publish();
+	CHECK(v["$dance"] == 5 && v["$on"] == 1);
+	CHECK((at({true, 5, 20, "Another"}) == std::array{0.f, 0.f, 0.f, 1.f, 0.f}));
+	CHECK((at({true, 30, 20, "my dance"}) == std::array{1.f, 30.f, 1.f, 1.f, 4.f}) && (at({true, 3, 0, "my dance"}) == std::array{1.f, 3.f, 0.f, 1.f, 0.f}));
+	CHECK((at({}) == std::array{0.f, 0.f, 0.f, 0.f, 0.f}));
+	return 0;
+}
+
+int playing()
+{
+	Script s;
+	s.values = {{"$moving", 9.f}, {"$done", 9.f}};
+	auto &v = s.values;
+	CHECK(s.add("track", "Once", "duration=2\nplayback=once\nplaying=$moving\nfinished=$done").empty() && !s.tracks->finish(nullptr));
+	s.tracks->tick(1);
+	CHECK(v["$moving"] == 1 && v["$done"] == 0);
+	s.tracks->pause(0);
+	s.tracks->tick(2);
+	CHECK(v["$moving"] == 0);
+	s.tracks->play(0);
+	s.tracks->tick(3);
+	CHECK(v["$moving"] == 1);
+	s.tracks->tick(9);
+	CHECK(v["$moving"] == 0 && v["$done"] == 1);
+	s.tracks->play(0);
+	CHECK(v["$moving"] == 1);
+	s.tracks->stop(0);
+	CHECK(v["$moving"] == 0);
+	return 0;
+}
+
 }
 
 int main()
 {
-	return untouched_clock() || file_clock() || sections() || driver() || waveforms() || groups() || curves();
+	return untouched_clock() || file_clock() || sections() || driver() || waveforms() || groups() || curves() || motion_clocks() || playing();
 }

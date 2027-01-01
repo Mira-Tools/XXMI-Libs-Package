@@ -6,6 +6,7 @@
 #include "KnownCast.h"
 #include "MediaScript.h"
 #include "Options.h"
+#include "Stage.h"
 #include "unreal/Runtime.h"
 
 #include "globals.h"
@@ -113,7 +114,8 @@ struct KeySection {
 	bool bound;
 	std::vector<std::string> keys, back; // of a bound one
 };
-struct AnimationSection { std::wstring id; uint32_t script; bool curve; };
+enum class Animated { Track, Curve, Motion };
+struct AnimationSection { std::wstring id; uint32_t script; Animated kind; };
 // Where another file's lines start in a section like [Present]. Kept only for
 // files that chose a namespace, since the lines name that and not the file.
 struct Part { const void *lines; size_t start; uint32_t script; };
@@ -679,7 +681,7 @@ void add_section(const AnimationSection &section)
 	bool audible = false;
 	for (const auto &line : *vector) {
 		auto key = lower(std::wstring(line.first));
-		if (!section.curve && key.starts_with(L"sound"))
+		if (section.kind == Animated::Track && key.starts_with(L"sound"))
 			audible = true; // for SoundTrack, which reads them itself
 		else
 			lines.emplace_back(utf8(key), utf8(line.second));
@@ -701,11 +703,13 @@ void add_section(const AnimationSection &section)
 		return &found->second.fval;
 	};
 
-	const auto prefix = section.curve ? wcslen(L"NativeCurve") : wcslen(L"NativeAnimation");
 	std::string error;
-	if (section.curve) {
+	if (section.kind == Animated::Curve) {
 		error = s.animations->add_curve(lines, resolve);
+	} else if (section.kind == Animated::Motion) {
+		error = s.animations->add_motion_clock(lines, resolve);
 	} else {
+		const auto prefix = wcslen(L"NativeAnimation");
 		auto name = section_name(section.id, prefix, script).substr(prefix);
 		const auto source = script ? script->path : L"d3dx.ini";
 		if (name.empty())
@@ -774,13 +778,14 @@ void Section(const std::wstring &section, const void *lines, size_t count)
 		s.parts.push_back({lines, count, script});
 	if ((section[0] | 0x20) != L'n')
 		return;
-	const bool curve = !fast_wcsnicmp(section.c_str(), L"NativeCurve", 11);
-	if (!curve && fast_wcsnicmp(section.c_str(), L"NativeAnimation", 15))
+	const auto starts = [&](const wchar_t *with) { return !fast_wcsnicmp(section.c_str(), with, wcslen(with)); };
+	const auto kind = starts(L"NativeCurve") ? Animated::Curve : starts(L"NativeMotionClock") ? Animated::Motion : Animated::Track;
+	if (kind == Animated::Track && !starts(L"NativeAnimation"))
 		return;
 	std::wstring space;
 	const bool named = get_section_namespace(section.c_str(), &space);
-	s.sections.push_back({section, named ? script : None, curve});
-	if (named && !curve)
+	s.sections.push_back({section, named ? script : None, kind});
+	if (named && kind == Animated::Track)
 		s.files[script].animated = true;
 }
 
@@ -923,6 +928,8 @@ void FrameBegin(HackerDevice *device)
 	if (!Unreal::idle)
 		Unreal::Frame();
 	s.service.begin(engine);
+	if (s.animations->watches_motion())
+		s.animations->perform(StageNow());
 	s.animations->tick(host.time());
 	// A sound that is not followed falls silent by itself.
 	if (!hidden)

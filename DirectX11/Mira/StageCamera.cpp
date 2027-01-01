@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include "Animation.h"
 #include "Camera.h"
 #include "stage/director.h"
 
@@ -77,6 +78,14 @@ struct PerformanceCamera final : Camera::Source {
 	}
 };
 
+}
+
+Performed StageNow()
+{
+	double time = 0;
+	const auto *stage = Stage();
+	const auto *show = stage ? stage->performing(time) : nullptr;
+	return show ? Performed{true, time, show->length, show->set.id} : Performed{};
 }
 
 void StageLeads(bool on)

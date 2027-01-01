@@ -199,6 +199,7 @@ std::string Animations::add_track(std::string source, std::string name, std::spa
 			else if (key == "phase") driver.phase = variable(value, true, resolve);
 			else if (key == "value") driver.value = variable(value, true, resolve);
 			else if (key == "finished") driver.finished = variable(value, true, resolve);
+			else if (key == "playing") driver.playing = variable(value, true, resolve);
 			else throw Fault{"unknown setting " + key};
 		}
 	}
@@ -207,7 +208,7 @@ std::string Animations::add_track(std::string source, std::string name, std::spa
 			throw Fault{"needs either duration or base_frequency"};
 		if (!driver.value && (driver.baseline || keys.contains("range") || keys.contains("waveform")))
 			throw Fault{"baseline, range and waveform need value"};
-		if (!driver.phase && !driver.value && !driver.finished && !clock.seconds && !clock.frame)
+		if (!driver.phase && !driver.value && !driver.finished && !driver.playing && !clock.seconds && !clock.frame)
 			throw Fault{"nothing to write to"};
 	} else if (!clock.seconds && !clock.frame) {
 		throw Fault{"needs time or frame"};
@@ -220,7 +221,7 @@ std::string Animations::add_track(std::string source, std::string name, std::spa
 		if (!row.group.empty() && row.group == other.group)
 			row.active = false;
 	}
-	float *const outputs[]{clock.seconds, clock.frame, clock.active, driver.phase, driver.value, driver.finished};
+	float *const outputs[]{clock.seconds, clock.frame, clock.active, driver.phase, driver.value, driver.finished, driver.playing};
 	if (driver.baseline && std::find(std::begin(outputs), std::end(outputs), driver.baseline) != std::end(outputs))
 		throw Fault{"baseline must not be an output"};
 	if (!claim(outputs))
@@ -295,6 +296,30 @@ std::string Animations::add_curve(std::span<const Line> lines, const Resolve &re
 	if (!claim(outputs))
 		throw Fault{"an output already has a writer"};
 	curves.push_back(std::move(curve));
+	return {};
+} catch (const Fault &fault) {
+	return fault.what;
+}
+
+std::string Animations::add_motion_clock(std::span<const Line> lines, const Resolve &resolve) try
+{
+	Motion motion;
+	std::unordered_set<std::string> keys;
+	for (const auto &[key, value] : lines) {
+		if (value.empty() || !keys.insert(key).second)
+			throw Fault{"missing or duplicate setting " + key};
+		if (key == "set") motion.set = lower(value);
+		else if (key == "active") motion.active = variable(value, true, resolve);
+		else if (key == "time") motion.time = variable(value, true, resolve);
+		else if (key == "phase") motion.phase = variable(value, true, resolve);
+		else throw Fault{"unknown setting " + key};
+	}
+	float *const outputs[]{motion.active, motion.time, motion.phase};
+	if (std::none_of(std::begin(outputs), std::end(outputs), [](const float *target) { return target; }))
+		throw Fault{"needs active, time or phase"};
+	if (!claim(outputs))
+		throw Fault{"an output already has a writer"};
+	motions.push_back(std::move(motion));
 	return {};
 } catch (const Fault &fault) {
 	return fault.what;
@@ -460,8 +485,28 @@ void Animations::tick(double now)
 	sample();
 }
 
+void Animations::publish(const Motion &motion)
+{
+	output(motion.active, motion.values[0]);
+	output(motion.time, motion.values[1]);
+	output(motion.phase, motion.values[2]);
+}
+
+void Animations::perform(const Performed &now)
+{
+	for (auto &motion : motions) {
+		const bool on = now.on && (motion.set.empty() || motion.set == lower(now.set));
+		motion.values[0] = on ? 1.f : 0.f;
+		motion.values[1] = on ? float(now.time) : 0;
+		motion.values[2] = on && now.length > 0 ? float(std::clamp(now.time / now.length, 0., 1.)) : 0;
+		publish(motion);
+	}
+}
+
 void Animations::publish()
 {
+	for (const auto &motion : motions)
+		publish(motion);
 	for (size_t i = 0; i < rows.size(); ++i)
 		if (!clocks[i].script || clocks[i].script->own)
 			publish(i);
@@ -488,6 +533,7 @@ void Animations::publish(size_t index)
 	const double phase = enabled && d.duration ? std::clamp(row.seconds / d.duration, 0., 1.) : 0.;
 	output(d.phase, float(phase));
 	output(d.finished, enabled && row.finished ? 1.f : 0.f);
+	output(d.playing, enabled && !row.paused ? 1.f : 0.f);
 	if (enabled)
 		output(d.value, float(std::lerp(double(d.low), double(d.high), waveform(d.wave, phase))));
 	else
