@@ -216,6 +216,8 @@ public:
 	};
 	State state(uint32_t hash, uint32_t script);
 	uint32_t target(uint32_t hash); // the mesh its sections go by now, or zero
+	// The scripts whose needs may be asked for until the next load().
+	std::vector<uint32_t> open_scripts();
 	const Settings &settings() const { return options; }
 	// The record to save, if it changed since it was last taken. Without `all`, only if meshes were remapped or put back.
 	std::optional<Record> take_record(bool all);

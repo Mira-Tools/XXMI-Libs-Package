@@ -23,7 +23,7 @@ namespace {
 constexpr float ShapeKeyLoader = 3381.3333f; // the filter_index WWMI gives the game's shader
 constexpr uint32_t SaveInterval = 600;       // frames, for what can wait
 
-// A section as the config parser keeps it until the next load.
+// A section as the config parser keeps it until the scripts are loaded.
 struct Place {
 	const std::wstring *section, *ini_namespace;
 	const IniSectionVector *lines;
@@ -31,7 +31,8 @@ struct Place {
 
 // What the lines of a script say about its meshes.
 struct Facts {
-	std::map<uint32_t, std::vector<std::pair<Segment, uint32_t>>> bones; // by hash
+	struct Bones { uint32_t hash; Segment segment; uint32_t count; };
+	std::vector<Bones> bones; // by hash
 	std::vector<uint32_t> shape_hashes;
 	std::vector<ShapeBatch> shapes;
 };
@@ -39,10 +40,21 @@ struct Facts {
 bool exact(const FuzzyMatch &m) { return m.op == FuzzyMatchOp::EQUAL && m.rhs_type1 == FuzzyMatchOperandType::VALUE && m.mask == UINT_MAX; }
 bool names_mesh(const TextureOverride &t) { return t.match_first_index.op != FuzzyMatchOp::ALWAYS || t.match_index_count.op != FuzzyMatchOp::ALWAYS; }
 
+wchar_t lower(wchar_t c) { return c >= L'A' && c <= L'Z' ? wchar_t(c + 32) : c; }
 std::wstring lower(std::wstring s)
 {
-	std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return c >= L'A' && c <= L'Z' ? wchar_t(c + 32) : c; });
+	std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return lower(c); });
 	return s;
+}
+// The same without a copy, for lines there may be a million of. What is looked for is in lower case.
+bool starts(std::wstring_view s, std::wstring_view with)
+{
+	return s.size() >= with.size() && std::equal(with.begin(), with.end(), s.begin(), [](wchar_t w, wchar_t c) { return w == lower(c); });
+}
+bool same(std::wstring_view s, std::wstring_view other) { return s.size() == other.size() && starts(s, other); }
+bool has(std::wstring_view s, std::wstring_view part)
+{
+	return std::search(s.begin(), s.end(), part.begin(), part.end(), [](wchar_t c, wchar_t w) { return lower(c) == w; }) != s.end();
 }
 
 class Engine final : public Host {
@@ -56,11 +68,19 @@ public:
 
 	Needs needs(uint32_t script, uint32_t hash) override
 	{
-		index();
-		const auto known = facts.find(script);
-		const Facts &f = known != facts.end() ? known->second : facts.emplace(script, read(script)).first->second;
-		const auto bones = f.bones.find(hash);
-		return {bones == f.bones.end() ? std::vector<std::pair<Segment, uint32_t>>() : bones->second, f.shape_hashes, f.shapes};
+		const Facts &f = facts_of(script);
+		Needs out = {{}, f.shape_hashes, f.shapes};
+		for (const Facts::Bones &b : std::ranges::equal_range(f.bones, hash, {}, &Facts::Bones::hash))
+			out.bones.push_back({b.segment, b.count});
+		return out;
+	}
+	// The facts of these scripts, as their lines are not there any longer after this.
+	void keep(const std::vector<uint32_t> &of)
+	{
+		for (uint32_t script : of)
+			facts_of(script);
+		places = {};
+		indexed = true;
 	}
 
 	void remap(uint32_t from, uint32_t to, std::span<const uint32_t> of) override
@@ -89,8 +109,8 @@ public:
 		const auto i = remapped.find(hash);
 		return i == remapped.end() ? nullptr : &i->second;
 	}
-	// Where the sections of each script are. Made when the first script is in question, and only
-	// its own lines are looked at then: a large library has a million of them.
+	// Where the sections of each script are. Made when the first script is in question, and only the
+	// lines of those that are get looked at: a large library has a million of them.
 	void index()
 	{
 		if (std::exchange(indexed, true))
@@ -122,6 +142,15 @@ public:
 	}
 
 private:
+	const Facts &facts_of(uint32_t script)
+	{
+		const auto known = facts.find(script);
+		if (known != facts.end())
+			return known->second;
+		index();
+		return facts.emplace(script, read(script)).first->second;
+	}
+
 	bool indexed = false;
 	std::unordered_map<uint32_t, std::vector<Place>> places; // by script
 	std::map<uint32_t, Facts> facts;                         // of the scripts asked for
@@ -166,36 +195,38 @@ private:
 	{
 		Facts out;
 		for (const Place &place : places[script]) {
-			if (lower(*place.section).starts_with(L"commandlist"))
+			if (starts(*place.section, L"commandlist"))
 				read_shapes(out, place);
 			else
 				read_mesh(out, place);
 		}
+		std::ranges::stable_sort(out.bones, {}, &Facts::Bones::hash);
 		return out;
 	}
 	static void read_mesh(Facts &out, const Place &place)
 	{
 		uint32_t hash = 0, first = 0, count = 0, bones = 0;
-		// Without the namespace, which has the names of folders in it:
-		bool mesh = false, shapes = lower(place.section->substr(place.section->rfind(L'\\') + 1)).find(L"shapekey") != std::wstring::npos;
+		bool mesh = false;
 		std::vector<uint32_t> stated;
 		for (const IniLine &line : *place.lines) {
-			const std::wstring key = lower(line.first);
-			if (key == L"hash")
+			const std::wstring &key = line.first;
+			if (same(key, L"hash"))
 				hash = wcstoul(line.second.c_str(), nullptr, 16);
-			else if (key == L"match_first_index")
+			else if (same(key, L"match_first_index"))
 				mesh = true, first = wcstoul(line.second.c_str(), nullptr, 10);
-			else if (key == L"match_index_count")
+			else if (same(key, L"match_index_count"))
 				mesh = true, count = wcstoul(line.second.c_str(), nullptr, 10);
-			else if (key == L"$\\wwmiv1\\vg_count" && value(line, *place.ini_namespace, &bones) && bones)
+			else if (same(key, L"$\\wwmiv1\\vg_count") && value(line, *place.ini_namespace, &bones) && bones)
 				stated.push_back(bones);
-			else if (!shapes)
-				shapes = lower(line.raw_line).find(L"shapekey") != std::wstring::npos;
 		}
 		for (uint32_t n : stated)
 			if (count)
-				out.bones[hash].push_back({{first, count}, n});
-		if (hash && shapes && !mesh)
+				out.bones.push_back({hash, {first, count}, n});
+		if (!hash || mesh)
+			return;
+		// Without the namespace, which has the names of folders in it:
+		if (has(std::wstring_view(*place.section).substr(place.section->rfind(L'\\') + 1), L"shapekey")
+				|| std::ranges::any_of(*place.lines, [](const IniLine &line) { return has(line.raw_line, L"shapekey"); }))
 			out.shape_hashes.push_back(hash);
 	}
 	static void read_shapes(Facts &out, const Place &place)
@@ -203,10 +234,10 @@ private:
 		constexpr std::wstring_view prefix = L"$\\wwmiv1\\shapekey_";
 		ShapeBatch single = {0, ShapeBatch::AnyOffset}, batches[2] = {};
 		for (const IniLine &line : *place.lines) {
-			const std::wstring key = lower(line.first);
-			if (!key.starts_with(prefix))
+			if (!starts(line.first, prefix))
 				continue;
-			const std::wstring_view name = std::wstring_view(key).substr(prefix.size());
+			const std::wstring key = lower(line.first.substr(prefix.size()));
+			const std::wstring_view name = key;
 			if (name == L"checksum")
 				value(line, *place.ini_namespace, &single.checksum);
 			for (int n = 0; n < 2; n++) {
@@ -434,10 +465,11 @@ public:
 				if (t.tally.script == script)
 					found.push_back({hash, &t});
 		std::ranges::sort(found, {}, [](const auto &s) -> const std::wstring& { return s.second->ini_section; });
+		const std::wstring name_space = script < engine.scripts.size() ? Mira::Scripts::Namespace(engine.scripts[script]) : std::wstring();
 		std::vector<SectionMatches> out;
 		for (const auto &[hash, t] : found) {
 			const Rules::State state = names_mesh(*t) ? rules.state(hash, script) : Rules::State();
-			out.push_back({Mira::Scripts::ClientSection(t->ini_section, wcslen(L"TextureOverride")), hash, state.remapped ? rules.target(hash) : 0,
+			out.push_back({Mira::Scripts::ClientSection(t->ini_section, wcslen(L"TextureOverride"), name_space), hash, state.remapped ? rules.target(hash) : 0,
 				names_mesh(*t), state.doubt, t->tally.first, t->tally.last});
 		}
 		return out;
@@ -528,13 +560,12 @@ void Loaded()
 		record = read_record(read_file(folder + L"mira-remap.txt", size_t(4) << 20)).value_or(Record());
 	rules.load(sections, settings, version, std::move(record));
 	told = rules.bone_check().compared;
-	// The first mesh to compare the bones of turns up during play, where this would take a moment:
-	if (!sections.empty() && settings.remap && told < BoneCheck::Most)
-		engine.index();
 	loaded = true;
 	engine.idle = false;
 	LeaveCriticalSection(&G->mCriticalSection);
 }
+
+void Keep() { engine.keep(rules.open_scripts()); }
 
 void Seen(uint32_t hash) { rules.seen(hash); }
 const std::vector<TextureOverride*> *Remapped(uint32_t hash) { return engine.find(hash); }

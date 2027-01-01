@@ -831,6 +831,22 @@ uint32_t Rules::target(uint32_t hash)
 	return i == old_index.end() ? 0 : olds[i->second].to;
 }
 
+std::vector<uint32_t> Rules::open_scripts()
+{
+	std::lock_guard lock(mutex);
+	std::vector<uint32_t> out;
+	if (!options.remap)
+		return out;
+	// Also the ones of meshes that are in the game, until enough of those had their bones compared:
+	const bool all = record.bones.size() < BoneCheck::Most;
+	for (const Old &old : olds)
+		if (all || !old.known)
+			out.insert(out.end(), old.scripts.begin(), old.scripts.end());
+	std::ranges::sort(out);
+	out.erase(std::ranges::unique(out).begin(), out.end());
+	return out;
+}
+
 std::optional<Record> Rules::take_record(bool all)
 {
 	std::lock_guard lock(mutex);

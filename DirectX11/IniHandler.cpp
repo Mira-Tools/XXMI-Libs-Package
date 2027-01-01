@@ -420,6 +420,19 @@ void for_each_ini_section(const wchar_t *prefix, const std::function<void(const 
 		visit(i->first, get_section_path(i->second), i->second.ini_namespace, i->second.kv_vec);
 }
 
+// The lines of the scripts are only read while they are parsed into command lists, resources and bindings,
+// and take several times the size of the files, so they are let go once that is done.
+// The settings of the global sections stay, as a few are still looked up later on.
+static void ReleaseScriptSections()
+{
+	last_section_found = nullptr;
+
+	std::erase_if(ini_sections, [](const auto &section) {
+		const wchar_t *name = section.first.c_str();
+		return SectionPrefix(name) || IsCommandListSection(name);
+	});
+}
+
 static void ParseIniSectionLine(wstring *wline, wstring *section,
 		int *warn_duplicates, bool *warn_lines_without_equals,
 		IniSection **section_entry, const wstring *ini_namespace,
@@ -5557,6 +5570,8 @@ void ReloadConfig(HackerDevice *device)
 	{
 		CriticalSectionGuard(&G->mCriticalSection);
 		HandleUnknownPersistentSettings();
+		Mira::Match::Keep();
+		ReleaseScriptSections();
 	}
 
 	leave_config_locale();

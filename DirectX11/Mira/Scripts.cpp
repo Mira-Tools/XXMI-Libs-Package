@@ -104,11 +104,12 @@ struct Script {
 	bool animated = false;   // has [NativeAnimation...] sections, so its own time stays alone
 };
 struct KeySection {
-	const wchar_t *id; // the engine keeps the name while the scripts are loaded
+	std::wstring id; // the engine only keeps the sections while it loads them
 	uint32_t script;
 	KeyOverrideType type;
 	std::shared_ptr<KeyOverrideBase> key;
 	bool bound;
+	std::vector<std::string> keys, back; // of a bound one
 };
 struct AnimationSection { std::wstring id; uint32_t script; bool curve; };
 // Where another file's lines start in a section like [Present]. Kept only for
@@ -333,9 +334,9 @@ Control::KeyItem describe(const KeySection &section)
 	out.section = section_name(section.id, wcslen(L"Key"), script);
 	out.type = utf8(lookup_enum_name(KeyOverrideTypeNames, section.type));
 	if (section.bound) {
-		out.keys = chords(section.id, L"Key");
+		out.keys = section.keys;
 		if (section.type == KeyOverrideType::CYCLE)
-			out.back = chords(section.id, L"Back");
+			out.back = section.back;
 	}
 	if (auto *cycle = dynamic_cast<KeyOverrideCycle *>(section.key.get())) {
 		out.steps = uint32_t(MiraKeyAccess::steps(*cycle));
@@ -533,8 +534,8 @@ void bind_mods_key()
 	for (uint32_t i = 0; i < s.keys.size() && s.mods_key_lost.empty() && s.mods_key_owner == None; ++i) {
 		if (!s.keys[i].bound)
 			continue;
-		for (const wchar_t *key : {L"Key", L"Back"})
-			for (const auto &chord : chords(s.keys[i].id, key))
+		for (const auto *list : {&s.keys[i].keys, &s.keys[i].back})
+			for (const auto &chord : *list)
 				if (codes(chord) == wanted)
 					s.mods_key_owner = i;
 	}
@@ -768,18 +769,28 @@ void Key(const wchar_t *section, KeyOverrideType type, const std::shared_ptr<Key
 {
 	auto &s = state();
 	const auto script = file_of_section(section);
-	s.keys.push_back({section, script, type, key, KeysBound(script == None ? std::wstring() : s.files[script].path)});
+	auto &added = s.keys.emplace_back(KeySection{section, script, type, key, KeysBound(script == None ? std::wstring() : s.files[script].path)});
+	if (added.bound) {
+		added.keys = chords(section, L"Key");
+		added.back = chords(section, L"Back");
+	}
 }
 
 void Warned() { ++state().warnings; }
 
 std::string ClientPath(const std::wstring &path) { return relative(utf8(path)); }
 
-std::string ClientSection(std::wstring section, size_t prefix)
+std::wstring Namespace(const std::wstring &path)
 {
-	std::wstring space;
-	if (get_section_namespace(section.c_str(), &space))
-		section.erase(prefix, space.size() + 2);
+	const auto &files = state().files;
+	const auto file = std::find_if(files.begin(), files.end(), [&](const auto &f) { return f.path == path; });
+	return file == files.end() ? std::wstring() : space_of(*file);
+}
+
+std::string ClientSection(std::wstring section, size_t prefix, const std::wstring &name_space)
+{
+	if (!name_space.empty())
+		section.erase(prefix, name_space.size() + 2);
 	return utf8(lower(std::move(section)));
 }
 

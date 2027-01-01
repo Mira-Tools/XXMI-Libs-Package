@@ -56,7 +56,9 @@ void Reloaded(float seconds);
 std::string ClientPath(const std::wstring &path);
 // The name of a section in lower case and without the namespace, which follows
 // after the `prefix` characters that say what kind it is.
-std::string ClientSection(std::wstring section, size_t prefix);
+std::string ClientSection(std::wstring section, size_t prefix, const std::wstring &name_space);
+// The namespace the sections of a file are in.
+std::wstring Namespace(const std::wstring &path);
 
 // The clock that `time` and `frame_number` read in this place, or null.
 const ScriptClock *Clock(const std::wstring *name_space);
