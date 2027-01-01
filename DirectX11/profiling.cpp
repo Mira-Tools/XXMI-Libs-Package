@@ -72,6 +72,10 @@ static void cto_warn_post_commands(CommandList *command_list)
 	IfCommand *if_command;
 	RunExplicitCommandList *run_command;
 
+	// An if block lets go of its empty lists:
+	if (!command_list)
+		return;
+
 	// Only visit each command list at most once both to keep the list
 	// shorter and make sure we can't enter an infinite recursion if a list
 	// calls itself:

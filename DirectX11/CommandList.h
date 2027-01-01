@@ -133,6 +133,9 @@ public:
 
 	virtual void run(CommandListState*) = 0;
 	virtual bool optimise(HackerDevice *device) { return false; }
+	// Called once the optimiser is done with every command list, for a command to compile its expressions
+	// and to let go of what only the parser and the optimiser needed.
+	virtual void seal() {}
 	virtual bool noop(bool post, bool ignore_cto_pre, bool ignore_cto_post) { return false; }
 };
 
@@ -616,8 +619,17 @@ extern ResourceFilters resourceFilters;
 typedef unordered_map<uint32_t, pair<ID3D11Resource*, ID3D11Device*>> ResourcePoolCache;
 class ResourcePool
 {
+	// An empty map is three allocations of its own, and every copy line and
+	// every custom resource has a pool that most never use:
+	std::unique_ptr<ResourcePoolCache> map;
+
 public:
-	ResourcePoolCache cache;
+	ResourcePoolCache& cache()
+	{
+		if (!map)
+			map = std::make_unique<ResourcePoolCache>();
+		return *map;
+	}
 
 	~ResourcePool();
 
@@ -1045,7 +1057,24 @@ class SyntaxTarget
 {
 public:
 	static constexpr size_t MAX_MEMBER_ARGS_COUNT = 4;
-	std::array<MemberArg, MAX_MEMBER_ARGS_COUNT> member_args{};
+
+	// Hardly any target has arguments, and there are several targets to every command and operand,
+	// so they are only made once the parser fills one in.
+	class MemberArgs {
+	public:
+		MemberArg& operator[](size_t i)
+		{
+			if (!args)
+				args = std::make_unique<MemberArg[]>(MAX_MEMBER_ARGS_COUNT);
+			return args[i];
+		}
+
+		void compile();
+
+	private:
+		std::unique_ptr<MemberArg[]> args;
+	};
+	MemberArgs member_args;
 
 private:
 	static IniParserResult extract_arguments(const wchar_t* target, size_t& length, const wchar_t*& args_start, const wchar_t*& args_end);
@@ -1355,6 +1384,8 @@ public:
 
 	D3D11_BIND_FLAG BindFlags(CommandListState *state, D3D11_RESOURCE_MISC_FLAG *misc_flags=NULL);
 
+	void compile_expressions();
+
 private:
 	friend class ResolvedResourceRead;
 
@@ -1571,6 +1602,7 @@ public:
 	// the slot it drives is its branches', not its own.
 	virtual const ResourceCopyTarget& BatchTarget(BatchDirection direction) const;
 	virtual bool IsBatchable() const { return true; }
+	void seal() override;
 
 private:
 	// src_info by value: each destination refines its own copy of it.
@@ -1603,6 +1635,8 @@ public:
 	// back as it was:
 	bool prefetch_current_bindings = false;
 	std::vector<std::shared_ptr<ResourceCopyOperation>> operations;
+
+	void seal() override;
 };
 
 // "<stage>-tN = ref ResourceFoo" lines: one XXSetShaderResources
@@ -1647,6 +1681,7 @@ public:
 	void run(CommandListState*) override;
 	void RunWithSource(CommandListState* state, ID3D11Resource* src_resource, ID3D11View* src_view) override;
 	const ResourceCopyTarget& BatchTarget(BatchDirection direction) const override;
+	void seal() override;
 
 private:
 	// The branch whose condition holds, or NULL when no branch is taken:
@@ -1883,6 +1918,10 @@ public:
 
 	static const wchar_t* pattern() { return L"<IMPLEMENT ME>"; }
 	virtual float evaluate(float lhs, float rhs) = 0;
+
+	// The same function on its own, for ExpressionSteps:
+	typedef float (*Function)(float lhs, float rhs);
+	virtual Function function() const = 0;
 };
 
 // Abstract base factory class for defining operators. Statically instantiate
@@ -2039,10 +2078,11 @@ public:
 		const Mira::ScriptClock *clock;
 	};
 
-	// For texture filters:
-	ResourceCopyTarget texture_filter_target;
-	ShaderTarget shader_target;
-	ResourceFilterTarget filter_target;
+	// For texture filters. An operand has at most one of these, made by
+	// the parser trying it, and most are a number or a variable:
+	std::unique_ptr<ResourceCopyTarget> texture_filter_target;
+	std::unique_ptr<ShaderTarget> shader_target;
+	std::unique_ptr<ResourceFilterTarget> filter_target;
 
 	// For scissor rectangle:
 	unsigned scissor;
@@ -2097,9 +2137,18 @@ public:
 	std::shared_ptr<CommandListEvaluatable> evaluatable;
 
 	bool parse(const wstring *expression, const wstring *ini_namespace, CommandListScope *scope);
-	float evaluate(CommandListState *state, HackerDevice *device=NULL);
+	float evaluate(CommandListState *state, HackerDevice *device=NULL)
+	{
+		return variable ? *variable : evaluatable->evaluate(state, device);
+	}
 	bool static_evaluate(float *ret, HackerDevice *device=NULL, bool evaluate_variables=false);
 	bool optimise(HackerDevice *device);
+	// Replaces the tree the expression was parsed into, see ExpressionSteps.inc. For once nothing will optimise it any more.
+	void compile();
+
+private:
+	// What a compiled expression that is nothing but a variable reads, in place of evaluatable:
+	const float *variable = nullptr;
 };
 
 class AssignmentCommand : public CommandListCommand {
@@ -2107,6 +2156,7 @@ public:
 	CommandListExpression expression;
 
 	bool optimise(HackerDevice *device) override;
+	void seal() override { expression.compile(); }
 };
 
 class ParamOverride : public AssignmentCommand {
@@ -2142,6 +2192,7 @@ public:
 
 	bool optimise(HackerDevice* device) override;
 	void run(CommandListState*) override;
+	void seal() override;
 };
 
 class IfCommand : public CommandListCommand {
@@ -2159,7 +2210,8 @@ public:
 	// command may be optimised out and the command list freed while we are
 	// still in the middle of optimisations. These are dynamically
 	// allocated, and also stored in a second data structure until
-	// optimisations are complete
+	// optimisations are complete. The ones that end up empty are let go
+	// after that, so any of these can be null at run time.
 	std::shared_ptr<CommandList> true_commands_pre;
 	std::shared_ptr<CommandList> true_commands_post;
 	std::shared_ptr<CommandList> false_commands_pre;
@@ -2170,6 +2222,7 @@ public:
 	void run(CommandListState*) override;
 	bool optimise(HackerDevice *device) override;
 	bool noop(bool post, bool ignore_cto_pre, bool ignore_cto_post) override;
+	void seal() override;
 };
 
 class ElseIfCommand : public IfCommand {
@@ -2199,6 +2252,7 @@ public:
 
 	void run(CommandListState*) override;
 	bool noop(bool post, bool ignore_cto_pre, bool ignore_cto_post) override;
+	void seal() override { target.compile_expressions(); }
 };
 
 enum class DrawCommandType {
@@ -2238,6 +2292,7 @@ public:
 		UINT AlignedByteOffsetForArgs));
 	inline void eval_args(int nargs, INT result[5], CommandListState *state);
 	void run(CommandListState*) override;
+	void seal() override;
 };
 
 class StoreCommand : public CommandListCommand {

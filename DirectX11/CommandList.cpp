@@ -727,6 +727,15 @@ void optimise_command_lists(HackerDevice *device)
 
 	Profiling::update_cto_warning(!ignore_cto_post);
 
+	// Nothing looks into the expressions after this, or at the lists of an
+	// if block that turned out empty. Those lists are let go by the command
+	// that holds them, and are still held by dynamically_allocated_command_lists
+	// until the end of this function:
+	for (CommandList *command_list : registered_command_lists) {
+		for (auto &command : command_list->commands)
+			command->seal();
+	}
+
 	LogInfo("Command List Optimiser finished after %ums\n", GetTickCount() - start);
 	registered_command_lists.clear();
 	dynamically_allocated_command_lists.clear();
@@ -1798,6 +1807,13 @@ void DrawCommand::do_indirect_draw_call(CommandListState *state, const char *nam
 	(state->mOrigContext1->*IndirectDrawCall)((ID3D11Buffer*)resource, arg);
 
 	resource->Release();
+}
+
+void DrawCommand::seal()
+{
+	for (CommandListExpression &arg : args)
+		arg.compile();
+	indirect_buffer.compile_expressions();
 }
 
 void DrawCommand::eval_args(int nargs, INT result[5], CommandListState *state)
@@ -3294,56 +3310,56 @@ static void UpdateScissorInfo(CommandListState *state)
 
 float CommandListOperand::process_texture_filter(CommandListState *state)
 {
-	switch (texture_filter_target.evaluation_mode)
+	switch (texture_filter_target->evaluation_mode)
 	{
 		case ResourceCopyTargetEvaluationMode::RESOURCE:
-			return texture_filter_target.TextureFilterIndex(state);
+			return texture_filter_target->TextureFilterIndex(state);
 
 		case ResourceCopyTargetEvaluationMode::VARIABLE:
-			return texture_filter_target.GetPoolVariable(state, false)->fval;
+			return texture_filter_target->GetPoolVariable(state, false)->fval;
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_IDENTITY:
-			return texture_filter_target.GetResourceId(state);
+			return texture_filter_target->GetResourceId(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_STRIDE:
-			return texture_filter_target.GetResourceStride(state);
+			return texture_filter_target->GetResourceStride(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_FORMAT:
-			return texture_filter_target.GetResourceFormat(state);
+			return texture_filter_target->GetResourceFormat(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_WIDTH:
-			return texture_filter_target.GetResourceWidth(state);
+			return texture_filter_target->GetResourceWidth(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_HEIGHT:
-			return texture_filter_target.GetResourceHeight(state);
+			return texture_filter_target->GetResourceHeight(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_ARRAY:
-			return texture_filter_target.GetResourceArray(state);
+			return texture_filter_target->GetResourceArray(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_MIPS:
-			return texture_filter_target.GetResourceMips(state);
+			return texture_filter_target->GetResourceMips(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_HAMMING_DISTANCE:
-			return texture_filter_target.GetResourceHammingDistance(state);
+			return texture_filter_target->GetResourceHammingDistance(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_BIND_FLAGS:
-			return (float)texture_filter_target.GetResourceBindFlags(state);
+			return (float)texture_filter_target->GetResourceBindFlags(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_SIZE:
-			return texture_filter_target.GetResourceSize(state);
+			return texture_filter_target->GetResourceSize(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_OFFSET:
-			return texture_filter_target.GetResourceOffset(state);
+			return texture_filter_target->GetResourceOffset(state);
 			
 		case ResourceCopyTargetEvaluationMode::RESOURCE_REGION_HASH:
-			return texture_filter_target.GetResourceRegionHash(state);
+			return texture_filter_target->GetResourceRegionHash(state);
 
 		case ResourceCopyTargetEvaluationMode::RESOURCE_SPATIAL_HASH:
-			return texture_filter_target.GetResourceSpatialHash(state);
+			return texture_filter_target->GetResourceSpatialHash(state);
 			
 		case ResourceCopyTargetEvaluationMode::RESOURCE_SOURCE_STRIDE:
 		{
-			CustomResource* custom_resource = texture_filter_target.GetCustomResource(state);
+			CustomResource* custom_resource = texture_filter_target->GetCustomResource(state);
 			if (custom_resource != nullptr)
 				return (float)custom_resource->source_stride;
 			else
@@ -3353,7 +3369,7 @@ float CommandListOperand::process_texture_filter(CommandListState *state)
 
 		case ResourceCopyTargetEvaluationMode::POOL_INDEX:
 		{
-			CustomResource* custom_resource = texture_filter_target.GetCustomResource(state);
+			CustomResource* custom_resource = texture_filter_target->GetCustomResource(state);
 			if (custom_resource != nullptr)
 				// Return X for ResourceCopyTarget with custom resource from pool
 				//   * X in range [0, texture_filter_target.custom_resource_pool->resources.size() - 1]
@@ -3366,14 +3382,14 @@ float CommandListOperand::process_texture_filter(CommandListState *state)
 		}
 
 		case ResourceCopyTargetEvaluationMode::POOL_LAST_FRAME:
-			return texture_filter_target.GetPoolElementLastFrame(state);
+			return texture_filter_target->GetPoolElementLastFrame(state);
 
 		case ResourceCopyTargetEvaluationMode::POOL_IDENTITY:
-			return texture_filter_target.GetPoolId();
+			return texture_filter_target->GetPoolId();
 
 		case ResourceCopyTargetEvaluationMode::POOL_SIZE:
-			if (texture_filter_target.custom_resource_pool != nullptr)
-				return (float)texture_filter_target.custom_resource_pool->GetPoolSize();
+			if (texture_filter_target->custom_resource_pool != nullptr)
+				return (float)texture_filter_target->custom_resource_pool->GetPoolSize();
 			else
 				return -1.0f;
 
@@ -3387,7 +3403,7 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 	HackerContext *mHackerContext = state->mHackerContext;
 	ID3D11DeviceChild *shader = NULL;
 
-	switch (shader_target.shader_type)
+	switch (shader_target->shader_type)
 	{
 		case L'v':
 			shader = mHackerContext->mCurrentVertexShaderHandle;
@@ -3408,7 +3424,7 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 			shader = mHackerContext->mCurrentComputeShaderHandle;
 			break;
 		default:
-			LogOverlay(LOG_DIRE, "BUG: Unknown shader filter type: \"%C\"\n", shader_target.shader_type);
+			LogOverlay(LOG_DIRE, "BUG: Unknown shader filter type: \"%C\"\n", shader_target->shader_type);
 			break;
 	}
 
@@ -3420,7 +3436,7 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 	if (!record)
 		return 0.0;
 
-	if (shader_target.evaluation_mode == ShaderTargetEvaluationMode::SHADER)
+	if (shader_target->evaluation_mode == ShaderTargetEvaluationMode::SHADER)
 	{
 		if (!record->shader_override)
 			return 0.0;  // Positive zero means shader bound with no ShaderOverride.
@@ -3439,9 +3455,9 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 		return 0.0;  // Safety check, should never happen;
 	}
 
-	UINT slot_id = (UINT)shader_target.member_args[0].GetValue(state);
+	UINT slot_id = (UINT)shader_target->member_args[0].GetValue(state);
 
-	switch (shader_target.evaluation_mode)
+	switch (shader_target->evaluation_mode)
 	{
 	case ShaderTargetEvaluationMode::DCL_CB_TYPE:
 	{
@@ -3517,15 +3533,15 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 
 float CommandListOperand::process_resource_filter(CommandListState* state)
 {
-	const ResourceFilter* resource_filter = filter_target.GetFilter();
+	const ResourceFilter* resource_filter = filter_target->GetFilter();
 
 	if (!resource_filter)
 		return 0.0f;
 
-	switch (filter_target.evaluation_mode)
+	switch (filter_target->evaluation_mode)
 	{
 	case ResourceFilterTargetEvaluationMode::FILTER_IDENTITY:
-		return filter_target.GetFilterId(state);
+		return filter_target->GetFilterId(state);
 
 	case ResourceFilterTargetEvaluationMode::FORMAT:
 		return (float)resource_filter->match_format;
@@ -5617,7 +5633,9 @@ public: \
 		) : CommandListOperator(lhs, t, rhs) \
 	{} \
 	static const wchar_t* pattern() { return L##operator_pattern; } \
-	float evaluate(float lhs, float rhs) override { return (float)(fn); } \
+	static float apply(float lhs, float rhs) { return (float)(fn); } \
+	float evaluate(float lhs, float rhs) override { return apply(lhs, rhs); } \
+	Function function() const override { return &apply; } \
 }; \
 static CommandListOperatorFactory<name##T> name;
 
@@ -6068,14 +6086,11 @@ bool CommandListExpression::parse(const wstring *expression, const wstring *ini_
 	}
 }
 
-float CommandListExpression::evaluate(CommandListState *state, HackerDevice *device)
-{
-	return evaluatable->evaluate(state, device);
-}
+#include "ExpressionSteps.inc"
 
 bool CommandListExpression::static_evaluate(float *ret, HackerDevice *device, bool evaluate_variables)
 {
-	return evaluatable->static_evaluate(ret, device, evaluate_variables);
+	return evaluatable && evaluatable->static_evaluate(ret, device, evaluate_variables);
 }
 
 bool CommandListExpression::optimise(HackerDevice *device)
@@ -6423,7 +6438,9 @@ bool CommandListOperand::parse_variable(const wstring* operand, const wstring* i
 bool CommandListOperand::parse_slot(const wstring* operand, const wstring* ini_namespace, CommandListScope* scope)
 {
 	int ret;
-	ret = texture_filter_target.ParseTarget(operand->c_str(), true, ini_namespace, scope, false);
+	if (!texture_filter_target)
+		texture_filter_target = std::make_unique<ResourceCopyTarget>();
+	ret = texture_filter_target->ParseTarget(operand->c_str(), true, ini_namespace, scope, false);
 	if (ret) {
 		type = ParamOverrideType::TEXTURE;
 		return operand_allowed_in_context(type, scope);
@@ -6434,7 +6451,9 @@ bool CommandListOperand::parse_slot(const wstring* operand, const wstring* ini_n
 bool CommandListOperand::parse_target(const wstring* operand, const wstring* ini_namespace, CommandListScope* scope)
 {
 	int ret;
-	ret = texture_filter_target.ParseTarget(operand->c_str(), true, ini_namespace, scope);
+	if (!texture_filter_target)
+		texture_filter_target = std::make_unique<ResourceCopyTarget>();
+	ret = texture_filter_target->ParseTarget(operand->c_str(), true, ini_namespace, scope);
 	if (ret) {
 		type = ParamOverrideType::TEXTURE;
 		return operand_allowed_in_context(type, scope);
@@ -6445,7 +6464,9 @@ bool CommandListOperand::parse_target(const wstring* operand, const wstring* ini
 bool CommandListOperand::parse_shader(const wstring* operand, const wstring* ini_namespace, CommandListScope* scope)
 {
 	int ret;
-	ret = shader_target.ParseTarget(operand->c_str(), true, ini_namespace, scope);
+	if (!shader_target)
+		shader_target = std::make_unique<ShaderTarget>();
+	ret = shader_target->ParseTarget(operand->c_str(), true, ini_namespace, scope);
 	if (ret) {
 		type = ParamOverrideType::SHADER;
 		return operand_allowed_in_context(type, scope);
@@ -6456,7 +6477,9 @@ bool CommandListOperand::parse_shader(const wstring* operand, const wstring* ini
 bool CommandListOperand::parse_resource_filter(const wstring* operand, const wstring* ini_namespace, CommandListScope* scope)
 {
 	int ret;
-	ret = filter_target.ParseTarget(operand->c_str(), true, ini_namespace, scope);
+	if (!filter_target)
+		filter_target = std::make_unique<ResourceFilterTarget>();
+	ret = filter_target->ParseTarget(operand->c_str(), true, ini_namespace, scope);
 	if (ret) {
 		type = ParamOverrideType::RESOURCE_FILTER;
 		return operand_allowed_in_context(type, scope);
@@ -6648,18 +6671,20 @@ ResourcePool::~ResourcePool()
 {
 	ResourcePoolCache::iterator i;
 
-	for (i = cache.begin(); i != cache.end(); i++) {
+	if (!map)
+		return;
+
+	for (i = map->begin(); i != map->end(); i++) {
 		if (i->second.first)
 			i->second.first->Release();
 	}
-	cache.clear();
 }
 
 void ResourcePool::emplace(uint32_t hash, ID3D11Resource *resource, ID3D11Device *device)
 {
 	if (resource)
 		resource->AddRef();
-	cache.emplace(hash, pair<ID3D11Resource*, ID3D11Device*>{resource, device});
+	cache().emplace(hash, pair<ID3D11Resource*, ID3D11Device*>{resource, device});
 }
 
 template <typename ResourceType,
@@ -6696,8 +6721,8 @@ static ResourceType* GetResourceFromPool(
 	// doesn't matter what we use - just has to be fast.
 	hash = crc32c_hw(0, desc, sizeof(DescType));
 
-	pool_i = Profiling::lookup_map(resource_pool->cache, hash, &Profiling::resource_pool_lookup_overhead);
-	if (pool_i != resource_pool->cache.end()) {
+	pool_i = Profiling::lookup_map(resource_pool->cache(), hash, &Profiling::resource_pool_lookup_overhead);
+	if (pool_i != resource_pool->cache().end()) {
 		resource = (ResourceType*)pool_i->second.first;
 		old_device = pool_i->second.second;
 		if (!resource)
@@ -6715,7 +6740,7 @@ static ResourceType* GetResourceFromPool(
 		}
 
 		LogInfo("Device mismatch, discarding %S from resource pool\n", ini_line->c_str());
-		resource_pool->cache.erase(pool_i);
+		resource_pool->cache().erase(pool_i);
 		resource->Release();
 	}
 
@@ -6736,7 +6761,7 @@ static ResourceType* GetResourceFromPool(
 		return NULL;
 	}
 	resource_pool->emplace(hash, resource, state->mOrigDevice1);
-	size = resource_pool->cache.size();
+	size = resource_pool->cache().size();
 	if (size > 1)
 		LogInfo("  NOTICE: cache now contains %Ii resources\n", size);
 
@@ -10626,6 +10651,12 @@ void PoolVariableOperation::run(CommandListState* state)
 	}
 }
 
+void PoolVariableOperation::seal()
+{
+	AssignmentCommand::seal();
+	dst.compile_expressions();
+}
+
 bool PoolVariableOperation::optimise(HackerDevice* device)
 {
 	if (dst.pool_dynamic_index_expression && !dst.pool_dynamic_index_expression->optimise(device))
@@ -11013,10 +11044,8 @@ void IfCommand::run(CommandListState *state)
 	if (expression.evaluate(state)) {
 		COMMAND_LIST_LOG(state, "%S: true {\n", ini_line.c_str());
 		state->extra_indent++;
-		if (state->post)
-			_RunCommandList(true_commands_post.get(), state, false);
-		else
-			_RunCommandList(true_commands_pre.get(), state, false);
+		if (CommandList *commands = state->post ? true_commands_post.get() : true_commands_pre.get())
+			_RunCommandList(commands, state, false);
 		state->extra_indent--;
 		COMMAND_LIST_LOG(state, "} endif\n");
 	} else {
@@ -11025,10 +11054,8 @@ void IfCommand::run(CommandListState *state)
 			COMMAND_LIST_LOG(state, "[%S] else {\n", section.c_str());
 			state->extra_indent++;
 		}
-		if (state->post)
-			_RunCommandList(false_commands_post.get(), state, false);
-		else
-			_RunCommandList(false_commands_pre.get(), state, false);
+		if (CommandList *commands = state->post ? false_commands_post.get() : false_commands_pre.get())
+			_RunCommandList(commands, state, false);
 		if (!has_nested_else_if) {
 			state->extra_indent--;
 			COMMAND_LIST_LOG(state, "} endif\n");
@@ -11039,6 +11066,17 @@ void IfCommand::run(CommandListState *state)
 bool IfCommand::optimise(HackerDevice *device)
 {
 	return expression.optimise(device);
+}
+
+void IfCommand::seal()
+{
+	expression.compile();
+
+	// Most if blocks have no else, and hardly any have both pre and post commands:
+	for (auto *list : { &true_commands_pre, &true_commands_post, &false_commands_pre, &false_commands_post }) {
+		if (*list && (*list)->commands.empty())
+			list->reset();
+	}
 }
 
 bool IfCommand::noop(bool post, bool ignore_cto_pre, bool ignore_cto_post)
@@ -11086,6 +11124,27 @@ bool CommandPlaceholder::noop(bool post, bool ignore_cto_pre, bool ignore_cto_po
 
 
 #pragma region ResourceCopyTarget
+
+void SyntaxTarget::MemberArgs::compile()
+{
+	if (!args)
+		return;
+
+	for (size_t i = 0; i < MAX_MEMBER_ARGS_COUNT; i++) {
+		if (args[i].expression)
+			args[i].expression->compile();
+	}
+}
+
+void ResourceCopyTarget::compile_expressions()
+{
+	member_args.compile();
+
+	for (auto *expression : { &pool_dynamic_index_expression, &slot_expression, &range_start, &range_end }) {
+		if (*expression)
+			(*expression)->compile();
+	}
+}
 
 void ResourceCopyTarget::SetCustomResource(CustomResource* resource)
 {
@@ -13933,6 +13992,12 @@ ResourceCopyOperation::~ResourceCopyOperation()
 		cached_view->Release();
 }
 
+void ResourceCopyOperation::seal()
+{
+	src.compile_expressions();
+	dst.compile_expressions();
+}
+
 static bool ViewMatchesResource(ID3D11View *view, ID3D11Resource *resource)
 {
 	ID3D11Resource *tmp_resource = NULL;
@@ -14426,6 +14491,12 @@ void ResourceCopyOperation::CopyResolvedSource(CommandListState *state, const Re
 
 #pragma region ShaderResourceBatches
 
+void ShaderResourceBatch::seal()
+{
+	for (auto &op : operations)
+		op->seal();
+}
+
 void ShaderResourceBindBatch::run(CommandListState *state)
 {
 	ID3D11ShaderResourceView *views[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
@@ -14562,6 +14633,17 @@ static bool same_batch_target(const ResourceCopyOperation *op, const ResourceCop
 const ResourceCopyTarget& ConditionalSlotCopyOperation::BatchTarget(BatchDirection direction) const
 {
 	return branches[0].op->BatchTarget(direction);
+}
+
+// The chain is no longer in a command list of its own, so its conditions are only reached from here.
+void ConditionalSlotCopyOperation::seal()
+{
+	for (auto &branch : branches) {
+		if (branch.condition)
+			branch.condition->compile();
+		if (branch.op)
+			branch.op->seal();
+	}
 }
 
 ConditionalSlotBranch* ConditionalSlotCopyOperation::MatchingBranch(CommandListState *state)

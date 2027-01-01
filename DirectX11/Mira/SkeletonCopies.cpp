@@ -72,7 +72,7 @@ struct ResourceState {
 		std::swap(copies_this_frame, other.copies_this_frame);
 	}
 	void Exchange(ResourceState &other) { ExchangeFields(other, other.pool); }
-	void Exchange(CustomResource &other) { ExchangeFields(other, other.resource_pool.cache); }
+	void Exchange(CustomResource &other) { ExchangeFields(other, other.resource_pool.cache()); }
 };
 
 struct Copy {
