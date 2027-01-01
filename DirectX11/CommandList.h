@@ -17,6 +17,7 @@
 #include "HackerInputLayout.h"
 #include "Mira/ScriptClock.h"
 #include "Mira/TextureMemory.h"
+#include "Mira/CommandText.h"
 
 // Used to prevent typos leading to infinite recursion (or at least overflowing
 // the real stack) due to a section running itself or a circular reference. 64
@@ -122,9 +123,12 @@ public:
 	~CommandListState();
 };
 
+// The name of a section, for the commands made from it.
+Mira::CommandText SectionText(const wchar_t *section);
+
 class CommandListCommand {
 public:
-	wstring ini_line;
+	Mira::CommandText ini_line;
 
 	// For performance metrics:
 	LARGE_INTEGER pre_time_spent;
@@ -213,7 +217,7 @@ public:
 	CommandListScope *scope;
 
 	// For performance metrics:
-	wstring ini_section;
+	Mira::CommandText ini_section;
 	bool post;
 	LARGE_INTEGER time_spent_inclusive;
 	LARGE_INTEGER time_spent_exclusive;
@@ -459,9 +463,9 @@ public:
 
 class SkipCommand : public CommandListCommand {
 public:
-	wstring ini_section;
+	Mira::CommandText ini_section;
 
-	SkipCommand(wstring section) :
+	SkipCommand(const Mira::CommandText &section) :
 		ini_section(section)
 	{}
 
@@ -473,9 +477,9 @@ public:
 // to abort command list execution if a specific depth target is in use.
 class AbortCommand : public CommandListCommand {
 public:
-	wstring ini_section;
+	Mira::CommandText ini_section;
 
-	AbortCommand(wstring section) :
+	AbortCommand(const Mira::CommandText &section) :
 		ini_section(section)
 	{}
 
@@ -1589,7 +1593,7 @@ public:
 
 	// Set by PoolRangeCopyOperation, whose element operation has no ini_line of its own:
 	// logs name the outer command's line instead of a per-draw copy.
-	wstring *log_line = nullptr;
+	const Mira::CommandText *log_line = nullptr;
 
 	ResourceCopyOperation();
 	~ResourceCopyOperation();
@@ -2207,7 +2211,7 @@ public:
 	CommandListExpression expression;
 	bool pre_finalised, post_finalised;
 	bool has_nested_else_if;
-	wstring section;
+	Mira::CommandText section;
 
 	bool static_evaluated = false;
 	bool is_static = false;
@@ -2283,7 +2287,7 @@ enum class DrawCommandType {
 
 class DrawCommand : public CommandListCommand {
 public:
-	wstring ini_section;
+	Mira::CommandText ini_section;
 	DrawCommandType type;
 
 	CommandListExpression args[5];
@@ -2309,7 +2313,7 @@ public:
 	ResourceCopyTarget pool_var;
 	unique_ptr<CommandListExpression> offset_expression;
 
-	wstring ini_section;
+	Mira::CommandText ini_section;
 
 	void run(CommandListState*) override;
 
@@ -2393,9 +2397,9 @@ public:
 
 class Draw3DMigotoOverlayCommand : public CommandListCommand {
 public:
-	wstring ini_section;
+	Mira::CommandText ini_section;
 
-	Draw3DMigotoOverlayCommand(const wchar_t *section) :
+	Draw3DMigotoOverlayCommand(const Mira::CommandText &section) :
 		ini_section(section)
 	{}
 
@@ -2464,7 +2468,7 @@ bool ParseCommandListFlowControl(const wchar_t *section, const wstring *line,
 		CommandList *pre_command_list, CommandList *post_command_list,
 		const wstring *ini_namespace);
 std::shared_ptr<RunLinkedCommandList>
-		LinkCommandLists(CommandList *dst, CommandList *link, const wstring *ini_line);
+		LinkCommandLists(CommandList *dst, CommandList *link, const Mira::CommandText *ini_line);
 void optimise_command_lists(HackerDevice *device);
 bool parse_command_list_var_name(const wstring &name, const wstring *ini_namespace, CommandListVariable **target);
 bool valid_variable_name(const wstring &name);

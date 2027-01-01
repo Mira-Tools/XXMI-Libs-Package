@@ -92,7 +92,7 @@ static void cto_warn_post_commands(CommandList *command_list)
 			cto_warn_post_commands(if_command->true_commands_post.get());
 			cto_warn_post_commands(if_command->false_commands_post.get());
 		} else
-			Profiling::cto_warning += command->ini_line + L"\n";
+			Profiling::cto_warning += command->ini_line.str() + L"\n";
 
 		run_command = dynamic_cast<RunExplicitCommandList*>(command.get());
 		if (run_command) {
@@ -429,7 +429,7 @@ static void update_txt_commands(LARGE_INTEGER collection_duration, LARGE_INTEGER
 			Profiling::text += buf;
 		} else
 			Profiling::text += L"                          ";
-		Profiling::text += cmd->ini_line;
+		Profiling::text += cmd->ini_line.str();
 		Profiling::text += L"\n";
 		// TODO: GPU time spent
 	}

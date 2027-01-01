@@ -2690,13 +2690,13 @@ static void ParseCommandList(const wchar_t *id,
 	scope.emplace_front();
 
 	LogDebug("Registering command list: %S\n", id);
-	pre_command_list->ini_section = id;
+	pre_command_list->ini_section = SectionText(id);
 	pre_command_list->post = false;
 	pre_command_list->scope = &scope;
 	if (register_command_lists)
 		registered_command_lists.push_back(pre_command_list);
 	if (post_command_list) {
-		post_command_list->ini_section = id;
+		post_command_list->ini_section = pre_command_list->ini_section;
 		post_command_list->post = true;
 		post_command_list->scope = &scope;
 		if (register_command_lists)

@@ -651,6 +651,9 @@
     <ClInclude Include="Mira\LoadMemory.h">
       <Filter>Mira</Filter>
     </ClInclude>
+    <ClInclude Include="Mira\CommandText.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
     <ClInclude Include="Mira\KnownCast.h">
       <Filter>Mira</Filter>
     </ClInclude>

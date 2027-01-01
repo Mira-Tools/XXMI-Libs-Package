@@ -464,7 +464,7 @@ static bool ApplyInputLayoutOverrides(std::vector<D3D11_INPUT_ELEMENT_DESC>& ele
 	return modified;
 }
 
-static void UpdateInputLayout(const wchar_t* ini_section, CommandListState* state)
+static void UpdateInputLayout(const Mira::CommandText& ini_section, CommandListState* state)
 {
 	//LogInfo("UpdateInputLayout called\n");
 
@@ -536,7 +536,7 @@ static void UpdateInputLayout(const wchar_t* ini_section, CommandListState* stat
 		}
 		else
 		{
-			LogOverlayW(LOG_WARNING, L"Failed to create modified InputLayout\n - [%ls]\n", ini_section);
+			LogOverlayW(LOG_WARNING, L"Failed to create modified InputLayout\n - [%ls]\n", ini_section.c_str());
 		}
 	}
 
@@ -597,7 +597,7 @@ static void RunCommandListComplete(HackerDevice *mHackerDevice,
 	ResolvedResourceScope resolved(&state);
 
 	if (!post && !state.input_layout_overrides.empty())
-		UpdateInputLayout(command_list->ini_section.c_str(), &state);
+		UpdateInputLayout(command_list->ini_section, &state);
 
 	_RunCommandList(command_list, &state);
 	CommandListFlushState(&state);
@@ -778,6 +778,20 @@ void optimise_command_lists(HackerDevice *device)
 	dynamically_allocated_command_lists.clear();
 }
 
+// Commands of one section follow each other, so they share its name. Under the
+// engine lock, as everything that makes commands.
+Mira::CommandText SectionText(const wchar_t *section)
+{
+	static wstring name;
+	static Mira::CommandText text;
+
+	if (name != section) {
+		name = section;
+		text = name;
+	}
+	return text;
+}
+
 static bool AddCommandToList(CommandListCommand *command,
 		CommandList *explicit_command_list,
 		CommandList *sensible_command_list,
@@ -786,11 +800,8 @@ static bool AddCommandToList(CommandListCommand *command,
 		const wchar_t *section,
 		const wchar_t *key, wstring *val)
 {
-	if (section && key) {
-		command->ini_line = L"[" + wstring(section) + L"] " + wstring(key);
-		if (val)
-			command->ini_line += L" = " + *val;
-	}
+	if (section && key)
+		command->ini_line = val ? Mira::CommandText::Line(SectionText(section), key, *val) : Mira::CommandText::Line(SectionText(section), key);
 
 	if (explicit_command_list) {
 		// User explicitly specified "pre" or "post", so only add the
@@ -1390,7 +1401,7 @@ static bool ParseDrawCommand(const wchar_t *section,
 	if (operation->type == DrawCommandType::INVALID || !ok)
 		goto bail;
 
-	operation->ini_section = section;
+	operation->ini_section = SectionText(section);
 	return AddCommandToList(operation, explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
 
 bail:
@@ -1499,7 +1510,7 @@ bool ParseStoreCommand(const wchar_t* section,
 	if (!args.Finished())
 		return args.Fail();
 
-	operation->ini_section = section;
+	operation->ini_section = SectionText(section);
 
 	return AddCommandToList(operation.release(), explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
 }
@@ -1530,12 +1541,12 @@ bool ParseCommandListGeneralCommands(const wchar_t *section,
 		// skip only makes sense in pre command lists, since it needs
 		// to run before the original draw call:
 		if (!wcscmp(val->c_str(), L"skip"))
-			return AddCommandToList(new SkipCommand(section), explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
+			return AddCommandToList(new SkipCommand(SectionText(section)), explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
 
 		// abort defaults to both command lists, to abort command list
 		// execution both before and after the draw call:
 		if (!wcscmp(val->c_str(), L"abort"))
-			return AddCommandToList(new AbortCommand(section), explicit_command_list, NULL, pre_command_list, post_command_list, section, key, val);
+			return AddCommandToList(new AbortCommand(SectionText(section)), explicit_command_list, NULL, pre_command_list, post_command_list, section, key, val);
 	}
 
 	if (!wcscmp(key, L"reset_per_frame_limits"))
@@ -1552,7 +1563,7 @@ bool ParseCommandListGeneralCommands(const wchar_t *section,
 
 	if (!wcscmp(key, L"special")) {
 		if (!wcscmp(val->c_str(), L"draw_3dmigoto_overlay"))
-			return AddCommandToList(new Draw3DMigotoOverlayCommand(section), explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
+			return AddCommandToList(new Draw3DMigotoOverlayCommand(SectionText(section)), explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
 	}
 
 	if (!wcscmp(key, L"store")) {
@@ -1878,7 +1889,7 @@ void DrawCommand::run(CommandListState *state)
 
 	// Plug input layout override right before a custom draw call.
 	if (!state->input_layout_overrides.empty()) {
-		UpdateInputLayout(ini_section.c_str(), state);
+		UpdateInputLayout(ini_section, state);
 		state->mHackerContext->OverrideInputLayout();
 	}
 
@@ -3279,7 +3290,7 @@ bool RunExplicitCommandList::noop(bool post, bool ignore_cto_pre, bool ignore_ct
 }
 
 std::shared_ptr<RunLinkedCommandList>
-LinkCommandLists(CommandList *dst, CommandList *link, const wstring *ini_line)
+LinkCommandLists(CommandList *dst, CommandList *link, const Mira::CommandText *ini_line)
 {
 	RunLinkedCommandList *operation = new RunLinkedCommandList(link);
 	operation->ini_line = *ini_line;
@@ -6600,7 +6611,7 @@ bool ParseCommandListIniParamOverride(const wchar_t *section,
 	// Reserve space in IniParams for this variable:
 	G->iniParamsReserved = std::max(G->iniParamsReserved, param->param_idx + 1);
 
-	param->ini_line = L"[" + wstring(section) + L"] " + wstring(key) + L" = " + *val;
+	param->ini_line = Mira::CommandText::Line(SectionText(section), key, *val);
 	command_list->commands.push_back(std::shared_ptr<CommandListCommand>(param));
 	return true;
 bail:
@@ -6691,7 +6702,7 @@ bool ParseCommandListVariableAssignment(const wchar_t *section,
 	if (!command->expression.parse(val, ini_namespace, command_list->scope))
 		goto bail;
 
-	command->ini_line = L"[" + wstring(section) + L"] " + line + L" = " + *val;
+	command->ini_line = Mira::CommandText::Line(SectionText(section), line, *val);
 	command_list->commands.push_back(std::shared_ptr<CommandListCommand>(command));
 	return true;
 
@@ -6733,7 +6744,7 @@ template <typename ResourceType,
 	      ResourceType **ppTexture)
 	>
 static ResourceType* GetResourceFromPool(
-		wstring *ini_line,
+		const Mira::CommandText *ini_line,
 		ResourceType *src_resource,
 		ResourceType *dst_resource,
 		ResourcePool *resource_pool,
@@ -7114,7 +7125,7 @@ bool ParseCommandListResourceFilterTargetDirective(
 
 	//LogInfo("Parsed ParseResourceFilterTargetDirective: `%ls = %ls`\n", key, val->c_str());
 
-	operation->ini_line = L"[" + wstring(section) + L"] " + wstring(key) + L" = " + *val;
+	operation->ini_line = Mira::CommandText::Line(SectionText(section), key, *val);
 	command_list->commands.push_back(std::shared_ptr<CommandListCommand>(operation));
 
 	return true;
@@ -10882,7 +10893,7 @@ bool ParseCommandListResourceCopyTargetDirective(
 
 	//LogInfo("Parsed CommandListResourceCopyTargetDirective: `%ls = %ls`\n", key, val->c_str());
 
-	operation->ini_line = L"[" + wstring(section) + L"] " + wstring(key) + L" = " + *val;
+	operation->ini_line = Mira::CommandText::Line(SectionText(section), key, *val);
 	command_list->commands.push_back(std::shared_ptr<CommandListCommand>(operation));
 
 	return true;
@@ -11045,7 +11056,7 @@ IfCommand::IfCommand(const wchar_t *section) :
 	pre_finalised(false),
 	post_finalised(false),
 	has_nested_else_if(false),
-	section(section)
+	section(SectionText(section))
 {
 	true_commands_pre = std::make_shared<CommandList>();
 	true_commands_post = std::make_shared<CommandList>();
@@ -11057,10 +11068,11 @@ IfCommand::IfCommand(const wchar_t *section) :
 	// Placeholder names to be replaced by endif processing - we should
 	// never see these, but in case they do show up somewhere these will
 	// provide a clue as to what they are:
-	true_commands_pre->ini_section = L"if placeholder";
-	true_commands_post->ini_section = L"if placeholder";
-	false_commands_pre->ini_section = L"else placeholder";
-	false_commands_post->ini_section = L"else placeholder";
+	static const Mira::CommandText if_placeholder = L"if placeholder", else_placeholder = L"else placeholder";
+	true_commands_pre->ini_section = if_placeholder;
+	true_commands_post->ini_section = if_placeholder;
+	false_commands_pre->ini_section = else_placeholder;
+	false_commands_post->ini_section = else_placeholder;
 
 	// Place the dynamically allocated command lists in this data structure
 	// to ensure they stay alive until after the optimisation stage, even
@@ -12732,7 +12744,7 @@ static bool IsConversionToStructuredBufferRequired(ID3D11View *view, UINT stride
 }
 
 static ID3D11Buffer *RecreateCompatibleBuffer(
-		wstring *ini_line,
+		const Mira::CommandText *ini_line,
 		ResourceCopyTarget *src, // May be NULL
 		ResourceCopyTarget *dst, // May be NULL
 		ID3D11Buffer *src_resource,
@@ -13087,7 +13099,7 @@ template <typename ResourceType,
 	      ResourceType **ppTexture)
 	>
 static ResourceType* RecreateCompatibleTexture(
-		wstring *ini_line,
+		const Mira::CommandText *ini_line,
 		ResourceCopyTarget *dst, // May be NULL
 		ResourceType *src_resource,
 		ResourceType *dst_resource,
@@ -13140,7 +13152,7 @@ static ResourceType* RecreateCompatibleTexture(
 }
 
 static bool RecreateCompatibleResource(
-		wstring *ini_line,
+		const Mira::CommandText *ini_line,
 		ResourceCopyTarget *src, // May be NULL
 		ResourceCopyTarget *dst, // May be NULL
 		ID3D11Resource *src_resource,

@@ -344,6 +344,7 @@
     <ClInclude Include="Mira\MatchCache.h" />
     <ClInclude Include="Mira\ShaderCompiles.h" />
     <ClInclude Include="Mira\LoadMemory.h" />
+    <ClInclude Include="Mira\CommandText.h" />
     <ClInclude Include="Mira\KnownCast.h" />
     <ClInclude Include="Mira\ScriptFiles.h" />
     <ClInclude Include="Mira\TextureFormat.h" />

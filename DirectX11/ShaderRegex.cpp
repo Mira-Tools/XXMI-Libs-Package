@@ -366,7 +366,7 @@ void ShaderRegexGroup::apply_regex_patterns(std::string *asm_text, bool *match, 
 void ShaderRegexGroup::link_command_lists_and_filter_index(UINT64 shader_hash)
 {
 	ShaderOverride *shader_override = NULL;
-	wstring ini_section, ini_line;
+	Mira::CommandText ini_section, ini_line;
 	CommandList::Commands::reverse_iterator i;
 
 	// Only link the command lists if we have something in ours to link in,
@@ -417,7 +417,7 @@ void ShaderRegexGroup::link_command_lists_and_filter_index(UINT64 shader_hash)
 
 	// This is the first shader this pattern has matched. Create a new
 	// RunLinkedCommandList command and link it up:
-	ini_line = L"[" + command_list.ini_section + L".Match] run = linked command list";
+	ini_line = Mira::CommandText::Line(command_list.ini_section + L".Match", L"run = linked command list");
 
 	if (!command_list.noop())
 		link = LinkCommandLists(&shader_override->command_list, &command_list, &ini_line);
