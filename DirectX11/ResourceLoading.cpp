@@ -463,6 +463,39 @@ void RetainSharedFileResources(const std::unordered_set<std::wstring> &lower_pat
 			resource->Release();
 }
 
+void ReleaseUnusedFileResources(const std::unordered_set<ID3D11Resource*> &resources)
+{
+	std::vector<ID3D11Resource*> released;
+
+	if (resources.empty())
+		return;
+
+	{
+		// Nobody finds one in here meanwhile, so the last holder stays it:
+		std::lock_guard<std::mutex> lock(shared_resources_lock);
+
+		for (auto bucket = shared_resources.begin(); bucket != shared_resources.end(); ) {
+			std::erase_if(bucket->second, [&](const SharedEntry &entry) {
+				if (!entry.resource || entry.texture || !resources.count(entry.resource))
+					return false;
+				entry.resource->AddRef();
+				if (entry.resource->Release() != 1)
+					return false;
+				released.push_back(entry.resource);
+				return true;
+			});
+			if (bucket->second.empty())
+				bucket = shared_resources.erase(bucket);
+			else
+				bucket++;
+		}
+	}
+
+	// Released outside the lock: the final Release() calls into the driver.
+	for (ID3D11Resource *resource : released)
+		resource->Release();
+}
+
 void ReleaseSharedFileResources(ID3D11Device *device)
 {
 	std::vector<ID3D11Resource*> released;

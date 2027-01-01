@@ -116,5 +116,10 @@ ID3D11Resource* FindRetainedFileResource(const SharedResourceKey &key, const std
 // lower case path of each file they load: keeps the resources used since the
 // previous reload whose file is still in the config, and drops the rest.
 void RetainSharedFileResources(const std::unordered_set<std::wstring> &lower_paths);
+// Drops those of the given resources that nobody but the registry holds, for
+// one who gave them up to have their memory back before the next reload. Views
+// count as holders, which those of Direct3D 11 itself do not tell. So this is
+// for resources that count their views:
+void ReleaseUnusedFileResources(const std::unordered_set<ID3D11Resource*> &resources);
 // Drops the registry's references, all of them or those on one device:
 void ReleaseSharedFileResources(ID3D11Device *device = nullptr);
