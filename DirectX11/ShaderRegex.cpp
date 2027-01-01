@@ -720,6 +720,15 @@ bool get_shader_model_from_bytecode(const void* data, size_t size, std::string* 
 	return false;
 }
 
+bool shader_regex_has_patterns_for(const std::string &shader_model)
+{
+	for (const auto &i : shader_regex_groups) {
+		if (!i.second.patterns.empty() && i.second.shader_models.count(shader_model))
+			return true;
+	}
+	return false;
+}
+
 // Process groups that do not have patches to apply. Those can be handled without disassembly.
 void link_shader_regex_groups_without_patterns(const wchar_t* shader_type, std::string* shader_model, UINT64 hash, bool* decompilation_required, vector<uint32_t> *linked_ids)
 {
@@ -757,11 +766,11 @@ void link_shader_regex_groups_without_patterns(const wchar_t* shader_type, std::
 		}
 		if (linked_ids)
 			*linked_ids = match_ids;
-		// We save the cache metadata even if we didn't match anything. That
-		// way we can skip checking for a match next time when we know there
-		// won't be any. This only saves the metadata - the caller will use
-		// save_shader_regex_cache_bin to save the assembled binary.
-		save_shader_regex_cache_meta(hash, shader_type, &match_ids, false, nullptr, nullptr);
+		// The cache files of a shader that no pattern applies to are never
+		// read, see DeferredShaderReplacement(). An exported assembly file
+		// may be left from when one did:
+		if (G->EXPORT_FIXED)
+			save_shader_regex_cache_meta(hash, shader_type, &match_ids, false, nullptr, nullptr);
 	}
 }
 

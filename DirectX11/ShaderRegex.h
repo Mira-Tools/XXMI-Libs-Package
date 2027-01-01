@@ -118,6 +118,8 @@ struct ShaderBindings
 // linked, in shader_regex_group_index, which link_shader_regex_group_ids()
 // links again for the same shader after a reload while shader_regex_hash is
 // unchanged:
+// Whether any group has to see the disassembly of a shader of this model:
+bool shader_regex_has_patterns_for(const std::string &shader_model);
 void link_shader_regex_groups_without_patterns(const wchar_t* shader_type, std::string* shader_model, UINT64 hash, bool* decompilation_required, vector<uint32_t> *linked_ids = nullptr);
 bool apply_shader_regex_groups(std::string *asm_text, const wchar_t *shader_type, std::string *shader_model, UINT64 hash, std::wstring *tagline, vector<uint32_t> *linked_ids = nullptr);
 ShaderRegexCache load_shader_regex_cache(UINT64 hash, const wchar_t *shader_type, vector<byte_t> *bytecode, std::wstring *tagline, vector<uint32_t> *linked_ids = nullptr);

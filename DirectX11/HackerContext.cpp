@@ -720,6 +720,7 @@ void HackerContext::DeferredShaderReplacement(ID3D11DeviceChild *shader, UINT64 
 	vector<byte_t> patched_bytecode;
 	vector<char> asm_vector;
 	vector<uint32_t> linked_ids;
+	ShaderRegexCache cached = ShaderRegexCache::NO_CACHE;
 
 	EnterCriticalSectionPretty(&G->mCriticalSection);
 
@@ -753,7 +754,14 @@ void HackerContext::DeferredShaderReplacement(ID3D11DeviceChild *shader, UINT64 
 	}
 	ForgetShaderRegexResult(orig_info);
 
-	switch (load_shader_regex_cache(hash, shader_type, &patched_bytecode, &tagline, &linked_ids)) {
+	// The cache files only spare disassembling the shader, and looking for
+	// them is most of the time a shader takes here, in the middle of the
+	// first frame that draws with it. A group that hooks every shader of a
+	// kind, as WWMI's does, has no patterns to match against one:
+	if (orig_info->byteCode.Model().empty() || shader_regex_has_patterns_for(orig_info->byteCode.Model()))
+		cached = load_shader_regex_cache(hash, shader_type, &patched_bytecode, &tagline, &linked_ids);
+
+	switch (cached) {
 	case ShaderRegexCache::NO_MATCH:
 		LogInfo("%S %016I64x has cached ShaderRegex miss\n", shader_type, hash);
 		KeepShaderRegexResult(orig_info, linked_ids, NULL, tagline);
