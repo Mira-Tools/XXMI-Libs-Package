@@ -98,8 +98,23 @@ void EffectsShown()
 	std::vector<uint8_t> again;
 	for (uint8_t *one : many) again.push_back(S::Hidden(one));
 	Check(which == again, "the_same_ones_again");
+
+	// Another map: some things go with the old one, the character comes along.
+	uint8_t *const old_torch = fx.torch;
+	e.Apply(*effects, {{"own", "off"}, {"scenery", "off"}});
+	e.Run(*effects, 500);
+	uint8_t *light = nullptr;
+	e.ChangeMap(*effects, [&] {
+		for (uint8_t *const one : {fx.torch, fx.leaves, many[0]})
+			e.Destroy(one);
+		uint8_t *const lamp = e.Object("Placed", e.niagara_actor, e.level);
+		e.Put(lamp, 0x300, light = e.Effect("/Game/Scene/Fx/NS_Lamp", lamp, nullptr));
+	});
+	many.erase(many.begin());
+	e.Run(*effects, 1000);
+	Check(S::Hidden(old_torch) && S::Hidden(light) && hidden(many) == int(many.size()), "in_the_next_map_as_well");
 	effects->Stop(e.Engine(), false);
-	Check(!hidden(many), "stopped_without_calls");
+	Check(!hidden(many) && !S::Hidden(light), "stopped_without_calls");
 }
 
 // Widgets as UMG has them.
@@ -201,6 +216,15 @@ void Interface()
 	Check(umg.Opacity(health) == 1 && umg.Opacity(boss) == 1, "no_rule_for_a_fight");
 	Check(umg.Opacity(task) == 1 && umg.Opacity(team) == 1 && umg.Opacity(damage) == 1, "what_is_not_set_any_more_is_back");
 	Check(!e.Apply(*ui, {{"widget:x", "perhaps"}}).empty() && Has(e.Ask(*ui, {}), R"("wbp_clock_c":0)"), "a_mistake_keeps_the_rules");
+
+	// Another map with an interface of its own, while the rest outlives the old one.
+	e.ChangeMap(*ui, [&] { e.Destroy(second); });
+	uint8_t *const third = umg.User("WBP_MiniMap_C", "WBP_MiniMap_C_7");
+	umg.top.back() = third;
+	e.Apply(*ui, {{"minimap", "off"}, {"damage", "off"}});
+	e.Run(*ui, 1000);
+	Check(umg.Opacity(third) == 0 && umg.Opacity(map) == 0 && umg.Opacity(clock) == 1 && Near(umg.Opacity(chat), 1), "the_next_map");
+	umg.top.pop_back();
 
 	// All of it, but for what would leave the player helpless.
 	e.Apply(*ui, {{"all", "off"}});
