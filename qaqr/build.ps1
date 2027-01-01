@@ -48,7 +48,7 @@ try {
             New-Item -ItemType Directory -Path $taskFolder -Force | Out-Null
             $taskWith = Get-Content -LiteralPath $taskFile.FullName -TotalCount 8 -Encoding UTF8 | Where-Object { $_ -match '^// with: ' } | ForEach-Object { $_.Substring(9).Trim() -split '\s+' }
             $taskInputs = @($taskFile.FullName) + @($taskWith | Where-Object { $_ } | ForEach-Object { Join-Path (Join-Path $taskSource 'DirectX11') $_ }) | ForEach-Object { '"' + $_ + '"' }
-            $taskQueue.Enqueue(@{ Name = $taskFile.BaseName; Folder = $taskFolder; Compile = '/nologo /EHsc /std:c++20 /utf-8 /O2 /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ' + ($taskInputs -join ' ') + ' /Fe:' + $taskFile.BaseName + '.exe' })
+            $taskQueue.Enqueue(@{ Name = $taskFile.BaseName; Folder = $taskFolder; Compile = '/nologo /EHsc /std:c++20 /utf-8 /O2 /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ' + ($taskInputs -join ' ') + ' /Fe:' + $taskFile.BaseName + '.exe /link "/LIBPATH:' + (Join-Path $taskSource 'vcpkg-installed/x64-windows-static/lib') + '"' })
         }
         $taskSlots = [Math]::Max(2, [Math]::Min(6, [int]([Environment]::ProcessorCount / 4)))
         $taskRunning = @()

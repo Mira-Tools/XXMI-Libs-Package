@@ -7,7 +7,7 @@
 #define UNICODE
 #define _UNICODE
 // This is built without the paths and libraries the runtime has. The library
-// is found from the folder below build/qaqr that the test runs in:
+// is the one build.ps1 names, or the debug one below build/qaqr by hand:
 #pragma include_alias("crc32c.h", "../../ThirdPartyLibs/CRC32C/crc32c.h")
 #pragma include_alias("log.h", "../../log.h")
 #pragma include_alias("util.h", "../../util.h")
@@ -16,7 +16,7 @@
 #ifdef _DEBUG
 #pragma comment(lib, "../../../../vcpkg-installed/x64-windows-static/debug/lib/DirectXTK.lib")
 #else
-#pragma comment(lib, "../../../../vcpkg-installed/x64-windows-static/lib/DirectXTK.lib")
+#pragma comment(lib, "DirectXTK.lib")
 #endif
 
 #include "../../DirectX11/Mira/TextureMemory.cpp"

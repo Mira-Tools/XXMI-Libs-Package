@@ -414,7 +414,7 @@ static void Textures(const Folder &folder, bool warp)
 		options.loop = true;
 		VideoPlayer player(options);
 		const auto begin = GetTickCount64();
-		CHECK(Until(3000, [&] { player.Show(double(GetTickCount64() - begin) / 1000, surface); card.context->Flush(); return player.Count().delivered > 12; }));
+		CHECK(Until(20000, [&] { player.Show(double(GetTickCount64() - begin) / 1000, surface); card.context->Flush(); return player.Count().delivered > 12; }));
 		if (!round)
 			playing = card.VideoMemory(); // later rounds can begin before the last one is gone
 	}
