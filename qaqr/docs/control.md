@@ -45,6 +45,7 @@ Every reply has `protocol` (always `1`), `id`, `ok` and, when `ok` is `false`, `
 | `matches [<generation> <offset>]` | Counts the sections that match the game, for each script, one page at a time. |
 | `matches <generation> <script> <offset>` | Lists the sections of one script, one page at a time. |
 | `matches forget` | Forgets which meshes were found to have a new hash, and looks anew. |
+| `settings [<name> ...]` | Reads the settings files again that changed, without the scripts. |
 | `list` | Lists script keys with their variables, animation tracks and menus. |
 | `key <generation> <key> [back]` | Uses a script key once. |
 | `set <generation> <variable>=<value> ...` | Sets variables of script keys, all of them or none. |
@@ -136,6 +137,39 @@ The numbers at the top are those of all scripts, on every page. Only scripts wit
 
 `hash` is the one in the script and `current` the one the section goes by now, the same unless it was remapped. `type` is `mesh` or `texture`. `first` and `last` are the frames of the first and the last match in this run, or `null`.
 
+### settings
+
+Applies changes to the files below while the game goes on. The scripts are not loaded again, so nothing stands still, and the `generation` stays. `features` has `settings`.
+
+| Name | Files |
+|---|---|
+| `camera` | [`mira-camera.ini`](camera.md#settings) |
+| `display` | [`mira-display.ini`](display.md) |
+| `match` | [`mira-match.ini`](match.md) |
+| `media` | [`mira-media.ini`](media.md#settings) |
+| `stage` | [`mira-stage.ini`](motion.md#settings), and the folder of the performances with their `set.ini` and `faces.ini` |
+| `video` | [`mira-video.ini`](video-memory.md) |
+
+```json
+{"protocol":1,"id":"s1","ok":true,"read":["display"],"unchanged":["match","media","stage","video"],
+ "failed":[{"file":"mira-camera.ini","line":3,"problem":"fov does not take x"}],"reload":false}
+```
+
+| Field | Meaning |
+|---|---|
+| `read` | Whose files were read again. They are in effect with the next frame. |
+| `unchanged` | Whose files have the size and time they had when they were last read, for whatever reason. They are left alone. |
+| `failed` | Files with a mistake. Such a file is refused as a whole and the settings before stay, as with a reload. `line` is `null` where it is not known. A file is listed until it changes, without being read again. |
+| `reload` | Something that was read only takes effect with the next `reload`: `copies` and `hud_key` in `mira-display.ini`, `hardware` and `max_size` for the videos that scripts already have. |
+
+Modules that take anything for a value, `match`, `media` and `video`, only fail when another program keeps the file from being read. A reply can name modules that this list does not have, and lacks the ones a build is without. `mira-options.ini` and `mira-binds.ini` are not among them, as keys are bound when the scripts are loaded.
+
+A request looks at the size and time of the files on the render thread, which takes 0.01 to 0.02 ms a file when none changed, so a slider may send one for every step it writes. Names after `settings` limit it to those modules, and one that this build does not have gives `not_found`. A slider should name its own: while the stage is on, every performance counts as two files. Write the file first, best under another name that then takes the place of the old one. The log gets a line for each request that found a change:
+
+```
+Control settings request=<id> read=<names> failed=<files> reload=<0 or 1>
+```
+
 ### list
 
 ```json
@@ -205,7 +239,7 @@ For the [free camera](camera.md), with the feature `camera`. It needs `mira-came
 | `camera on`, `off`, `hold`, `resume`, `reset` | Switches the free camera, leaves it in place while the character is played, or takes it back to the game's. |
 | `camera path add`, `play`, `clear`, `save`, `load` | What the keys of the camera path do. |
 | `camera shot` | Starts the shot of the settings, or slows it down to a stop. |
-| `camera fov <degrees> [<offset>]` | Sets the vertical field of view, with `off` the game's own, and degrees added to it, until the next reload. |
+| `camera fov <degrees> [<offset>]` | Sets the vertical field of view, with `off` the game's own, and degrees added to it, until the settings are read again. |
 
 `unsupported` means that there is no settings file or that it has `enabled=off`, `unavailable` that the game's camera is not understood yet, and `inactive` that the free camera is off or rests. Everything takes effect with the next frame.
 
@@ -263,6 +297,8 @@ Mira::Control::add_command("motion", [](const Mira::Control::Call &call) -> std:
 	return Mira::Control::done_reply(call.id);
 });
 ```
+
+A module with a settings file names it in `Mira/SettingsFiles.h` and calls `Begin()` where it reads it. `settings` then covers it, in every host that compiles the module.
 
 The handler runs on the render thread before the scripts of a frame. Return nothing to be called again next frame with `call.again` set, until the timeout given as the third argument. An exception becomes `failed`. `set_menus()` takes the source of on-screen menus, and `add_shortcuts()` adds rows to `hotkeys`.
 

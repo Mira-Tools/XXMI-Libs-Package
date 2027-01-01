@@ -335,7 +335,7 @@ int operate(const fs::path &root)
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
 	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":9,"));
-	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\"]"));
+	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\"]"));
 
 	// ---- What is there ----
 	REQUIRE(t.read());
@@ -457,8 +457,34 @@ int operate(const fs::path &root)
 	tap(VK_F4);
 	CHECK(t.read() && t.generation == before + 2);
 
+	// ---- Settings that need no reload ----
+	const auto settings = [&](const char *name, const char *text) {
+		write(root / name, text);
+		return t.ask("settings");
+	};
+	const int generation = t.generation;
+	t.ask("settings"); // also what nothing needed to read so far
+	CHECK(has(t.ask("settings"), R"("read":[],"unchanged":["camera","display","match","media","stage","video"],"failed":[],"reload":false})"));
+	CHECK(has(settings("mira-camera.ini", "[camera]\ntoggle=f9\nfov=60\n"), R"("read":["camera"],"unchanged":["display","match","media","stage","video"],)") && has(t.ask("camera"), "\"enabled\":true"));
+	CHECK(has(settings("mira-camera.ini", "[camera]\n; a typo\nfov=abc\n"), R"("read":[],)") &&
+		has(t.ask("settings"), R"("failed":[{"file":"mira-camera.ini","line":3,"problem":"fov does not take abc"}])") && has(t.ask("camera"), "\"enabled\":true"));
+	CHECK(has(settings("mira-camera.ini", "[camera]\nenabled=off\n"), R"("read":["camera"])") && has(t.ask("camera"), "\"enabled\":false"));
+	CHECK(has(settings("mira-display.ini", "[skeleton]\ncopies = off\n[light]\nbrightness = 2\n"), R"("read":["display"])") && has(t.ask("settings"), R"("failed":[],"reload":true})"));
+	CHECK(has(settings("mira-display.ini", "[skeleton]\ncopies = on\n[light]\nbrightness = 2.5\n"), R"("failed":[],"reload":false})"));
+	CHECK(has(settings("mira-display.ini", "[light]\nbrightness = bright\n"), R"("failed":[{"file":"mira-display.ini","line":2,"problem":"unknown option or value: brightness = bright"}])"));
+	CHECK(has(settings("mira-stage.ini", "[stage]\nloop=on\n"), R"("read":["stage"])") && has(t.ask("motion"), "\"enabled\":true"));
+	CHECK(has(settings("mira-stage.ini", "[stage]\nloop=on\nfade=long\n"), R"("failed":[{"file":"mira-display.ini",)") &&
+		has(t.ask("settings"), R"({"file":"mira-stage.ini","line":3,"problem":"it is not understood"}])") && has(t.ask("motion"), "\"enabled\":true"));
+	CHECK(has(settings("mira-stage.ini", "[stage]\nenabled=off\n"), R"("read":["stage"])") && has(t.ask("motion"), "\"enabled\":false"));
+	CHECK(has(settings("mira-match.ini", "remap = 0\n"), R"("read":["match"])") && has(t.ask("matches"), "\"remap\":false"));
+	CHECK(has(settings("mira-video.ini", "[VideoMemory]\nbudget = off\n"), R"("read":["video"])") && has(settings("mira-media.ini", "[Audio]\nvolume = 0.5\n"), R"("read":["media"])"));
+	for (const char *name : {"mira-camera.ini", "mira-display.ini", "mira-stage.ini", "mira-match.ini", "mira-video.ini", "mira-media.ini"})
+		fs::remove(root / name);
+	CHECK(has(t.ask("settings"), R"("read":["camera","display","match","media","stage","video"],"unchanged":[],"failed":[],"reload":false})"));
+	CHECK(has(t.ask("settings camera video"), R"("read":[],"unchanged":["camera","video"],"failed":[],"reload":false})") && refused(t.ask("settings camera nobody"), "not_found"));
 	write(root / "mira-remap.txt", "whatever");
 	CHECK(has(t.ask("matches forget"), "\"undone\":0}") && !fs::exists(root / "mira-remap.txt") && refused(t.ask("matches forget 1"), "malformed"));
+	CHECK(t.read() && t.generation == generation);
 
 	// ---- Settings ----
 	write(root / "mira-options.ini", "[mira]\nmenu_only = on\nmods_key = f8\n");
@@ -619,6 +645,7 @@ int wmain(int count, wchar_t **args)
 	render((root / "d3d11.dll").c_str(), root);
 	const auto log = text_of(root / "d3d11_log.txt");
 	CHECK(has(log, "Control pipe XXMI.Control.") && has(log, "Control key request=t result=ok") && has(log, "Reload settled request=t ok=1 generation="));
+	CHECK(has(log, "Control settings request=t read=camera failed= reload=0") && has(log, "Control settings request=t read= failed=mira-camera.ini reload=0"));
 	CHECK(has(log, "Mods hidden") && has(log, "Mods shown after reload") && has(log, "Control pipe closed by mira-options.ini"));
 	if (failures)
 		printf("runtime: %d checks failed, see %s\n", failures, (root / "d3d11_log.txt").string().c_str());

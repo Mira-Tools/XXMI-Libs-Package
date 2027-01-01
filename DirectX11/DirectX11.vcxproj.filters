@@ -116,6 +116,9 @@
     <ClCompile Include="Mira\Options.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\SettingsCommand.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
     <ClCompile Include="Mira\Scripts.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
@@ -426,6 +429,12 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\Options.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\SettingsCommand.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\SettingsFiles.h">
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\ScriptClock.h">

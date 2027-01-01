@@ -2,7 +2,7 @@
 
 A `[TextureOverride…]` section names the mesh it is for by a hash of the game's vertex buffer. When an update of the game exports a mesh again, its hash changes and every script written for it goes silent, although often nothing the script depends on is different. The runtime counts which sections match, recognises such meshes while the game draws them, and lets the sections go by the new hash. No file of a mod is changed.
 
-Nothing has to be set up. `mira-match.ini` in the runtime's folder can turn parts of it off; it is read again with every reload (F10):
+Nothing has to be set up. `mira-match.ini` in the runtime's folder can turn parts of it off; it is read again with every reload (F10), or without one through [`settings`](control.md#settings):
 
 ```ini
 ; 0 keeps the counts and tells which meshes seem to have moved, but changes nothing

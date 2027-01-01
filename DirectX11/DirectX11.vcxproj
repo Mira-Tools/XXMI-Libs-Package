@@ -163,6 +163,7 @@
       <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ClCompile Include="Mira\Options.cpp" />
+    <ClCompile Include="Mira\SettingsCommand.cpp" />
     <ClCompile Include="Mira\Scripts.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
@@ -301,6 +302,8 @@
     <ClInclude Include="Mira\Host.h" />
     <ClInclude Include="Mira\Json.h" />
     <ClInclude Include="Mira\Options.h" />
+    <ClInclude Include="Mira\SettingsCommand.h" />
+    <ClInclude Include="Mira\SettingsFiles.h" />
     <ClInclude Include="Mira\ScriptClock.h" />
     <ClInclude Include="Mira\Scripts.h" />
     <ClInclude Include="Override.h" />

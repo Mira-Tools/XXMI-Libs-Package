@@ -15,6 +15,8 @@ namespace Mira::DrawFilters {
 	extern std::atomic<bool> active;
 
 	void OnConfigLoaded(const DisplaySettings &settings);
+	// The options of single draws, without the scripts being loaded: neither `hud` nor its key.
+	void Apply(const DisplaySettings &settings);
 	void OnPresent(IDXGISwapChain1 *swap_chain);
 
 	// The whole interface, menus included. A reload returns it to what mira-display.ini says:

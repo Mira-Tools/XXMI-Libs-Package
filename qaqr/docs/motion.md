@@ -46,7 +46,8 @@ A motion plays on the usual MikuMikuDance skeleton, or on that of the model it w
 folder holds exactly one `.pmx`. That brings out hands and feet better where the model has other proportions or bones
 that pass their turns on. A model that cannot be used is named in the log and left out.
 
-Without `set.ini` the names of the files decide. F10 reads the settings and the folder again.
+Without `set.ini` the names of the files decide. F10 reads the settings and the folder again, and so does
+[`settings`](control.md#settings) when something in them changed, without a reload of the scripts.
 
 While the stage is on it watches who is drawn and works out the skeleton of each character once, in the background.
 That takes a few seconds in which the character should be on screen, idle or moving. The result is kept in
@@ -233,7 +234,7 @@ returns the fields of the reply or the name of an error. It is safe from any thr
 | `status` | The state without the list, for a progress bar. |
 | `play <library> <index>` | Starts one. `library` comes from the reply that listed it, and `stale` says that the list has changed since. |
 | `stop`, `pause`, `resume`, `seek <seconds>`, `loop on`, `loop off` | |
-| `option <name> <value>` | One of the settings above until F10, except keys, `folder` and `enabled`. |
+| `option <name> <value>` | One of the settings above until they are read again, except keys, `folder` and `enabled`. |
 | `cast`, `lead <actor>`, `lead next`, `lead auto` | Who is on screen and what is known about them, and who takes the first part. |
 | `faces`, `face <key> <number> <weight>`, `face off` | See above. |
 | `place <dancer> <right> <up> <forward> <turn>`, `place <dancer> reset` | Puts the stage, which is 0, or a dancer elsewhere, as the settings of that name do. |

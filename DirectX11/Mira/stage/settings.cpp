@@ -73,6 +73,7 @@ Settings parse_settings(std::string_view text,int (*key)(std::string_view)) {
     Settings invalid;
     invalid.valid=false;
     if (text.size()>maxBytes || text.find('\0')!=text.npos) return invalid;
+    unsigned number{};
     if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
     Settings s;
     s.present=true;
@@ -82,6 +83,7 @@ Settings parse_settings(std::string_view text,int (*key)(std::string_view)) {
         const auto end=text.find('\n');
         const auto line=trim(text.substr(0,end));
         text.remove_prefix(end==text.npos?text.size():end+1);
+        invalid.line=++number;
         if (line.empty() || line.front()==';' || line.front()=='#') continue;
         if (!section && line=="[stage]") {section=true;continue;}
         const auto eq=line.find('=');
@@ -106,6 +108,7 @@ Settings parse_settings(std::string_view text,int (*key)(std::string_view)) {
             if (!s.keys[i] || std::count(s.keys.begin(),s.keys.end(),s.keys[i])!=1) return invalid;
         }
     }
+    invalid.line=0;
     return section?s:invalid;
 }
 std::string with_places(std::string_view text,const Places &places) {
@@ -159,6 +162,7 @@ bool save_places(const std::filesystem::path &folder,const Places &places,int (*
     } catch (...) {return false;}
 }
 Settings read_settings(const std::filesystem::path &folder,const Settings &previous,int (*key)(std::string_view)) noexcept {
+    unsigned line{};
     try {
         const auto path=folder/"mira-stage.ini";
         std::error_code error;
@@ -169,9 +173,11 @@ Settings read_settings(const std::filesystem::path &folder,const Settings &previ
         text.resize(size_t(in.gcount()));
         auto next=parse_settings(text,key);
         if (next.valid) return next;
+        line=next.line;
     } catch (...) {}
     auto kept=previous;
     kept.valid=false;
+    kept.line=line;
     return kept;
 }
 }

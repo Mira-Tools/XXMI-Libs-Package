@@ -401,6 +401,32 @@ struct Game {
 		present();
 		return out;
 	}
+	// What a tool gets for a command, while the game goes on.
+	std::string ask(const std::string &command)
+	{
+		std::atomic<bool> done = false;
+		std::string reply(1 << 20, '\0');
+		std::thread tool([&] {
+			const auto name = L"\\\\.\\pipe\\XXMI.Control." + std::to_wstring(GetCurrentProcessId());
+			HANDLE pipe = INVALID_HANDLE_VALUE;
+			for (int i = 0; i < 400 && pipe == INVALID_HANDLE_VALUE; i++, Sleep(5))
+				pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+			DWORD mode = PIPE_READMODE_MESSAGE, bytes = 0;
+			SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr);
+			const std::string line = "xxmi/1 t " + command;
+			if (!WriteFile(pipe, line.data(), DWORD(line.size()), &bytes, nullptr) || !ReadFile(pipe, reply.data(), DWORD(reply.size()), &bytes, nullptr))
+				bytes = 0;
+			reply.resize(bytes);
+			CloseHandle(pipe);
+			done = true;
+		});
+		while (!done) {
+			present();
+			Sleep(1);
+		}
+		tool.join();
+		return reply;
+	}
 	void create_before() { before = buffer(D3D11_BIND_VERTEX_BUFFER, positions(BEFORE)); }
 	// Frames until all parts change to this paint at once, or -1.
 	int until(ID3D11Buffer *mesh, float paint, int limit)
@@ -492,6 +518,10 @@ static const Scene scenes[] = {
 		reload_key = true;
 		game.present();
 		CHECK(times(log_text(), "Match: 0 of 5 mesh sections matched, 0 by a new hash, 5 in doubt; 0 of 0 texture sections") == 1);
+		reload_key = false;
+		// Also when it starts over long after the scripts were parsed, it knows what they say:
+		CHECK(times(game.ask("matches forget"), "\"undone\":0}") == 1 && game.until(game.after.Get(), MODDED, 40) < 0);
+		CHECK(times(game.ask("matches"), "\"doubt\":\"bones\"") == 1);
 	}},
 	{"other_shape_keys", nullptr, [] {
 		install({0, 1415});
@@ -507,6 +537,38 @@ static const Scene scenes[] = {
 		reload_key = true;
 		game.present();
 		CHECK(times(log_text(), "Match: bone counts agree for 0 of 1 meshes the scripts know") == 1);
+	}},
+	{"tool", nullptr, [] {
+		install({});
+		Game game(true);
+		CHECK(game.until(game.after.Get(), MODDED, 60) >= 0);
+		// All is forgotten, and then found again. The scripts are not loaded for it:
+		const std::string generation = game.ask("status");
+		CHECK(times(game.ask("matches"), "\"remapped\":5,") == 2 && times(read(folder / "mira-remap.txt"), "\nremap ") == 1);
+		CHECK(times(game.ask("matches forget"), "\"undone\":1}") == 1 && !fs::exists(folder / "mira-remap.txt"));
+		CHECK(all(game.frame(game.after.Get()), AFTER) && game.until(game.after.Get(), MODDED, 60) > 0);
+		for (int i = 0; i < 5; i++)
+			CHECK(times(game.ask("matches forget"), "\"undone\":") == 1);
+		CHECK(game.until(game.after.Get(), MODDED, 60) > 0);
+		// The settings of a moment, with what was found kept:
+		write(folder / "mira-match.ini", "remap = 0\n");
+		CHECK(times(game.ask("settings"), "\"read\":[\"match\"") == 1 && times(game.ask("matches"), "\"remap\":false,") == 1);
+		for (int i = 0; i < 20; i++)
+			CHECK(all(game.frame(game.after.Get()), AFTER));
+		write(folder / "mira-match.ini", "remap = 1\n");
+		CHECK(times(game.ask("settings"), "\"read\":[\"match\"]") == 1 && all(game.frame(game.after.Get()), MODDED));
+		write(folder / "mira-match.ini", "watch = 0\n");
+		CHECK(times(game.ask("settings"), "\"read\":[\"match\"]") == 1 && times(game.ask("matches"), "\"disabled\":\"watch\",") == 1);
+		// The old mesh comes into the game while nobody watches, which is known afterwards:
+		game.create_before();
+		CHECK(all(game.frame(game.after.Get()), AFTER) && all(game.frame(game.before.Get()), MODDED));
+		fs::remove(folder / "mira-match.ini");
+		CHECK(times(game.ask("settings"), "\"read\":[\"match\"]") == 1);
+		for (int i = 0; i < 30; i++)
+			CHECK(all(game.frame(game.after.Get()), AFTER));
+		const auto of = [](const std::string &reply) { return reply.substr(reply.find("\"generation\":"), 16); };
+		CHECK(of(game.ask("status")) == of(generation));
+		CHECK(times(log_text(), "all that was found out is forgotten") == 6);
 	}},
 	{"off", nullptr, [] {
 		install({});

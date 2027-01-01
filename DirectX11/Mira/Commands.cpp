@@ -2,8 +2,10 @@
 
 #include "Camera.h"
 #include "Control.h"
+#include "SettingsCommand.h"
 #include "Stage.h"
 #include "stage/reply.h"
+#include "log.h"
 
 #include <charconv>
 #include <cmath>
@@ -79,6 +81,11 @@ std::optional<std::string> motion(const Call &call)
 	return text + (reply.fields.empty() ? "" : ",") + reply.fields + "}";
 }
 
+std::optional<std::string> settings(const Call &call)
+{
+	return settings_reply(call, [](const std::string &line) { LogInfo("%s\n", line.c_str()); });
+}
+
 }
 
 void RegisterCommands()
@@ -89,6 +96,8 @@ void RegisterCommands()
 		add_feature("camera");
 		add_command("motion", motion);
 		add_feature("motion");
+		add_command("settings", settings);
+		add_feature("settings");
 	});
 }
 

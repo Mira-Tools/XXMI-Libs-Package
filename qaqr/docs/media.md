@@ -100,7 +100,7 @@ The video engine of the card decodes where it can, on a device of its own, and h
 
 ## Settings
 
-`mira-media.ini` next to `d3dx.ini` is optional and read with every reload:
+`mira-media.ini` next to `d3dx.ini` is optional and read with every reload, or without one through [`settings`](control.md#settings). `hardware` and `max_size` then apply to the videos of the next reload:
 
 ```ini
 [Audio]

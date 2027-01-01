@@ -1,5 +1,7 @@
 #include "StageD3D11.h"
+#include "SettingsFiles.h"
 #include "StageVertices.h"
+#include "motion/library.h"
 #include "stage/faces.h"
 #include <wrl/client.h>
 #include <algorithm>
@@ -35,6 +37,7 @@ struct Locate {uint32_t actor{};ComPtr<ID3D11Buffer> buffer;uint32_t age{};bool 
 
 struct Host {
     std::unique_ptr<stage::Director> director;
+    std::filesystem::path folder;
     ComPtr<ID3D11Device> device;
     uint32_t frame=1;
     // What the game has bound, and which of our tables stands in its place. The pointers are only compared.
@@ -252,6 +255,7 @@ void StageStart(const std::filesystem::path &folder,int (*key)(std::string_view)
     auto &h=host();
     if (h.director) return;
     h.log=log;
+    h.folder=folder;
     h.director=std::make_unique<stage::Director>(folder,stage::make_soundtrack(),key,std::move(log));
     StageReload();
 }
@@ -259,8 +263,33 @@ void StageReload() {
     auto &h=host();
     if (!h.director) return;
     h.director->reload();
+    // Only now it is known which files there are.
+    auto &outcome=SettingsFiles::Begin("stage");
+    if (!h.director->settings().valid) {
+        outcome.refuse("mira-stage.ini","it is not understood");
+        outcome.problems.back().line=h.director->settings().line;
+    }
     if (StageOn()) h.faces.load(h.director->performances(),h.log);
 }
+// The settings, and what tells that a performance came, went or has other files.
+static std::vector<std::filesystem::path> stage_files() {
+    namespace fs=std::filesystem;
+    auto &h=host();
+    if (!h.director) return {};
+    std::vector<fs::path> out{h.folder/"mira-stage.ini"};
+    if (!h.director->on()) return out;
+    const auto root=h.director->performances();
+    out.push_back(root);
+    out.push_back(root/"faces.ini");
+    std::error_code error;
+    for (fs::directory_iterator it(root,error),end;!error && it!=end && out.size()<2*mira::motion::maxSets;it.increment(error))
+        if (it->is_directory(error)) {
+            out.push_back(it->path());
+            out.push_back(it->path()/"set.ini");
+        }
+    return out;
+}
+static const bool settingsKnown=SettingsFiles::Add("stage",stage_files,StageReload);
 stage::Director *Stage() {return host().director.get();}
 
 void StageFrame(ID3D11Device *device,ID3D11DeviceContext1 *context,float seconds,bool focused) {

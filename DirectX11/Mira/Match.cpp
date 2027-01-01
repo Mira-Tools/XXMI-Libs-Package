@@ -3,6 +3,7 @@
 #include "MatchCommand.h"
 #include "MatchMesh.h"
 #include "Scripts.h"
+#include "SettingsFiles.h"
 
 #include "globals.h"
 #include "CommandList.h"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <io.h>
 
 namespace Mira::Match {
@@ -460,6 +462,8 @@ std::vector<ScriptMatches> count_scripts()
 	return out;
 }
 
+std::vector<std::filesystem::path> settings_files() { return folder.empty() ? std::vector<std::filesystem::path>() : std::vector<std::filesystem::path>{folder + SettingsFile}; }
+
 // Gives the rules the sections that are loaded, and what is known from before.
 void start(const Settings &settings, bool remember)
 {
@@ -494,6 +498,15 @@ void restart(const Settings &settings, bool remember)
 	start(settings, remember);
 	LeaveCriticalSection(&G->mCriticalSection);
 }
+
+void read_settings_again()
+{
+	SettingsFiles::Begin("match");
+	const Settings settings = read_settings(read_file(folder + SettingsFile, 65536));
+	if (loaded && !(settings == rules.settings()))
+		restart(settings, true);
+}
+const bool settings_known = SettingsFiles::Add("match", settings_files, read_settings_again);
 
 // For the control channel, which asks on the render thread.
 class Answers final : public Source {
@@ -605,6 +618,7 @@ void Loaded()
 			}
 		}
 	}
+	SettingsFiles::Begin("match");
 	start(read_settings(read_file(folder + SettingsFile, 65536)), true);
 	loaded = true;
 	engine.idle = false;

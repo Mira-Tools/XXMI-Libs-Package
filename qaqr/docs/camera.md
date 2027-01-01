@@ -12,7 +12,7 @@ What follows from that:
 
 ## Settings
 
-`mira-camera.ini` lies beside `d3d11.dll`. Without the file the module does nothing at all. It is read at the start and on F10. A file with an error leaves the settings before in place; the overlay and the log name the line.
+`mira-camera.ini` lies beside `d3d11.dll`. Without the file the module does nothing at all. It is read at the start, on F10, and through [`settings`](control.md#settings) without a reload of the scripts. A file with an error leaves the settings before in place; the overlay and the log name the line.
 
 ```ini
 [camera]

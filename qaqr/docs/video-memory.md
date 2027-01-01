@@ -1,6 +1,6 @@
 # Video memory of Mods
 
-The DX11 runtime loads every texture and buffer a Mod uses at full size. `mira-video.ini`, in the folder of the runtime, sets what happens to them when the card runs short. The file is optional. It is read at the start and again with F10.
+The DX11 runtime loads every texture and buffer a Mod uses at full size. `mira-video.ini`, in the folder of the runtime, sets what happens to them when the card runs short. The file is optional. It is read at the start, again with F10, and without a reload of the scripts through [`settings`](control.md#settings).
 
 ```ini
 [VideoMemory]
@@ -63,7 +63,7 @@ Buffers from files are created in video memory with their contents (`D3D11_USAGE
 
 ## Log
 
-`d3d11_log.txt` has one line with the settings at the start and after F10, and at most one line every 10 seconds when something was reduced, released, restored or loaded behind the game:
+`d3d11_log.txt` has one line with the settings whenever they are read, and at most one line every 10 seconds when something was reduced, released, restored or loaded behind the game:
 
 ```
 Mod video memory: textures 1840 MiB (212, 31 smaller, 58 out), buffers 402 MiB, card 6912 of 7340 MiB, short; since the last line 12 reduced, 4 released, 9 restored, 0 loaded behind; longest restore 3.1 ms, behind 41.0 ms

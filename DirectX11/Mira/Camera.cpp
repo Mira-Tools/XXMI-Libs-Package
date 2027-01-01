@@ -6,6 +6,7 @@
 #include "Camera.h"
 #include "CameraFrames.h"
 #include "CameraRig.h"
+#include "SettingsFiles.h"
 #if __has_include("log.h")
 #include "log.h"
 #else
@@ -160,6 +161,7 @@ struct Module final : Pilot {
 
 	void load() {
 		loaded=true;
+		auto &outcome=SettingsFiles::Begin("camera");
 		const auto path=folder()/settingsFile;
 		std::error_code ec;
 		if (!std::filesystem::exists(path,ec)) {
@@ -173,6 +175,7 @@ struct Module final : Pilot {
 		std::string error="it cannot be read";
 		auto next=text?parse_settings(*text,error):std::nullopt;
 		if (!next) {
+			outcome.refuse("mira-camera.ini",error);
 			LogInfo("Camera: mira-camera.ini, %s; the settings before stay\n",error.c_str());
 			LogOverlay(LOG_WARNING,"mira-camera.ini: %s\n",error.c_str());
 			return;
@@ -509,6 +512,17 @@ void Frame(bool reload,unsigned width,unsigned height) {
 	started.store(m.armed(),std::memory_order_release);
 	idle=true;
 }
+
+// A file that is read between two frames.
+static void Reload() {
+	auto &m=module();
+	std::lock_guard hold(m.lock);
+	m.load();
+	// The next frame does not look when nothing is left to do.
+	if (!m.armed()) m.refresh();
+	started.store(m.armed(),std::memory_order_release);
+}
+static const bool settingsKnown=SettingsFiles::Add("camera",[] {return std::vector{folder()/settingsFile};},Reload);
 
 Kind Patch(void *constants,size_t bytes) {
 	if (!Watching() || !constants || bytes<64) return Kind::None;

@@ -1,4 +1,5 @@
 #include "TextureMemory.h"
+#include "SettingsFiles.h"
 
 #include "DDSTextureLoader.h"
 #include "WICTextureLoader.h"
@@ -1408,6 +1409,9 @@ void Start(const std::wstring &directory)
 	s.active = true;
 }
 
+static const bool settings_known = SettingsFiles::Add("video",
+		[] { return s.path.empty() ? std::vector<std::filesystem::path>() : std::vector<std::filesystem::path>{s.path}; }, Configure);
+
 bool Active()
 {
 	return s.active;
@@ -1420,6 +1424,7 @@ bool LoadsLater()
 
 void Configure()
 {
+	SettingsFiles::Begin("video");
 	s.settings = ReadSettings(s.path);
 	LogInfo("Mod video memory: budget=%s game_share=%u card_limit=%u texture_max_size=%u background_load=%s\n",
 			s.settings.budget ? "on" : "off", s.settings.game_share, s.settings.card_limit, s.settings.max_size,

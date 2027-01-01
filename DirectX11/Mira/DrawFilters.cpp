@@ -252,17 +252,34 @@ void HideInterface(bool hide)
 	UpdateActive();
 }
 
-void OnConfigLoaded(const DisplaySettings &settings)
+void Apply(const DisplaySettings &settings)
 {
-	HideInterface(settings.hud);
-
 	CriticalSectionGuard(&G->mCriticalSection);
+	const bool other_shaders = hide_uid != settings.uid || hide_outlines != settings.outlines || light_characters != settings.character_lights;
+	const bool other_light = character_brightness != settings.character_brightness;
+
 	hide_uid = settings.uid;
 	hide_outlines = settings.outlines;
 	light_characters = settings.character_lights;
 	character_brightness = settings.character_brightness;
 	UpdateActive();
-	// Each was looked at for the options of its time
+	// Each was looked at for the options of its time. The brightness is only written into the lamps, of which there are
+	// few, while to look at all shaders again takes too long for a slider.
+	if (other_shaders) {
+		pixel_shaders.clear();
+		vertex_shaders.clear();
+		rasterizers.clear();
+	} else if (other_light) {
+		std::erase_if(pixel_shaders, [](const auto &shader) { return shader.second.lamp != LampShader::NONE; });
+	}
+}
+
+void OnConfigLoaded(const DisplaySettings &settings)
+{
+	HideInterface(settings.hud);
+	Apply(settings);
+
+	CriticalSectionGuard(&G->mCriticalSection);
 	pixel_shaders.clear();
 	vertex_shaders.clear();
 	rasterizers.clear();

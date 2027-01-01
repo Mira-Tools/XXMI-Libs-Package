@@ -23,6 +23,7 @@ inline constexpr std::string_view keyNames[KeyCount]={"play","pause","next","pre
 using Places=std::array<motion::Spot,1+motion::maxCast>;
 struct Settings {
     bool present{},enabled=true,valid=true;
+    unsigned line{};                       // of what is wrong, when it is known
     std::array<int,KeyCount> keys{};       // virtual keys, 0 when unbound
     std::array<std::string,KeyCount> names;
     std::string folder="MMD";              // beside the runtime

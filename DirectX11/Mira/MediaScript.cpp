@@ -2,6 +2,7 @@
 #include "MediaScript.h"
 #include "Audio.h"
 #include "MediaSurface.h"
+#include "SettingsFiles.h"
 #include "../globals.h"
 #include "../IniHandler.h"
 #include <algorithm>
@@ -34,16 +35,24 @@ struct {
 	uint32_t longest = 1920;
 } video_settings;
 
+std::vector<std::filesystem::path> SettingsPath()
+{
+	wchar_t path[MAX_PATH];
+	if (!GetModuleFileNameW(migoto_handle, path, MAX_PATH))
+		return {};
+	return {std::filesystem::path(path).replace_filename(L"mira-media.ini")};
+}
+
 // mira-media.ini, next to d3dx.ini. Everything has a default, so the file need not exist.
 void ReadSettings()
 {
 	settings_read = true;
-	wchar_t folder[MAX_PATH], text[32];
-	if (!GetModuleFileNameW(migoto_handle, folder, MAX_PATH))
+	auto &outcome = SettingsFiles::Begin("media");
+	const auto paths = SettingsPath();
+	if (paths.empty())
 		return;
-	wcsrchr(folder, L'\\')[1] = 0;
-	const std::wstring file = std::wstring(folder) + L"mira-media.ini";
-	const wchar_t *const path = file.c_str();
+	const wchar_t *const path = paths.front().c_str();
+	wchar_t text[32];
 	AudioSettings audio;
 	GetPrivateProfileStringW(L"Audio", L"volume", L"1", text, ARRAYSIZE(text), path);
 	audio.volume = std::clamp(float(_wtof(text)), 0.f, 4.f);
@@ -53,7 +62,12 @@ void ReadSettings()
 	video_settings.enabled = GetPrivateProfileIntW(L"Video", L"enabled", 1, path) != 0;
 	video_settings.hardware = GetPrivateProfileIntW(L"Video", L"hardware", 1, path) != 0;
 	video_settings.longest = GetPrivateProfileIntW(L"Video", L"max_size", 1920, path);
+	// A video has these from when its section was read:
+	outcome.reload = std::any_of(all_media.begin(), all_media.end(), [](const ScriptMedia *media) {
+		return media->video && (media->video->player.options.hardware != video_settings.hardware || media->video->player.options.longest != video_settings.longest);
+	});
 }
+const bool settings_known = SettingsFiles::Add("media", SettingsPath, ReadSettings);
 
 void ReplaceTexture(CustomResource *resource, ID3D11Resource *texture, ID3D11View *view)
 {

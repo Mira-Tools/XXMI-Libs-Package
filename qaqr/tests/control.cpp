@@ -12,11 +12,16 @@
 #include "../../DirectX11/Mira/Control.cpp"
 #include "../../DirectX11/Mira/MatchRules.cpp"
 #include "../../DirectX11/Mira/MatchCommand.cpp"
+#include "../../DirectX11/Mira/SettingsCommand.cpp"
 
 #include <aclapi.h>
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <thread>
+
+namespace fs = std::filesystem;
 
 using namespace Mira;
 using namespace Mira::Control;
@@ -541,9 +546,97 @@ int matches()
 	return 0;
 }
 
+// The `settings` command, with modules that only count.
+fs::path settings_folder;
+int reads[3];
+std::string settings_error;
+bool settings_idle = false;
+void save(const char *name, std::string_view text) { std::ofstream(settings_folder / name, std::ios::binary) << text; }
+
+int settings()
+{
+	settings_folder = fs::temp_directory_path() / (L"mira-settings-" + std::to_wstring(GetCurrentProcessId()));
+	fs::create_directories(settings_folder / "set");
+	CHECK(SettingsFiles::Add("video", [] { return settings_idle ? std::vector<fs::path>() : std::vector{settings_folder / "mira-video.ini"}; },
+		[] { ++reads[0]; SettingsFiles::Begin("video"); }));
+	CHECK(SettingsFiles::Add("camera", [] { return std::vector{settings_folder / "mira-camera.ini", settings_folder / "set"}; }, [] {
+		++reads[1];
+		auto &outcome = SettingsFiles::Begin("camera");
+		if (!settings_error.empty())
+			outcome.refuse("mira-camera.ini", settings_error);
+	}));
+	CHECK(SettingsFiles::Add("display", [] { return std::vector{settings_folder / "mira-display.ini"}; }, [] { ++reads[2]; SettingsFiles::Begin("display").reload = true; }));
+	CHECK(!SettingsFiles::Add("camera", nullptr, nullptr));
+
+	static std::vector<std::string> lines;
+	lines.clear();
+	const auto ask = [&](std::vector<std::string> args = {}) { return settings_reply({"s", args, 1, false, false}, [](const std::string &line) { lines.push_back(line); }); };
+	const auto says = [](const char *rest) { return std::string(R"({"protocol":1,"id":"s","ok":true,)") + rest + "}"; };
+	CHECK(ask({"camera", "now"}) == error_reply("s", Error::NotFound) && !reads[1]);
+	// Nobody has read anything yet, files or not:
+	CHECK(ask() == says(R"("read":["camera","display","video"],"unchanged":[],"failed":[],"reload":true)"));
+	CHECK(lines.size() == 1 && lines[0] == "Control settings request=s read=camera,display,video failed= reload=1");
+	CHECK(ask() == says(R"("read":[],"unchanged":["camera","display","video"],"failed":[],"reload":true)") && lines.size() == 1);
+	CHECK(reads[0] == 1 && reads[1] == 1 && reads[2] == 1);
+
+	// A mistake is told again until the file changes, but not read again:
+	settings_error = "line 3: fov does not take x";
+	save("mira-camera.ini", "1");
+	const auto wrong = says(R"("read":[],"unchanged":["display","video"],"failed":[{"file":"mira-camera.ini","line":3,"problem":"fov does not take x"}],"reload":true)");
+	CHECK(ask() == wrong && ask() == wrong && reads[1] == 2 && lines.size() == 2 && lines[1] == "Control settings request=s read= failed=mira-camera.ini reload=1");
+	settings_error = "no [camera] section";
+	save("mira-camera.ini", "12");
+	CHECK(has(ask(), R"("failed":[{"file":"mira-camera.ini","line":null,"problem":"no [camera] section"}])"));
+	settings_error.clear();
+	save("mira-camera.ini", "123");
+	CHECK(has(ask(), R"("read":["camera"],"unchanged":["display","video"],"failed":[])"));
+	// The time alone tells as well, and so does what else belongs to a module:
+	fs::last_write_time(settings_folder / "mira-camera.ini", fs::last_write_time(settings_folder / "mira-camera.ini") + std::chrono::seconds(2));
+	CHECK(has(ask(), R"("read":["camera"])") && has(ask(), R"("read":[])"));
+	save("set/new.txt", "");
+	CHECK(has(ask(), R"("read":["camera"])"));
+
+	// Somebody writes it at this moment. The settings stay, and the next time it is tried again:
+	const auto path = settings_folder / "mira-video.ini";
+	save("mira-video.ini", "1");
+	const HANDLE held = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+	CHECK(has(ask(), R"("failed":[{"file":"mira-video.ini","line":null,"problem":"it cannot be read"}])") && reads[0] == 1);
+	CloseHandle(held);
+	CHECK(has(ask(), R"("read":["video"],"unchanged":["camera","display"],"failed":[])") && reads[0] == 2);
+	// A module that reads for a reason of its own has no news then, and an idle one is not named:
+	save("mira-video.ini", "12");
+	SettingsFiles::Begin("video");
+	CHECK(has(ask(), R"("read":[])") && reads[0] == 2);
+	settings_idle = true;
+	CHECK(has(ask(), R"("unchanged":["camera","display"])"));
+	fs::remove(settings_folder / "mira-camera.ini");
+	CHECK(has(ask(), R"("read":["camera"])"));
+
+	// Only the ones a tool names:
+	save("mira-camera.ini", "1234");
+	save("mira-display.ini", "1");
+	CHECK(has(ask({"display"}), R"("read":["display"],"unchanged":[],"failed":[])") && has(ask(), R"("read":["camera"],"unchanged":["display"])"));
+
+	// As often as a slider asks, with many files to look at:
+	static std::vector<fs::path> many;
+	for (int i = 0; i < 200; ++i)
+		many.push_back(settings_folder / ("file" + std::to_string(i)));
+	SettingsFiles::Add("stage", [] { return many; }, [] { SettingsFiles::Begin("stage"); });
+	ask();
+	const auto before = std::chrono::steady_clock::now();
+	for (int i = 0; i < 50; ++i)
+		ask();
+	const double each = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count() / 50;
+	printf("settings: %.2f ms for 203 files that did not change\n", each);
+	CHECK(each < 50);
+	std::error_code ignored;
+	fs::remove_all(settings_folder, ignored);
+	return 0;
+}
+
 }
 
 int main()
 {
-	return matches() || requests() || replies() || pages() || access() || pipe() || service();
+	return settings() || matches() || requests() || replies() || pages() || access() || pipe() || service();
 }
