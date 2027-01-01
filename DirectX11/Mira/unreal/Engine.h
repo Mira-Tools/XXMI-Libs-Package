@@ -129,6 +129,8 @@ public:
 	void ForgetLoads() { loads_.clear(); }
 	// Keeps an object from the garbage collector until it is unpinned as often as it was pinned: sets the flag RootSet in
 	// the object's entry of the table, which is all that the engine's own AddToRoot does. One that had it keeps it.
+	// For assets. What is in a world is refused, as it would keep that, and Unreal ends the game when it loads the next
+	// one and the last is still there.
 	bool Pin(void *object);
 	void Unpin(const UeWeakObjectHandle &object);
 

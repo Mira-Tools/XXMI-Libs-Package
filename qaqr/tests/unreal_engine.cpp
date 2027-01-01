@@ -39,6 +39,9 @@ static void finding()
 	CHECK(engine.Find("/Game/Role/SK_Hero") == engine.GetObject(e.pawn_mesh, "SkeletalMesh") && engine.Find("BP_Hero_C_0") == e.pawn);
 	CHECK(engine.Find("/Game/Maps/Town.Town:PersistentLevel.BP_Hero_C_0") == e.pawn && !engine.Find("/Game/Role/Nobody") && !engine.Find("Nobody"));
 	CHECK(engine.IsA(e.pawn, "Character") && engine.IsA(e.pawn, "ACTOR") == engine.IsA(e.pawn, "actor") && engine.IsA(e.pawn, "Object") && !engine.IsA(e.pawn, "Controller") && !engine.IsA(nullptr, "Object"));
+	uint8_t *numbered = e.ObjectNamed(e.Name("Skin", 4), e.script_struct_class, e.Package("/Game/Skins"));
+	e.GetBridge().ForgetMap();
+	CHECK(engine.Class("Skin_3") == numbered && !engine.Class("Skin") && !engine.Class("Skin_4"));
 	uint8_t *voices = e.System("VoiceSubsystem");
 	e.GetBridge().ForgetMap();
 	// The list of classes is a few seconds old, and then it is made again:
@@ -190,6 +193,7 @@ static void loading()
 	CHECK(engine.Pin(effect));
 	engine.Unpin(engine.Weak(effect));
 	CHECK(e.IsRoot(effect)); // it was before
+	CHECK(!engine.Pin(e.pawn) && !engine.Pin(e.pawn_mesh) && !engine.Pin(e.world) && !e.IsRoot(e.pawn)); // these would keep their world
 }
 
 static void gone()

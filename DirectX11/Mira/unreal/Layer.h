@@ -96,8 +96,16 @@ private:
 	bool CrashedBefore();
 	// Before something is done for the first time. False when it cannot be written down.
 	bool Arm();
+	// The same for the game's thread: false until it is written, so ask again in the next tick.
+	bool Armed();
 	void Disarm();
 	std::string Stamp() const;
+
+	// ---- Files. A virus scanner can hold one up for a tenth of a second, so neither the game's thread nor the one that
+	// presents writes them. The process's pool does.
+	void WantFiles();
+	void Files();
+	void SyncMark();
 
 	// ---- The thread that searches
 	void Search(DWORD game_thread);
@@ -140,8 +148,9 @@ private:
 	std::atomic<uint64_t> due = 0;
 	std::atomic<bool> settings_changed = false;
 
-	mutable std::mutex mark_lock;
-	std::atomic<bool> armed = false;
+	std::mutex file_lock;
+	std::atomic<bool> mark_wanted = false, mark_there = false, mark_ever = false, mark_failed = false, files_pending = false;
+	std::atomic<int> files_running = 0;
 	std::atomic<uint64_t> armed_at = 0;
 	std::wstring mark_path;
 
@@ -154,7 +163,8 @@ private:
 	std::vector<std::string> feature_lines;  // of the report
 	std::string feature_status;              // as JSON, without the brackets
 	bool crashed = false;
-	std::atomic<bool> report = false;        // is to be written
+	std::atomic<bool> report = false;        // is to be put together
+	std::string report_text;                 // and to be written
 	std::atomic<int32_t> object_count = 0;
 
 	// The game's thread, and before it is entered the one that searches:

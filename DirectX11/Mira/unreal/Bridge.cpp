@@ -522,7 +522,7 @@ void *Bridge::FindClass(std::string_view name, bool *searching)
 	const std::string wanted = Lower(name);
 	const auto known = [&] {
 		void *out = nullptr;
-		const auto [first, last] = types_.equal_range(hash(wanted));
+		const auto [first, last] = types_.equal_range(hash(split(wanted).first)); // kept without their numbers
 		for (auto it = first; it != last; ++it) {
 			void *const type = ObjectAt(it->second);
 			if (!type || !IsAlive(type) || !NameIs(NameOf(type), wanted) || !IsType(ClassOf(type)))

@@ -179,7 +179,7 @@ static void play(const wchar_t *dll, const fs::path &root, bool game)
 			DispatchMessageW(&message);
 		}
 		if (GetTickCount64() > until) {
-			Check(false, "the scenario ended in time");
+			Check(false, "the scenario ended in time", "after " + std::to_string(frames) + " frames");
 			fflush(stdout);
 			TerminateProcess(GetCurrentProcess(), 1);
 		}

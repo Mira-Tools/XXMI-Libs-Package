@@ -14,6 +14,8 @@ constexpr size_t MostSettings = 64 * 1024;
 constexpr UINT TickMessage = WM_APP + 0x4d;
 constexpr wchar_t WindowClass[] = L"Mira.Game.Layer";
 
+constexpr const char *NoMark = "nothing can be written beside the runtime, so a crash could not be remembered";
+
 std::atomic<Layer *> entering = nullptr; // the one whose window the hook makes
 
 std::string_view trim(std::string_view s)
@@ -86,6 +88,14 @@ DWORD guarded(void (*work)(void *), void *context)
 	} __except ((code = GetExceptionCode()) >= 0xc0000000 && code != 0xe06d7363 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
 		return code;
 	}
+}
+
+// A message box of the engine takes messages too, in the middle of whatever went wrong.
+bool in_message_box()
+{
+	GUITHREADINFO info{sizeof(info)};
+	wchar_t type[16]{};
+	return GetGUIThreadInfo(GetCurrentThreadId(), &info) && info.hwndActive && GetClassNameW(info.hwndActive, type, int(std::size(type))) && !wcscmp(type, L"#32770");
 }
 
 double microseconds(LARGE_INTEGER from)
@@ -252,26 +262,79 @@ bool Layer::CrashedBefore()
 
 bool Layer::Arm()
 {
-	std::lock_guard hold(mark_lock);
 	armed_at = GetTickCount64();
-	if (armed)
+	mark_wanted = true;
+	std::lock_guard hold(file_lock);
+	SyncMark();
+	return mark_there;
+}
+
+bool Layer::Armed()
+{
+	armed_at = GetTickCount64();
+	if (mark_there && mark_wanted)
 		return true;
-	const DWORD process = GetCurrentProcessId();
-	armed = write_file(mark_path, "running " + std::to_string(process) + ' ' + std::to_string(began(process)) + "\n");
-	return armed;
+	mark_wanted = true;
+	WantFiles();
+	return false;
 }
 
 void Layer::Disarm()
 {
-	std::lock_guard hold(mark_lock);
-	if (armed.exchange(false))
-		DeleteFileW(mark_path.c_str());
+	if (mark_wanted.exchange(false) || mark_there)
+		WantFiles();
 }
 
 void Layer::Exit()
 {
-	if (armed.exchange(false))
+	// Without a lock, as a thread that has one may be gone.
+	if (mark_ever)
 		DeleteFileW(mark_path.c_str());
+}
+
+// ---- Files
+
+void Layer::WantFiles()
+{
+	if (files_pending.exchange(true))
+		return;
+	++files_running;
+	if (!TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE, void *self) { static_cast<Layer *>(self)->Files(); }, this, nullptr))
+		Files();
+}
+
+void Layer::Files()
+{
+	files_pending = false; // whatever is wanted from here on asks anew
+	{
+		std::lock_guard hold(file_lock);
+		SyncMark();
+		std::string text;
+		{
+			std::lock_guard shared(lock);
+			text.swap(report_text);
+		}
+		if (!text.empty())
+			write_file(env.folder / ReportFile, text);
+	}
+	--files_running;
+}
+
+// With the file lock.
+void Layer::SyncMark()
+{
+	const bool wanted = mark_wanted;
+	if (wanted && !mark_there) {
+		const DWORD process = GetCurrentProcessId();
+		mark_ever = true;
+		mark_there = write_file(mark_path, "running " + std::to_string(process) + ' ' + std::to_string(began(process)) + "\n");
+		mark_failed = !mark_there;
+		if (mark_failed)
+			mark_wanted = false;
+	} else if (!wanted && mark_there) {
+		DeleteFileW(mark_path.c_str());
+		mark_there = false;
+	}
 }
 
 // ---- The thread that presents
@@ -281,7 +344,7 @@ void Layer::Frame()
 	if (resting)
 		return;
 	const uint64_t now = GetTickCount64();
-	if (armed && now - armed_at >= env.steady_ms)
+	if (mark_wanted && now - armed_at >= env.steady_ms)
 		Disarm();
 	if (report.exchange(false))
 		WriteReport();
@@ -328,7 +391,7 @@ void Layer::Frame()
 		}
 		break;
 	default:
-		resting = !armed && !report;
+		resting = !mark_wanted && !mark_there && !report && !files_running;
 	}
 }
 
@@ -444,7 +507,7 @@ void Layer::Search(DWORD game_thread)
 			}
 			// From here on something of the game is touched, if only to read it.
 			if (!Arm()) {
-				Become(State::Failed, "nothing can be written beside the runtime, so a crash could not be remembered");
+				Become(State::Failed, NoMark);
 				break;
 			}
 			if (Attempt(game_thread, rest, i + 1 == env.attempts_ms.size()))
@@ -488,6 +551,9 @@ bool Layer::Attempt(DWORD game_thread, const Rest &rest, bool last)
 		write_file(cache, stamp + text);
 		Unreal::Bind(bridge, found, rest);
 		proven = CheckFacts(bridge, say) && FindEvent(bridge, image, found.types, rest, say);
+		// A lock has the number of a thread too, but only for a moment.
+		memory.Renew();
+		found.thread = found.thread && memory.At<uint32_t>(image.begin + found.spots.thread) == game_thread;
 		if (proven && !found.thread)
 			proven = say.Stop("the game's thread");
 	}
@@ -517,6 +583,11 @@ void Layer::Tick()
 	// A function of the game that waits by taking messages would come here again.
 	if (std::exchange(inside, true))
 		return;
+	if (!stop && in_message_box()) {
+		due = GetTickCount64() + 200;
+		inside = posted = false;
+		return;
+	}
 	++ticks;
 	struct Context { Layer *layer; std::string error; } context{this};
 	const DWORD code = guarded([](void *p) {
@@ -536,11 +607,11 @@ void Layer::Tick()
 				if (self->settings_changed.exchange(false))
 					self->ApplySettings();
 				self->RunFeatures(share, now);
-				if (self->bridge.CallsEnded()) {
+				if (self->bridge.CallsEnded() || self->mark_failed) {
 					for (Slot &slot : self->slots)
-						self->End(slot, false);
+						self->End(slot, !self->bridge.CallsEnded());
 					self->bridge.Limit(Tier::Read);
-					self->Become(State::Limited, "too many functions of the game failed, so none is called any more");
+					self->Become(State::Limited, self->mark_failed ? NoMark : "too many functions of the game failed, so none is called any more");
 				}
 			}
 			if (self->bridge.Searching() && !share.Over())
@@ -573,7 +644,11 @@ void Layer::Prove(uint64_t now)
 		prove_at = now + env.look_ms;
 		return;
 	}
-	Arm();
+	if (!Armed()) {
+		if (mark_failed)
+			Become(State::Limited, NoMark);
+		return;
+	}
 	bridge.Allow();
 	std::string failed, version;
 	for (const auto &[a, b] : {std::pair{2, 3}, {-7, 7}, {100000, 23}}) {
@@ -703,8 +778,9 @@ void Layer::RunFeatures(const Deadline &share, uint64_t now)
 			return;
 		}
 		// The first time that it does anything is a step like those before.
-		if (!std::exchange(slot.busy, true))
-			Arm();
+		if (!slot.busy && !Armed())
+			continue;
+		slot.busy = true;
 		FeatureTick tick;
 		tick.now_ms = now;
 		tick.dt = slot.last_ms ? std::min(double(now - slot.last_ms) / 1000.0, 0.1) : 0.0;
@@ -873,7 +949,11 @@ void Layer::Shutdown()
 		Say("Game layer: the game's thread did not answer in time");
 	else
 		UnregisterClassW(WindowClass, own_module());
-	Disarm();
+	mark_wanted = false;
+	while (files_running)
+		Sleep(1);
+	std::lock_guard hold(file_lock);
+	SyncMark();
 	state = State::Off;
 	resting = true;
 }
@@ -977,7 +1057,11 @@ void Layer::WriteReport()
 				text += c == '\n' ? std::string("\r\n") : std::string(1, c);
 		}
 	}
-	write_file(env.folder / ReportFile, text);
+	{
+		std::lock_guard hold(lock);
+		report_text = std::move(text);
+	}
+	WantFiles();
 }
 
 }

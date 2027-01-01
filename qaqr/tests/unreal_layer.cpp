@@ -39,7 +39,8 @@ static bool logged(std::string_view part)
 // The thread that Unreal calls the game's: it takes messages until there are none, and then does the work of a frame.
 class Game {
 	std::thread worker;
-	std::atomic<bool> ends = false, closes = false;
+	std::atomic<bool> ends = false, closes = false, asks = false;
+	HWND box = nullptr;
 public:
 	std::atomic<HWND> window = nullptr;
 	std::atomic<int> frames = 0, most_messages = 0;
@@ -72,6 +73,12 @@ public:
 					DestroyWindow(window);
 					window = nullptr;
 				}
+				if (asks && !box)
+					SetActiveWindow(box = CreateWindowExW(0, L"#32770", L"", WS_POPUP | WS_VISIBLE, 0, 0, 64, 64, nullptr, nullptr, c.hInstance, nullptr));
+				else if (!asks && box) {
+					DestroyWindow(std::exchange(box, nullptr));
+					SetActiveWindow(window);
+				}
 				Sleep(1);
 			}
 			if (window)
@@ -84,6 +91,13 @@ public:
 	}
 	~Game() { ends = true; worker.join(); }
 	DWORD Id() { return GetThreadId(worker.native_handle()); }
+	// What a message box is made of.
+	void Ask(bool yes)
+	{
+		asks = yes;
+		for (const int from = frames; frames < from + 5;)
+			Sleep(1);
+	}
 	void Close() { closes = true; while (window) Sleep(1); }
 };
 
@@ -166,10 +180,8 @@ struct Watcher final : Feature {
 		inside = true;
 		++ticks;
 		maps += tick.map_changed;
-		if (tick.map_changed)
-			pinned = nullptr;
-		if (void *const pawn = engine.Character(); pawn && !pinned && engine.Pin(pawn))
-			pinned = pawn;
+		if (void *const mesh = engine.GetObject(engine.GetObject(engine.Character(), "Mesh"), "SkeletalMesh"); mesh && !pinned && engine.Pin(mesh))
+			pinned = mesh;
 		if (pumps) {
 			// As an engine function that waits would:
 			MSG m;
@@ -195,6 +207,7 @@ struct Watcher final : Feature {
 		Here();
 		++stops;
 		stops_without_calls += !calls;
+		pinned = nullptr;
 	}
 	void Describe(std::string &out) const override { out += "found: everything\n"; }
 };
@@ -263,6 +276,15 @@ static void on(HDESK desktop)
 	a.pumps = false;
 	CHECK(a.nested == 0 && game.most_messages < 20);
 
+	// A message box of the engine is no time to do anything.
+	game.Ask(true);
+	frames(layer, 30);
+	const int asked = a.ticks;
+	frames(layer, 50);
+	CHECK(a.ticks == asked);
+	game.Ask(false);
+	CHECK(present(layer, [&] { return a.ticks > asked + 5; }));
+
 	// Commands of a feature, and looking things up:
 	CHECK(has(ask(layer, {"one", "hello"}), "\"said\":\"hello\",\"pawn\":\"BP_Hero_C_0\"}") && has(ask(layer, {"one"}), "\"error\":\"malformed\""));
 	const std::string found = ask(layer, {"find", "hero"});
@@ -276,8 +298,8 @@ static void on(HDESK desktop)
 	CHECK(has(ask(layer, {"class", "ENetDormancy"}), "{\"name\":\"ENetDormancy::DORM_Awake\",\"value\":1}") && has(ask(layer, {"class", "actor", "99999"}), "\"members\":[],\"next\":null"));
 
 	// Another map: the old objects are gone, and the features are told once.
-	uint8_t *old_pawn = e.pawn, *old_world = e.world;
-	CHECK(e.IsRoot(old_pawn));
+	uint8_t *mesh = FakeEngine::Get<uint8_t *>(e.pawn_mesh, 0x480), *old_world = e.world;
+	CHECK(e.IsRoot(mesh));
 	e.world = nullptr;
 	const int ticks = a.ticks;
 	FakeEngine::Put(e.viewport, 0x78, e.Object("Cave", e.world_class, e.Package("/Game/Maps/Cave")));
@@ -314,7 +336,7 @@ static void on(HDESK desktop)
 	// Off while it runs: everything is taken back, and nothing is left behind.
 	write("mira-game.ini", "[game]\nobjects = off\n");
 	CHECK(layer.ReadSettings().empty() && present(layer, [&] { return layer.Resting(); }) && layer.Now() == Layer::State::Off);
-	CHECK(c.stops == 1 && c.stops_without_calls == 0 && !e.IsRoot(old_pawn) && !fs::exists(folder / "mira-game.mark"));
+	CHECK(c.stops == 1 && c.stops_without_calls == 0 && !e.IsRoot(mesh) && !fs::exists(folder / "mira-game.mark"));
 	const int last = layer.Done().ticks;
 	for (int i = 0; i < 20; ++i) {
 		layer.Frame();
@@ -322,7 +344,7 @@ static void on(HDESK desktop)
 	}
 	CHECK(layer.Done().ticks == last && has(ask(layer, {"find", "hero"}), "inactive"));
 
-	// On again, from what is remembered. The features begin anew.
+	// On again, from what is remembered. The features begin anew. The mark is there before any of them does anything.
 	FakeEngine::Put(e.viewport, 0x78, e.Object("Town", e.world_class, e.Package("/Game/Maps/Town2")));
 	write("mira-game.ini", "[game]\nobjects = on\n[one]\ninterval = 1\n");
 	const int again = a.ticks;
@@ -383,7 +405,11 @@ static void limits(HDESK desktop)
 	});
 	// The program names another thread as its own:
 	with([](FakeEngine &) { threads[1] = 0, threads[2] = 0; }, [&](Layer &layer, Watcher &a, FakeEngine &, Game &) {
-		CHECK(reaches(layer, Layer::State::Limited) && calls == 0 && a.ticks == 0 && has(ask(layer, {}), "\"missing\":\"the game's thread\""));
+		const bool limited = reaches(layer, Layer::State::Limited);
+		const std::string status = ask(layer, {});
+		Check(limited && calls == 0 && a.ticks == 0 && has(status, "\"missing\":\"the game's thread\""), "the thread is another one", std::to_string(calls) + " calls, " + status);
+		if (!limited)
+			printf("%s\n", read("mira-game-report.txt").c_str());
 	});
 	// It calculates, but not rightly, as it is another function:
 	with([](FakeEngine &e) { e.version = L"5.4.4"; }, [&](Layer &layer, Watcher &a, FakeEngine &, Game &) {
@@ -467,6 +493,14 @@ static void crashes(HDESK desktop)
 		CHECK(layer.ReadSettings().empty() && layer.Now() == Layer::State::Waiting);
 	}
 	fs::remove(folder / "mira-game.mark");
+	{
+		// Where no mark can be written, nothing is touched.
+		fs::create_directory(folder / "mira-game.mark");
+		Layer layer(environment());
+		CHECK(layer.ReadSettings().empty() && reaches(layer, Layer::State::Failed) && layer.Done().hooks == 0);
+		CHECK(present(layer, [&] { return layer.Resting(); }) && has(ask(layer, {}), "nothing can be written") && has(ask(layer, {}), "\"thread\":false"));
+		fs::remove(folder / "mira-game.mark");
+	}
 	{
 		// Off in time leaves no mark.
 		Layer layer(environment());

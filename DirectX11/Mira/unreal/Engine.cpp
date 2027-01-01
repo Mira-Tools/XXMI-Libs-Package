@@ -379,6 +379,9 @@ bool UeEngine::Pin(void *object)
 {
 	if (!IsAlive(object))
 		return false;
+	for (const void *at = object; at; at = bridge_.OuterOf(at))
+		if (bridge_.IsA(at, "world"))
+			return false;
 	auto &pins = bridge_.pinned;
 	auto it = pins.find(object);
 	// One that is gone in spite of it, as when its package was unloaded by force:

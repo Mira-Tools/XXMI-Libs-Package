@@ -81,7 +81,7 @@ A feature is a class made from `Feature` ([Feature.h](../../DirectX11/Mira/unrea
 
 * Classes, objects by their bare name and systems are looked for in slices, so null can mean "not yet". Ask again in a later tick. An object by its path is there at once, as the engine keeps a table for that.
 * Keep objects with `Weak` and get them back with `Alive`, never as pointers.
-* `Pin` sets the flag `RootSet` in the object's entry of the table, which is what Unreal's `AddToRoot` does. Every pin is taken back when the layer ends.
+* `Pin` sets the flag `RootSet` in the object's entry of the table, which is what Unreal's `AddToRoot` does. Every pin is taken back when the layer ends. It is for assets: an actor or anything else in a world is refused, because it would keep its world, and Unreal ends the game when it loads a map while the last one is still there.
 * Functions that go over the network do not exist for features.
 * `qaqr/tests/fake_engine.h` is as much of Unreal as this layer reads, for tests without the game.
 
