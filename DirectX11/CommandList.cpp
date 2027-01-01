@@ -14513,6 +14513,37 @@ void ResourceCopyOperation::RunWithSource(CommandListState *state, ID3D11Resourc
 	CopyResourceToResource(state, ResourceCopyInfo(src_resource, src_view));
 }
 
+// Most of what a Mod does to a draw call is to reference its own textures in shader resource slots.
+// Only the view is bound to those, and a texture that was loaded from a file holds one,
+// so there is nothing to describe, to check or to take a reference of.
+// False, with nothing done, for everything else.
+bool ResourceCopyOperation::BindHeldView(CommandListState *state)
+{
+	if (src.type != ResourceCopyTargetType::CUSTOM_RESOURCE || dst.type != ResourceCopyTargetType::SHADER_RESOURCE
+			|| options != ResourceCopyOptions::REFERENCE || src.evaluation_mode != ResourceCopyTargetEvaluationMode::RESOURCE
+			|| src.custom_resource_pool || src.forbid_view_cache || G->analyse_frame || gLogDebug)
+		return false;
+
+	CustomResource *custom_resource = src.GetCustomResource(state);
+	if (!custom_resource || !custom_resource->managed || !custom_resource->substantiated || custom_resource->is_null
+			|| custom_resource->media || custom_resource->device != state->mOrigDevice1)
+		return false;
+
+	ID3D11View *view = Mira::Textures::Held(custom_resource->managed, texture_use_of(state, &dst), custom_resource->format);
+	if (!view)
+		return false;
+
+	Profiling::resource_reference_copies++;
+	if (deferred) {
+		view->AddRef();
+		deferred->view = view;
+		deferred->assigned = true;
+	} else {
+		dst.SetResource(state, ResourceCopyInfo(NULL, view));
+	}
+	return true;
+}
+
 void ResourceCopyOperation::run(CommandListState *state)
 {
 	COMMAND_LIST_LOG(state, "%S\n", ini_line.c_str());
@@ -14521,6 +14552,9 @@ void ResourceCopyOperation::run(CommandListState *state)
 		SetOrDeferResource(state, dst, ResourceCopyInfo());
 		return;
 	}
+
+	if (BindHeldView(state))
+		return;
 
 	ResourceCopyInfo src_info;
 

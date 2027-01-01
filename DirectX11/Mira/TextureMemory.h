@@ -125,6 +125,9 @@ void Pin(TextureHolder &holder);
 // *managed is set for a Reference, to be handed on, and along with a null
 // return for a texture still being loaded:
 ID3D11Resource* Use(TextureHolder &holder, TextureUse use, DXGI_FORMAT format, ID3D11View **view, FileTexture **managed);
+// The view Use() would come with, without a reference for the caller, for a
+// texture that is there and needs nothing done to it. Null otherwise:
+ID3D11View* Held(const TextureHolder &holder, TextureUse use, DXGI_FORMAT format);
 
 // A texture reports the size, mips and identity it would have if it had been
 // left alone. Both do nothing for any other resource:

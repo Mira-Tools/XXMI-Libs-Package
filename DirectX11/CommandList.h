@@ -1611,6 +1611,7 @@ public:
 	void seal() override;
 
 private:
+	bool BindHeldView(CommandListState* state);
 	// src_info by value: each destination refines its own copy of it.
 	void CopyResourceToTarget(CommandListState* state, ResourceCopyTarget& dst_target, ResourceCopyInfo src_info);
 

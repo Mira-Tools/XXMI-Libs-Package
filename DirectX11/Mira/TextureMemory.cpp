@@ -1591,6 +1591,18 @@ ID3D11Resource* Use(TextureHolder &holder, TextureUse use, DXGI_FORMAT format, I
 	return texture->current;
 }
 
+ID3D11View* Held(const TextureHolder &holder, TextureUse use, DXGI_FORMAT format)
+{
+	FileTexture *texture = holder.get();
+
+	if (texture->behind || !texture->current || (use != TextureUse::Material && !texture->whole)
+			|| (format != DXGI_FORMAT_UNKNOWN && format != texture->format))
+		return nullptr;
+
+	texture->last_use = s.now;
+	return texture->view;
+}
+
 void OriginalDesc(ID3D11Resource *resource, D3D11_TEXTURE2D_DESC *desc)
 {
 	FileTexture::OriginalData original;
