@@ -455,30 +455,42 @@ bool InputButtonList::CheckState()
 
 static std::vector<class InputAction *> actions;
 
+// A single key, or null for what is plainly none. Nearly every key binding has
+// modifiers, and an exception each for the two kinds of button it is not took
+// most of the time of registering it.
+static InputButton* SingleButton(const wchar_t *keyName)
+{
+	const wchar_t *name = _wcsnicmp(keyName, L"no_", 3) ? keyName : keyName + 3;
+
+	if (ParseVKey(name) >= 0)
+		return new VKInputButton(keyName);
+	if (!_wcsnicmp(name, L"XB", 2))
+		return new XInputButton(keyName);
+	return nullptr;
+}
+
 void RegisterKeyBinding(LPCWSTR iniKey, const wchar_t *keyName,
 		shared_ptr<InputListener> listener, int auto_repeat, int down_delay,
 		int up_delay, InputDisableScope input_disable_scope)
 {
 	class InputAction *action;
-	class InputButton *button;
+	class InputButton *button = nullptr;
 
 	// We could potentially only use the InputButtonList here, but that
 	// does not work with some of our backwards compatibility key names
 	// that contain spaces ("Num blah", "Prnt Scrn"), so we still try to
 	// parse the keyName as a single key first.
 	try {
-		button = new VKInputButton(keyName);
+		button = SingleButton(keyName);
 	} catch (KeyParseError) {
+	}
+	if (!button) {
 		try {
-			button = new XInputButton(keyName);
+			button = new InputButtonList(keyName);
 		} catch (KeyParseError) {
-			try {
-				button = new InputButtonList(keyName);
-			} catch (KeyParseError) {
-				LogOverlayW(LOG_WARNING, L"WARNING: UNABLE TO PARSE KEY BINDING %ls=%ls\n",
-						iniKey, keyName);
-				return;
-			}
+			LogOverlayW(LOG_WARNING, L"WARNING: UNABLE TO PARSE KEY BINDING %ls=%ls\n",
+					iniKey, keyName);
+			return;
 		}
 	}
 

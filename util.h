@@ -1013,7 +1013,16 @@ static bool ParseIniParamName(const wchar_t *name, int *idx, float DirectX::XMFL
 {
 	int ret, len1, len2;
 	wchar_t component_chr;
-	size_t length = wcslen(name);
+	size_t length;
+
+	// Hardly any of the keys and identifiers that are asked about is one, and scanning takes its time:
+	switch (fast_towlower(*name)) {
+		case L'x': case L'y': case L'z': case L'w':
+			break;
+		default:
+			return false;
+	}
+	length = wcslen(name);
 
 	ret = swscanf_s(name, L"%lc%n%u%n", &component_chr, 1, &len1, idx, &len2);
 

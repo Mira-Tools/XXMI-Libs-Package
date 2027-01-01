@@ -2,6 +2,7 @@
 #include "IniText.h"
 
 #include <algorithm>
+#include <bitset>
 #include <charconv>
 #include <deque>
 #include <iterator>
@@ -191,48 +192,21 @@ static const wchar_t* SectionPrefix(const wchar_t *section)
 // set will be sorted in a case insensitive manner making it easy to iterate
 // over all section names starting with a given case insensitive prefix.
 struct WStringInsensitiveLess {
+	using is_transparent = void;
+
+	// Goes behind all that start with a prefix, and in front of the rest:
+	struct BehindPrefix { const wstring &prefix; };
+
 	bool operator() (const wstring &x, const wstring &y) const
 	{
 		return compare_insensitive(x, y) < 0;
 	}
-};
-
-
-// Case insensitive version of the wstring hashing and equality functions for
-// case insensitive maps that we can use to look up ini sections and keys:
-struct WStringInsensitiveHash {
-	// Keys are looked up by the literals of the code, without making a string of each:
-	using is_transparent = void;
-
-	size_t operator()(std::wstring_view s) const
+	bool operator() (const wstring &x, const BehindPrefix &y) const
 	{
-		// The value std::hash gives the lower case copy of the string
-		// (FNV-1a over its bytes), without making that copy:
-		size_t hash = std::_FNV_offset_basis;
-
-		for (wchar_t c : s) {
-			wchar_t l = fast_towlower(c);
-			hash = (hash ^ (unsigned char)(l & 0xff)) * std::_FNV_prime;
-			hash = (hash ^ (unsigned char)(l >> 8)) * std::_FNV_prime;
-		}
-		return hash;
-	}
-};
-struct WStringInsensitiveEquality {
-	using is_transparent = void;
-
-	static const wchar_t* text(const wstring &s) { return s.c_str(); }
-	static const wchar_t* text(const wchar_t *s) { return s; }
-
-	template <typename X, typename Y>
-	bool operator()(const X &x, const Y &y) const
-	{
-		return fast_wcsicmp(text(x), text(y)) == 0;
+		return fast_wcsnicmp(x.c_str(), y.prefix.c_str(), y.prefix.length()) <= 0;
 	}
 };
 
-// Unsorted set for fast case insensitive key lookups by name
-typedef std::unordered_set<wstring, WStringInsensitiveHash, WStringInsensitiveEquality> IniSectionSet;
 
 // Has the sections, their lines, and the text of every script these are pieces of. A
 // container that outlives Renew() has to be a new one, even when it is empty:
@@ -304,7 +278,7 @@ static IniSection* FindIniSection(const wchar_t *section)
 			return &last_section_found->second;
 	}
 
-	auto i = ini_sections.find(section);
+	auto i = ini_sections.find(wstring(section));
 	if (i == ini_sections.end())
 		return nullptr;
 
@@ -325,14 +299,7 @@ static const IniLine* FindIniLine(const wchar_t *section, const wchar_t *key)
 // given prefix.
 static IniSections::iterator prefix_upper_bound(IniSections &sections, const wstring &prefix)
 {
-	IniSections::iterator i;
-
-	for (i = sections.lower_bound(prefix); i != sections.end(); i++) {
-		if (fast_wcsnicmp(i->first.c_str(), prefix.c_str(), prefix.length()) > 0)
-			return i;
-	}
-
-	return sections.end();
+	return sections.lower_bound(WStringInsensitiveLess::BehindPrefix{ prefix });
 }
 
 // We now emit a single warning tone after the config file is [re]loaded to get
@@ -2658,6 +2625,41 @@ static void WarnBindConflict(BindHazardTracker &tracker, CommandList *command_li
 			section, ini_namespace.c_str());
 }
 
+// The keys of a section that are parsed elsewhere. One bit for each tells nearly
+// every other key apart from all of them, see IniSection::KeyBit().
+struct WhitelistedKeys {
+	const wchar_t **list;
+	uint64_t bits = 0;
+	std::vector<std::wstring_view> keys;
+
+	// Made once for each list there is:
+	static const WhitelistedKeys& Of(const wchar_t *list[])
+	{
+		static std::deque<WhitelistedKeys> known;
+
+		for (const WhitelistedKeys &keys : known) {
+			if (keys.list == list)
+				return keys;
+		}
+
+		WhitelistedKeys &added = known.emplace_back(WhitelistedKeys{ list });
+		for (; *list; list++) {
+			added.keys.push_back(*list);
+			added.bits |= IniSection::KeyBit(*list);
+		}
+		return added;
+	}
+
+	// Its place in the list, or -1:
+	int Find(const wstring &key) const
+	{
+		if (!(bits & IniSection::KeyBit(key)))
+			return -1;
+		auto found = std::find(keys.begin(), keys.end(), std::wstring_view(key));
+		return found == keys.end() ? -1 : (int)(found - keys.begin());
+	}
+};
+
 // This tries to parse each line in a section in order as part of a command
 // list. A list of keys that may be parsed elsewhere can be passed in so that
 // it can warn about unrecognised keys and detect duplicate keys that aren't
@@ -2672,7 +2674,8 @@ static void ParseCommandList(const wchar_t *id,
 	wstring *key = &key_text, *val = &val_text, *raw_line = &raw_line_text;
 	const wchar_t *key_ptr;
 	CommandList *command_list, *explicit_command_list;
-	IniSectionSet whitelisted_keys;
+	const WhitelistedKeys *whitelisted = whitelist ? &WhitelistedKeys::Of(whitelist) : NULL;
+	std::bitset<128> whitelisted_seen;
 	CommandListScope scope;
 	BindHazardTracker pre_hazards, post_hazards;
 	int i;
@@ -2712,21 +2715,18 @@ static void ParseCommandList(const wchar_t *id,
 		val->assign(*raw_line, entry->second.empty() ? 0 : entry->second.data() - entry->raw_line.data(), entry->second.size());
 
 		// Skip any whitelisted entries that are parsed elsewhere.
-		if (whitelist) {
-			for (i = 0; whitelist[i]; i++) {
-				if (!key->compare(whitelist[i]))
-					break;
-			}
-			if (whitelist[i]) {
+		if (whitelisted) {
+			i = whitelisted->Find(*key);
+			if (i >= 0) {
 				// Entry is whitelisted and will be parsed
 				// elsewhere. Sections with command lists are
 				// allowed duplicate keys *except for these
 				// whitelisted entries*, so check for
 				// duplicates here:
-				if (whitelisted_keys.count(key->c_str())) {
+				if (whitelisted_seen.test(i)) {
 					IniWarningW(L"Duplicate non-command list key found: %ls\n - [%ls]\n", key->c_str(), id);
 				}
-				whitelisted_keys.insert(key->c_str());
+				whitelisted_seen.set(i);
 
 				continue;
 			}
