@@ -14,4 +14,8 @@ std::unique_ptr<Look> MakeCloseUp(); // characters do not fade before the camera
 std::unique_ptr<Look> MakeGuests();  // others beside the player's character
 std::unique_ptr<Unreal::Feature> MakeGround(); // Ground.h
 
+// They were handed to the layer. Where the engine is linked as a library, something has to ask for this, or the linker
+// leaves them out.
+extern const bool added;
+
 }

@@ -6,7 +6,7 @@
 
 namespace Mira::Game {
 
-static const bool added = [] {
+const bool added = [] {
 	camera_is_free = [] { return Camera::IsOn(); };
 	key_named = [](std::string_view name) {
 		const int key = ParseVKey(std::wstring(name.begin(), name.end()).c_str());
