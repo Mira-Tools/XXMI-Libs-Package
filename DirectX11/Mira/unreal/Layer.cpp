@@ -940,10 +940,15 @@ void Layer::Shutdown()
 		UnhookWindowsHookEx(std::exchange(hook, nullptr));
 	if (Layer *self = this; entering.compare_exchange_strong(self, nullptr)) {}
 	// The game's thread may be busy with a level, and its window must not outlive this code.
+	// This may be that thread, which then takes no message while it is here.
+	const bool own_thread = window && GetWindowThreadProcessId(window, nullptr) == GetCurrentThreadId();
 	for (int i = 0; i < 300 && window && IsWindow(window); ++i) {
-		if (!posted.exchange(true) && !PostMessageW(window, TickMessage, 0, 0))
+		if (own_thread)
+			SendMessageW(window, TickMessage, 0, 0);
+		else if (!posted.exchange(true) && !PostMessageW(window, TickMessage, 0, 0))
 			posted = false;
-		Sleep(10);
+		if (!own_thread || i > 100)
+			Sleep(10);
 	}
 	if (window && IsWindow(window))
 		Say("Game layer: the game's thread did not answer in time");
