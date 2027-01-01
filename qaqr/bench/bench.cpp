@@ -1108,7 +1108,7 @@ static void RunControl(Game &g)
 	std::vector<double> idle;
 	for (int i = 0; i < 400; i++) { LONGLONG a = Now(); g.Present(); idle.push_back(Ms(Now() - a)); }
 	PrintStat("idle frame", idle, 1e3, "us");
-	for (const std::string &words : { std::string("status"), std::string("matches"), std::string("list"), std::string("hotkeys"), "files " + generation + " 0", "matches " + generation + " " + opts("script", "1") + " 0", std::string("perf"), std::string("pack") }) {
+	for (const std::string &words : { std::string("status"), std::string("matches"), std::string("list"), std::string("hotkeys"), "files " + generation + " 0", "matches " + generation + " " + opts("script", "1") + " 0", std::string("perf"), std::string("pack"), "values " + generation + " 0-63" }) {
 		std::vector<double> worst; // of each request
 		double first = 0; size_t bytes = 0; int took = 0;
 		for (int i = 0; i < rounds; i++) {

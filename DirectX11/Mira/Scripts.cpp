@@ -908,6 +908,46 @@ std::optional<Control::Reply> pack(const Control::Call &call)
 	return s.rehearsal ? std::optional<Reply>() : done();
 }
 
+// What variables hold now, for a tool that shows many of them all the time.
+std::optional<Control::Reply> values(const Control::Call &call)
+{
+	using namespace Control;
+	auto &s = state();
+	const auto &args = call.args;
+	uint32_t generation{}, pack{};
+	std::vector<uint32_t> wanted;
+	const bool of_pack = args.size() == 3 && args[1] == "pack";
+	if ((args.size() != 2 && !of_pack) || !whole(args[0], generation) || !(of_pack ? whole(args[2], pack) : parse_indices(args[1], wanted)))
+		return error_reply(call.id, Error::Malformed);
+	if (generation != s.generation)
+		return error_reply(call.id, Error::Stale);
+	const Share share;
+	if (!number_variables(&share))
+		return {};
+	if (of_pack) {
+		if (pack >= s.folders.packs.size())
+			return error_reply(call.id, Error::NotFound);
+		std::set<uint32_t> own;
+		for (const auto &section : s.keys)
+			if (s.folders.Of(section.script) == pack)
+				MiraKeyAccess::variables(*section.key, [&](CommandListVariable *variable) { own.insert(s.variable_index[variable]); });
+		wanted.assign(own.begin(), own.end());
+	}
+	std::vector<std::pair<uint32_t, float>> found;
+	for (const uint32_t index : wanted) {
+		if (index >= s.variables.size())
+			return error_reply(call.id, Error::NotFound);
+		found.emplace_back(index, s.variables[index]->fval);
+	}
+	return Reply([id = std::string(call.id), generation, found = std::move(found)] {
+		auto w = reply_head(id, true);
+		w.field("generation", generation).key("values").open('[');
+		for (const auto &[index, value] : found)
+			w.open('{').field("index", index).field("value", value).close('}');
+		return w.close(']').close('}').take();
+	});
+}
+
 const bool packs_known = SettingsFiles::Add("packs", [] { return std::vector<std::filesystem::path>{packs_file()}; }, [] {
 	read_choices();
 	if (!GetHost().ready())
@@ -1032,6 +1072,7 @@ void Loading()
 	s.pack_keys.clear();
 	s.rehearsal = 0;
 	s.packs_due = s.index_wanted = false;
+	Control::configured_log_level = int(gLogVerbosity);
 	Packs::Forget();
 	// The scripts' operands point into the old tracks until they are gone.
 	s.previous = std::exchange(s.animations, std::make_unique<Animations>());
@@ -1297,6 +1338,8 @@ void FrameBegin(HackerDevice *device)
 			Control::add_feature("perf");
 			Control::add_command("pack", pack);
 			Control::add_feature("pack");
+			Control::add_command("values", values);
+			Control::add_feature("values");
 			s.service.start(engine, host.version);
 		} else {
 			s.service.stop();

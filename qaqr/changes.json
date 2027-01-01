@@ -52,7 +52,8 @@
     "Characters stay whole when the free camera comes close, where the game fades them with a number of their materials (mira-game.ini, [closeup])",
     "Tools can ask the running game for frame times, hitches, video memory and the processor time of the engine, each Mod and each script, and have the same scene measured with and without the Mods (perf in qaqr/docs/control.md)",
     "Tools can ask the running game for frame times, hitches, video memory and the processor time of the engine, each Mod and each script, and have the same scene measured with and without the Mods (perf in qaqr/docs/control.md)",
-    "Tools can switch single Mods off and on, or one for another, without loading the scripts: nothing stands still, and no frame shows both, neither or old bones (pack in qaqr/docs/control.md, mira-packs.ini)"
+    "Tools can switch single Mods off and on, or one for another, without loading the scripts: nothing stands still, and no frame shows both, neither or old bones (pack in qaqr/docs/control.md, mira-packs.ini)",
+    "Tools can read a few variables many times a second and change the log level without a reload (values and diagnostics in qaqr/docs/control.md)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

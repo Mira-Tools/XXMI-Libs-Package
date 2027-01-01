@@ -8,9 +8,15 @@
 #include "unreal/Runtime.h"
 #include "log.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <io.h>
 #include <mutex>
+#include <share.h>
+#include <windows.h>
+
+extern HINSTANCE migoto_handle;
 
 namespace Mira::Control {
 namespace {
@@ -82,12 +88,64 @@ std::optional<std::string> motion(const Call &call)
 	return text + (reply.fields.empty() ? "" : ",") + reply.fields + "}";
 }
 
+constexpr std::string_view log_levels[] = {"off", "warning", "info", "debug"}; // as LogVerbosity
+std::string_view level_name(int level) { return log_levels[std::clamp(level, 0, 3)]; }
+
+std::string diagnostics_status(const Call &call)
+{
+	struct _stat64 file{};
+	auto reply = reply_head(call.id, true);
+	reply.field("level", level_name(int(gLogVerbosity))).field("configured", level_name(configured_log_level)).key("bytes");
+	if (LogFile && !_fstat64(_fileno(LogFile), &file)) reply.integer(file.st_size);
+	else reply.null();
+	return reply.close('}').take();
+}
+
+// The log beside the runtime, as LoadConfigFile() opens it, when it was off so far.
+bool open_log()
+{
+	wchar_t path[MAX_PATH];
+	if (LogFile)
+		return true;
+	if (!GetModuleFileNameW(migoto_handle, path, MAX_PATH))
+		return false;
+	wcscpy_s(wcsrchr(path, L'\\') + 1, MAX_PATH - (wcsrchr(path, L'\\') + 1 - path), L"d3d11_log.txt");
+	LogFile = _wfsopen(path, L"w", _SH_DENYNO);
+	return LogFile;
+}
+
+std::optional<std::string> diagnostics(const Call &call)
+{
+	const auto &args = call.args;
+	if (args.size() == 1 && args[0] == "flush") {
+		if (LogFile && (fflush(LogFile) || _commit(_fileno(LogFile))))
+			return error_reply(call.id, Error::Failed);
+	} else if (args.size() == 1) {
+		const auto word = std::find(std::begin(log_levels), std::end(log_levels), args[0]);
+		if (word == std::end(log_levels) && args[0] != "default")
+			return error_reply(call.id, Error::Malformed);
+		const auto level = args[0] == "default" ? LogVerbosity(configured_log_level) : LogVerbosity(word - log_levels);
+		if (level != LogVerbosity::DISABLED && !open_log())
+			return error_reply(call.id, Error::Failed);
+		LogWarning("Control diagnostics request=%.*s level=%s\n", int(call.id.size()), call.id.data(), level_name(int(level)).data());
+		gLogVerbosity = level;
+		gLogDebug = level == LogVerbosity::DEBUG;
+		if (LogFile)
+			fflush(LogFile);
+	} else if (!args.empty()) {
+		return error_reply(call.id, Error::Malformed);
+	}
+	return diagnostics_status(call);
+}
+
 std::optional<std::string> settings(const Call &call)
 {
 	return settings_reply(call, [](const std::string &line) { LogInfo("%s\n", line.c_str()); });
 }
 
 }
+
+int configured_log_level = 0;
 
 void RegisterCommands()
 {
@@ -99,6 +157,8 @@ void RegisterCommands()
 		add_feature("motion");
 		add_command("settings", settings);
 		add_feature("settings");
+		add_command("diagnostics", diagnostics);
+		add_feature("diagnostics");
 		Unreal::RegisterCommand();
 	});
 }

@@ -49,6 +49,9 @@ Every reply has `protocol` (always `1`), `id`, `ok` and, when `ok` is `false`, `
 | `pack` | Lists the Mod folders and whether they are switched on. |
 | `pack enable <generation> <packs> [disable <packs>] [force]` | Switches Mod folders on, and others off, without loading the scripts. `pack disable` takes the same in reverse. |
 | `pack keys on <generation> <packs>`, `pack keys off …` | Lets the script keys of Mod folders respond or not. |
+| `values <generation> <variables>` | Tells what these variables hold now. |
+| `values <generation> pack <pack>` | The same for all variables that the keys of a Mod folder set. |
+| `diagnostics [<level>]` | Tells or changes how much goes into the log. |
 | `perf` | Reports frame times, video memory and what the engine, each Mod and each script cost. |
 | `perf compare`, `perf cancel` | Measures the scene with and without the Mods, or ends that early. |
 | `list` | Lists script keys with their variables, animation tracks and menus. |
@@ -219,6 +222,29 @@ Switches a Mod folder off and another one on without renaming files, and without
 `pack keys off` has the effect of a `mira-menu-only.txt` in the folder, and `pack keys on` restores the keys even if that file is there. The [`menu_only`](options.md) setting still silences every script key.
 
 The log gets one line, `Mods switched: 2 of 31 off`.
+
+### values
+
+`list` has the value of every variable, with names and keys. To show a few of them all the time, ask for these alone:
+
+```
+> xxmi/1 v1 values 5 0,4-5
+< {"protocol":1,"id":"v1","ok":true,"generation":5,"values":[{"index":0,"value":1},{"index":4,"value":0.25},{"index":5,"value":0}]}
+```
+
+The indices are those of the variables in `list`, each at most once. One that does not exist makes the whole request `not_found`. `values 5 pack 0` has all variables that the keys of Mod folder 0 set, in the order of their indices, also while it is switched off. All values are from the same frame. `features` has `values`.
+
+### diagnostics
+
+Changes how much the log has without loading the scripts. `features` has `diagnostics`.
+
+`diagnostics off`, `warning`, `info` and `debug` are the values of `log_level` in `d3dx.ini`, and `diagnostics default` goes back to what that says. The next load of the scripts does that as well. Where the log was off, it is opened as an empty file. `diagnostics flush` has Windows write what there is to disk, and `diagnostics` alone only tells:
+
+```json
+{"protocol":1,"id":"d1","ok":true,"level":"debug","configured":"info","bytes":48213}
+```
+
+`bytes` is the size of `d3d11_log.txt`, or `null` while there is none. At `debug` every call of the game leaves a line, which slows it down a lot and makes the file grow by megabytes a second.
 
 ### perf
 
@@ -466,8 +492,9 @@ All of them run under whatever protects the engine. Everything else hangs on `In
 | The pipe exists before the first frame, and a thread waits on it. | It exists once the Mods are loaded, without a thread. |
 | `version` has a commit after the number. | The number only. |
 | — | `features` in `status`, `set`, an `index` for each variable in `list`, and added commands. |
-| `diagnostics` | `unknown_command`; the log follows `[Logging]` in `d3dx.ini`. |
+| `diagnostics` reads a file of its own. | It takes a `log_level`. |
 | `pack enable` and `disable` load the scripts again in the background. | Nothing is loaded. Hidden Mods stay hidden, `force` and ranges such as `3-7` are new, and the `keys`, `bindings` and resources of folders that are off differ as described. |
+| `values` and `set` belong to a pack, with `choices` and ranges. | Both take the indices of `list`, and any value. |
 | `reload` prepares in the background and can keep the old scripts (`reload_failed`). | It runs on the render thread and always loads. The log line has no counts of native packages. |
 | `nativeEntries`, `fallbackPacks`, `shaderConflicts` and `unprovided` are counts. | Always zero. An unknown variable is a mistake that the engine reports in `failures`. |
 | `perf show` and `perf hide` for a panel in the game. | `malformed`, and `panel` is always `false`. |

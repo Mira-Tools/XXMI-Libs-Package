@@ -386,7 +386,7 @@ int operate(const fs::path &root)
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
 	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":10,"));
-	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"outline_width\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\",\"perf\",\"pack\"]"));
+	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"outline_width\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\",\"diagnostics\",\"perf\",\"pack\",\"values\"]"));
 
 	// ---- What is there ----
 	REQUIRE(t.read());
@@ -453,6 +453,25 @@ int operate(const fs::path &root)
 	CHECK(t.value(keys + "coat") == 1);
 	tap(VK_F16); // silenced by the file in its folder, but not for a tool
 	CHECK(t.value("quiet") == 0 && ok(t.use("key", t.key("keyquiet"))) && t.value("quiet") == 1);
+
+	// ---- Values alone, and the log ----
+	const int coats = t.variable(keys + "coat"), gates = t.variable(keys + "gate");
+	CHECK(ok(set(pair("=0.5", "=2"))));
+	CHECK(has(t.ask("values " + std::to_string(t.generation) + " " + std::to_string(coats) + "," + std::to_string(gates)),
+		"\"values\":[{\"index\":" + std::to_string(coats) + ",\"value\":2},{\"index\":" + std::to_string(gates) + ",\"value\":0.5}]}"));
+	CHECK(refused(t.use("values", 999), "not_found") && refused(t.ask("values 99 0"), "stale") && refused(t.ask("values"), "malformed") && refused(t.use("values", 0, "0"), "malformed"));
+	const auto packs = t.ask("pack");
+	const auto of_keys = t.ask("values " + std::to_string(t.generation) + " pack " + std::to_string(entry(packs, R"("path":"Mods\\Role\\Keys")")));
+	CHECK(has(of_keys, "{\"index\":" + std::to_string(coats) + ",\"value\":2}") && !has(of_keys, "\"index\":" + std::to_string(t.variable("quiet")) + ","));
+	CHECK(has(packs, R"("path":"Mods\\Role\\Quiet","enabled":true,"keys":false)") && has(packs, R"("path":"Mods\\Role\\Shared","enabled":true,"keys":true,"native":false,"scripts":2,"bindings":1)"));
+	CHECK(has(t.ask("diagnostics"), R"("level":"info","configured":"info","bytes":)") && has(t.ask("diagnostics debug"), R"("level":"debug","configured":"info")"));
+	const double bytes = number_after(t.ask("diagnostics flush"), "\"bytes\":");
+	wait_frames(5);
+	CHECK(number_after(t.ask("diagnostics off"), "\"bytes\":") > bytes + 1000);
+	wait_frames(3);
+	const double quiet = number_after(t.ask("diagnostics"), "\"bytes\":");
+	wait_frames(5);
+	CHECK(number_after(t.ask("diagnostics"), "\"bytes\":") == quiet && has(t.ask("diagnostics default"), R"("level":"info")") && refused(t.ask("diagnostics loud"), "malformed"));
 
 	// ---- A driven track with a curve ----
 	const std::string drive = "drive.ini\\\\";
