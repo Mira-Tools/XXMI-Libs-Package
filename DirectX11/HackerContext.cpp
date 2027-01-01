@@ -2035,6 +2035,9 @@ bool HackerContext::BeforeDispatch(DispatchContext *context)
 {
 	dispatch_number++;
 
+	if (OnStage(_orig))
+		Mira::StageDispatch(_orig, mCurrentComputeShader);
+
 	if (G->hunting == HUNTING_MODE_ENABLED) {
 		if (G->DumpUsage)
 			RecordComputeShaderStats();
@@ -2076,6 +2079,9 @@ void HackerContext::AfterDispatch(DispatchContext *context)
 		RunCommandListInScope(mHackerDevice, this, context->post_commands, &context->call_info, true);
 
 	EndSlotCacheScope(this);
+
+	if (OnStage(_orig))
+		Mira::StageDispatched(_orig);
 }
 
 STDMETHODIMP_(void) HackerContext::Dispatch(THIS_

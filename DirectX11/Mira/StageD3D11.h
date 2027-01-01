@@ -33,6 +33,9 @@ void StageUnmapping(ID3D11Resource *resource,UINT subresource);
 void StageUpdated(ID3D11Resource *resource,const D3D11_BOX *box,const void *data);
 void StageCreated(ID3D11Buffer *buffer,const D3D11_BUFFER_DESC &desc,const D3D11_SUBRESOURCE_DATA *data);
 void StageConstants(UINT start,UINT count,ID3D11Buffer *const *buffers,const UINT *first=nullptr);
+// Around a dispatch: puts the expressions of a motion into the weights of the shape keys the shader adds up.
+void StageDispatch(ID3D11DeviceContext1 *context,uint64_t shader);
+void StageDispatched(ID3D11DeviceContext1 *context);
 void StageDraw(ID3D11DeviceContext1 *context,UINT count,UINT first,INT base,
                const D3D11_INPUT_ELEMENT_DESC *elements,UINT elementCount,uint64_t layout);
 }

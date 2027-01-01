@@ -1,5 +1,5 @@
 #include "StageD3D11.h"
-#include "stage/director.h"
+#include "stage/faces.h"
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstring>
@@ -14,6 +14,7 @@ namespace stage=mira::stage;
 constexpr UINT leastBytes=UINT(stage::tableBytes),mostBytes=16384;
 constexpr UINT firstSlot=3;          // vs-cb3, vs-cb4
 constexpr UINT objectSlot=2;         // vs-cb2 starts with the matrix that places the object
+constexpr UINT mostFaceBytes=2048;   // 66 rows, rounded up like the others
 constexpr uint32_t keepUploads=3;    // frames before the GPU is done with a buffer for certain
 
 struct Layout {bool usable{};UINT positionSlot{},positionOffset{},skinSlot{};std::vector<uint32_t> bones,weights;bool wideBones{};};
@@ -53,6 +54,11 @@ struct Host {
     std::function<void(const std::string &)> log;
     std::vector<std::unique_ptr<float[]>> spare;
     DWORD thread{};
+
+    stage::Faces faces;
+    std::unordered_map<const void *,stage::FaceBlock> blocks;    // by buffer, as last written, while faces are watched
+    std::vector<Upload> expressions;
+    ComPtr<ID3D11Buffer> own;                                   // the game's block while ours is bound
 };
 // Never destroyed: its worker may run as long as the process.
 Host &host() {static auto *h=new Host;return *h;}
@@ -67,6 +73,7 @@ UINT constants(ID3D11Resource *resource) {
     return desc.BindFlags&D3D11_BIND_CONSTANT_BUFFER?desc.ByteWidth:0;
 }
 bool holds_bones(UINT bytes) {return bytes>=leastBytes && bytes<=mostBytes;}
+bool holds_face(UINT bytes) {return host().faces.watching() && bytes>=sizeof(stage::FaceBlock) && bytes<=mostFaceBytes;}
 // Bones look like a turn, a size and a place. Other constants of this size do not.
 bool bones(const float *rows) {
     const auto n=[&](int r) {return rows[r]*rows[r]+rows[r+1]*rows[r+1]+rows[r+2]*rows[r+2];};
@@ -283,6 +290,7 @@ void StageReload() {
     auto &h=host();
     if (!h.director) return;
     h.director->reload();
+    if (StageOn()) h.faces.load(h.director->performances(),h.log);
 }
 stage::Director *Stage() {return host().director.get();}
 
@@ -305,6 +313,7 @@ void StageFrame(ID3D11Device *device,ID3D11DeviceContext1 *context,float seconds
         h.standing[0]=h.standing[1]=0;
         h.changed=true;
         h.device=device;
+        h.faces.load(h.director->performances(),h.log);
         stageOn=true;
     }
     h.thread=GetCurrentThreadId();
@@ -312,6 +321,7 @@ void StageFrame(ID3D11Device *device,ID3D11DeviceContext1 *context,float seconds
     ++h.frame;
     h.director->tick(seconds,focused);
     h.changed=true;
+    if (!h.faces.frame(*h.director) || h.blocks.size()>2048) h.blocks.clear();
 }
 
 void StageMapped(ID3D11Resource *resource,UINT subresource,D3D11_MAP type,D3D11_MAPPED_SUBRESOURCE *mapped) {
@@ -319,10 +329,10 @@ void StageMapped(ID3D11Resource *resource,UINT subresource,D3D11_MAP type,D3D11_
     // nothing is looked at.
     if (type!=D3D11_MAP_WRITE_DISCARD || subresource || !mapped->pData) return;
     auto &h=host();
-    if (const UINT pitch=mapped->RowPitch;pitch && !holds_bones(pitch)) return;
+    if (const UINT pitch=mapped->RowPitch;pitch && !holds_bones(pitch) && !holds_face(pitch)) return;
     const UINT bytes=constants(resource);
-    if (!holds_bones(bytes)) return;
-    if (!h.form.ByteWidth) static_cast<ID3D11Buffer *>(resource)->GetDesc(&h.form);
+    if (!holds_bones(bytes) && !holds_face(bytes)) return;
+    if (holds_bones(bytes) && !h.form.ByteWidth) static_cast<ID3D11Buffer *>(resource)->GetDesc(&h.form);
     if (h.spare.empty()) h.spare.push_back(std::make_unique<float[]>(mostBytes/sizeof(float)));
     // The game writes into ordinary memory, and that is copied to the buffer: reading the buffer back would be slow.
     Mapped m{resource,mapped->pData,h.spare.back().release(),bytes};
@@ -336,7 +346,8 @@ void StageUnmapping(ID3D11Resource *resource,UINT subresource) {
     for (size_t i=h.open.size();i--;) if (h.open[i].resource==resource) {
         const auto m=h.open[i];
         std::memcpy(m.game,m.ours,m.bytes);
-        store(resource,m.ours);
+        if (holds_bones(m.bytes)) store(resource,m.ours);
+        else std::memcpy(&h.blocks[resource],m.ours,sizeof(stage::FaceBlock));
         h.spare.emplace_back(m.ours);
         h.open.erase(h.open.begin()+ptrdiff_t(i));
         return;
@@ -346,6 +357,7 @@ void StageUpdated(ID3D11Resource *resource,const D3D11_BOX *box,const void *data
     if (box || !data || !resource) return;
     auto &h=host();
     const UINT bytes=constants(resource);
+    if (holds_face(bytes)) std::memcpy(&h.blocks[resource],data,sizeof(stage::FaceBlock));
     if (!holds_bones(bytes)) return;
     if (!h.form.ByteWidth) h.form={bytes,D3D11_USAGE_DYNAMIC,D3D11_BIND_CONSTANT_BUFFER,D3D11_CPU_ACCESS_WRITE,0,0};
     store(resource,data);
@@ -404,6 +416,16 @@ void StageDraw(ID3D11DeviceContext1 *context,UINT count,UINT first,INT base,cons
     }
     stage::Answer a;
     const bool swapped=h.director->cast().draw(d,a);
+    if (h.faces.watching() && swapped && a.actor && (h.frame&15)==0) {
+        // The results of the shape keys are read as vertices.
+        ID3D11Buffer *bound[8]{};
+        UINT strides[8],offsets[8];
+        context->IAGetVertexBuffers(0,8,bound,strides,offsets);
+        for (auto *b:bound) if (b) {
+            h.faces.drawn(*h.director,a.actor,b);
+            b->Release();
+        }
+    }
     if (!swapped) {
         if (h.standing[0] || h.standing[1]) restore(context);
         return;
@@ -425,8 +447,52 @@ void StageDraw(ID3D11DeviceContext1 *context,UINT count,UINT first,INT base,cons
     }
 }
 
+void StageDispatch(ID3D11DeviceContext1 *context,uint64_t shader) {
+    auto &h=host();
+    if (shader!=stage::shapeKeyShader || !h.faces.watching()) return;
+    ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11UnorderedAccessView> view;
+    ComPtr<ID3D11Resource> result;
+    context->CSGetConstantBuffers(0,1,&constants);
+    context->CSGetUnorderedAccessViews(0,1,&view);
+    const auto it=h.blocks.find(constants.Get());
+    if (!view || it==h.blocks.end()) return;
+    view->GetResource(&result);
+    auto block=it->second;
+    if (!h.faces.dispatch(*h.director,block,result.Get())) return;
+    D3D11_BUFFER_DESC form,have;
+    constants->GetDesc(&form);
+    size_t at=h.expressions.size();
+    for (size_t i=0;i<h.expressions.size();++i) if (h.expressions[i].frame+keepUploads<h.frame) {
+        h.expressions[i].buffer->GetDesc(&have);
+        if (have.ByteWidth==form.ByteWidth) {at=i;break;}
+    }
+    if (at==h.expressions.size()) {
+        form.Usage=D3D11_USAGE_DYNAMIC;
+        form.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+        ComPtr<ID3D11Buffer> b;
+        if (at>=256 || FAILED(h.device->CreateBuffer(&form,nullptr,&b))) return;
+        h.expressions.push_back({0,0,std::move(b)});
+    }
+    auto &u=h.expressions[at];
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(context->Map(u.buffer.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m))) return;
+    std::memcpy(m.pData,&block,sizeof block);
+    context->Unmap(u.buffer.Get(),0);
+    u.frame=h.frame;
+    context->CSSetConstantBuffers(0,1,u.buffer.GetAddressOf());
+    h.own=std::move(constants);
+}
+void StageDispatched(ID3D11DeviceContext1 *context) {
+    auto &h=host();
+    if (!h.own) return;
+    context->CSSetConstantBuffers(0,1,h.own.GetAddressOf());
+    h.own.Reset();
+}
+
 stage::Reply StageCommand(std::span<const std::string> words) {
     auto &h=host();
-    return h.director?h.director->command(words):stage::Reply{{},"not_ready"};
+    if (!h.director) return {{},"not_ready"};
+    return stage::Faces::mine(words)?h.faces.command(words):h.director->command(words);
 }
 }

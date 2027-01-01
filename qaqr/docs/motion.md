@@ -26,6 +26,7 @@ name=Name to show
 motion=motion.vmd
 motion2=a.vmd            ; to motion4, for the others on screen
 camera=camera.vmd        ; without it the camera in motion.vmd, if there is one
+face=face.vmd            ; to face4. Without it the expressions in the motion
 music=music.mp3
 audio_offset=0           ; seconds. Time in the music = time in the motion + offset
 ```
@@ -50,6 +51,7 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `stop_on_move` | `on` | The dance ends when the character is moved by more than 30 cm. |
 | `cloth` | `live` | `live` keeps the game's simulation, `stable` calms it to a quarter around its slow average, `frozen` stiffens it. |
 | `legs` | `on` | Legs lift the skirt in front of them. |
+| `faces` | `on` | Expressions, see below. |
 | `fade` | `0.4` | Seconds to blend in and out. |
 | `camera_distance`, `camera_height`, `camera_fov` | `1`, `0`, `0` | A factor, metres and degrees on top of the camera. |
 
@@ -99,6 +101,23 @@ It refuses when it is not sure, and says why in the log. Refused meshes are look
 A wrong rig can be made anew: delete its file in `mira-rigs`. For each refused mesh that folder gets a text file with
 the reason and the numbers the solver worked with, one bone a line.
 
+## Expressions
+
+The game moves faces with shape keys, up to 127 a batch, added up by a compute shader (`9bf4420c82102011`). Which key
+does what differs from face to face and is written nowhere, so nothing is guessed: `MMD\faces.ini` has to say it.
+
+```ini
+; [face <key>], as `faces` lists it
+[face 0123456789abcdef]
+あ = 12
+まばたき = 3, 4 0.8      ; two keys, the second one weaker
+```
+
+Send `motion faces` to list the faces on screen with the keys the game uses at that moment, and
+`motion face <key> <number> <weight>` to try a number. `motion face off` ends the trials. Named keys take the motion's
+value, silent ones rest, and keys that are not named stay the game's. Scripts that replace shape keys see the changed
+weights. The game must run the shader for the face, which it does while any key is in use.
+
 ## Commands
 
 Requests of a tool have the form of `Mira/Control.h`: the words after `motion` go to `Mira::StageCommand`, which
@@ -112,6 +131,7 @@ returns the fields of the reply or the name of an error. It is safe from any thr
 | `stop`, `pause`, `resume`, `seek <seconds>`, `loop on`, `loop off` | |
 | `option <name> <value>` | One of the settings above until F10, except keys, `folder` and `enabled`. |
 | `cast`, `lead <actor>`, `lead next`, `lead auto` | Who is on screen and what is known about them, and who takes the first part. |
+| `faces`, `face <key> <number> <weight>`, `face off` | See above. |
 | `on`, `off` | Switches the module without a file. |
 
 ```json
@@ -186,3 +206,6 @@ thread that draws:
 - **Places.** When `answer.locate` is set, the first 64 bytes of vs-cb2 through `cast().place(actor, rows)`. A few
   frames late is fine.
 - **Frames.** `tick(seconds, focused)` before each present, and `reload()` with the scripts.
+- **Faces.** One `stage::Faces`: `load` with the scripts, `frame` once a frame, and while it watches, the 1056 bytes of
+  cs-cb0 and the buffer behind cs-u0 through `dispatch` at a dispatch of `shapeKeyShader`, and the vertex buffers of
+  the draws of a dancer through `drawn`.

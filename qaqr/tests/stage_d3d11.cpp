@@ -1,10 +1,10 @@
 // The Direct3D 11 layer on WARP: a small game skins characters in a vertex shader, and what the shader puts out is
 // compared with the dance worked out on the CPU. Draws nothing on screen.
-// with: Mira/StageD3D11.cpp Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/music.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp
+// with: Mira/StageD3D11.cpp Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/music.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
 #include "../../DirectX11/Mira/StageD3D11.h"
-#include "../../DirectX11/Mira/stage/director.h"
+#include "../../DirectX11/Mira/stage/faces.h"
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <chrono>
@@ -53,7 +53,18 @@ struct Body {
 int main() {
     const auto folder=std::filesystem::absolute("stage-d3d11-case");
     std::filesystem::remove_all(folder); // made by this test only
-    const auto dance=dance_motion(4);
+    auto dance=dance_motion(4);
+    // A face that says one long "a".
+    stage::FaceBlock face{};
+    for (uint32_t i=0;i<128;++i) face.places[i]=std::min(i,30u)*64;
+    face.weights[2]=.3f;face.weights[5]=.6f;
+    dance.morphs["あ"].keys={{0,.75f}};
+    {
+        char key[32];
+        snprintf(key,sizeof key,"%016llx",static_cast<unsigned long long>(stage::face_key(face)));
+        std::filesystem::create_directories(folder/"MMD");
+        std::ofstream(folder/"MMD"/"faces.ini")<<"[face "<<key<<"]\nあ = 2\n";
+    }
     save_vmd(folder/"MMD"/"One"/"motion.vmd",dance);
     std::ofstream(folder/"mira-stage.ini")<<"[stage]\nfade=0\n";
 
@@ -285,6 +296,51 @@ int main() {
     for (int i=0;i<200;++i) play(false);
     std::cout<<"one dancer of two characters, eight passes: tables and frame "<<spent/200<<" ms, draws "<<drawSpent/200<<" ms a frame\n";
     passes=1;
+
+    // The shader that adds shape keys up gets the weights of the motion, on a buffer of its own, and only then.
+    {
+        const D3D11_BUFFER_DESC results{65536,D3D11_USAGE_DEFAULT,D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_VERTEX_BUFFER,0,0,0};
+        ComPtr<ID3D11Buffer> moved,block,copy;
+        ComPtr<ID3D11UnorderedAccessView> view;
+        MUST(device->CreateBuffer(&results,nullptr,&moved));
+        const D3D11_UNORDERED_ACCESS_VIEW_DESC form{DXGI_FORMAT_R32_UINT,D3D11_UAV_DIMENSION_BUFFER,{.Buffer={0,16384,0}}};
+        MUST(device->CreateUnorderedAccessView(moved.Get(),&form,&view));
+        const D3D11_BUFFER_DESC d{2048,D3D11_USAGE_DYNAMIC,D3D11_BIND_CONSTANT_BUFFER,D3D11_CPU_ACCESS_WRITE,0,0},r{2048,D3D11_USAGE_STAGING,0,D3D11_CPU_ACCESS_READ,0,0};
+        MUST(device->CreateBuffer(&d,nullptr,&block));
+        MUST(device->CreateBuffer(&r,nullptr,&copy));
+        const auto weights=[&](uint64_t hash) {
+            fill(block.Get(),&face,sizeof face);
+            context->CSSetConstantBuffers(0,1,block.GetAddressOf());
+            context->CSSetUnorderedAccessViews(0,1,view.GetAddressOf(),nullptr);
+            Mira::StageDispatch(context.Get(),hash);
+            ComPtr<ID3D11Buffer> bound;
+            context->CSGetConstantBuffers(0,1,&bound);
+            context->CopyResource(copy.Get(),bound.Get());
+            Mira::StageDispatched(context.Get());
+            ComPtr<ID3D11Buffer> after;
+            context->CSGetConstantBuffers(0,1,&after);
+            CHECK(after.Get()==block.Get());
+            ID3D11UnorderedAccessView *none=nullptr;
+            context->CSSetUnorderedAccessViews(0,1,&none,nullptr);
+            D3D11_MAPPED_SUBRESOURCE m;
+            MUST(context->Map(copy.Get(),0,D3D11_MAP_READ,0,&m));
+            stage::FaceBlock out;
+            std::memcpy(&out,m.pData,sizeof out);
+            context->Unmap(copy.Get(),0);
+            CHECK(!std::memcmp(out.places,face.places,sizeof out.places) && out.weights[5]==.6f);
+            return out.weights[2];
+        };
+        constexpr uint64_t loader=0x9bf4420c82102011;
+        CHECK(std::abs(weights(loader)-.75f)<1e-5f && weights(loader+1)==.3f);
+        using Words=std::vector<std::string>;
+        const auto ask=[](const Words &words) {const auto r=Mira::StageCommand(words);return r.error?std::string("error ")+r.error:r.fields;};
+        CHECK(ask({"faces"}).find("\"keys\":30,\"weights\":{\"2\":0.300,\"5\":0.600}")!=std::string::npos);
+        char key[32];
+        snprintf(key,sizeof key,"%016llx",static_cast<unsigned long long>(stage::face_key(face)));
+        CHECK(ask({"face",key,"2","0.9"}).empty() && std::abs(weights(loader)-.9f)<1e-5f);
+        CHECK(ask({"face","off"}).empty() && std::abs(weights(loader)-.75f)<1e-5f && ask({"face","1","2"})=="error malformed" && ask({"face","1","200","1"})=="error range");
+        CHECK(ask({"status"}).find("\"phase\":\"playing\"")!=std::string::npos);
+    }
 
     // After the end the game's own buffers are back, though the game does not bind them again.
     director.stop();

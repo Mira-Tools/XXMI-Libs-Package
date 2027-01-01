@@ -1,8 +1,8 @@
 // A made-up game draws characters the way Unreal does, and the stage makes some of them dance. No graphics API.
-// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/music.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp
+// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/music.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
-#include "../../DirectX11/Mira/stage/director.h"
+#include "../../DirectX11/Mira/stage/faces.h"
 #include <iostream>
 #include <stdexcept>
 #pragma comment(lib,"ole32.lib")
@@ -316,6 +316,36 @@ int main() {
     later.actors[0]->who=&tall;
     CHECK(later.until([&] {const auto c=again.crowd();return !c.empty() && c[0].rig;},200));
     std::cout<<"known from the cache after "<<later.frame<<" frames\n";
+
+    // Expressions. The block of a face is recognised by the places of its vertices, which never change.
+    stage::FaceBlock block{};
+    for (uint32_t i=0;i<128;++i) block.places[i]=std::min(i,40u)*100;
+    const uint64_t face=stage::face_key(block);
+    CHECK(face && stage::face_keys(block)==40);
+    block.weights[3]=.5f;block.weights[7]=.25f;block.weights[9]=1;
+    CHECK(stage::face_key(block)==face);
+    auto other_block=block;
+    other_block.places[20]=1950;
+    CHECK(stage::face_key(other_block)!=face);
+    other_block.places[20]=5;
+    CHECK(stage::face_key(other_block)==0);
+    char name[32];
+    snprintf(name,sizeof name,"%016llx",static_cast<unsigned long long>(face));
+    std::vector<std::string> wrong;
+    const auto map=stage::parse_faces("\xef\xbb\xbf; note\n[face "+std::string(name)+"]\nあ = 3\nまばたき = 7, 8 0.5\n笑い = 3 0.2\nう = 200\nbroken\n[mouth]\nい = 1\n",wrong);
+    CHECK(map.faces.size()==1 && map.faces.at(face).size()==4 && wrong.size()==4);
+    const auto sung=[](const std::string &n) -> std::optional<float> {
+        if (n=="あ") return .8f;
+        if (n=="笑い") return 1.f;
+        return {};
+    };
+    auto shown=block;
+    CHECK(!stage::express(map,face+1,shown,sung,1) && !stage::express(map,face,shown,sung,0));
+    // The stronger of two expressions wins a key, silent ones rest, and keys nobody named stay the game's.
+    CHECK(stage::express(map,face,shown,sung,1) && std::abs(shown.weights[3]-.8f)<1e-6f && shown.weights[7]==0 && shown.weights[8]==0 && shown.weights[9]==1);
+    shown=block;
+    stage::express(map,face,shown,sung,.5f);
+    CHECK(std::abs(shown.weights[3]-.65f)<1e-6f && std::abs(shown.weights[7]-.125f)<1e-6f);
 
     // Settings.
     const auto key=[](std::string_view s) {return s=="F7"?118:s=="F8"?119:0;};
