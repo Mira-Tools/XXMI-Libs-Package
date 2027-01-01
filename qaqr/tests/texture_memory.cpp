@@ -37,6 +37,7 @@
 #pragma comment(lib, "windowscodecs.lib")
 
 FILE *LogFile = nullptr;
+wchar_t lower_past_ascii(wchar_t c) { return (wchar_t)towlower(c); }
 LogVerbosity gLogVerbosity = LogVerbosity::DISABLED;
 bool gLogDebug = false;
 void LogOverlayW(LogLevel, const wchar_t*, ...) {}

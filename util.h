@@ -27,12 +27,17 @@
 // lowered the same way in the "C" locale and in the en_US.UTF-8 locale the
 // config is parsed in, so only the other characters still go through the CRT
 // and every result is the same as before:
+wchar_t lower_past_ascii(wchar_t c);
 inline wchar_t fast_towlower(wchar_t c)
 {
 	if (c < 0x80)
 		return (c >= L'A' && c <= L'Z') ? (wchar_t)(c + (L'a' - L'A')) : c;
-	return (wchar_t)towlower(c);
+	return lower_past_ascii(c);
 }
+
+// The character type locale the config is parsed in, and the way back to the process's own.
+void enter_config_locale();
+void leave_config_locale();
 
 inline int fast_wcsicmp(const wchar_t *a, const wchar_t *b)
 {

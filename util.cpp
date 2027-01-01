@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <Dbghelp.h>
 #include <shellscalingapi.h>
+#include <atomic>
 #include <chrono>
 
 // FIXME: Move any dependencies from these headers into common:
@@ -786,6 +787,63 @@ float random(float max)
 	float normalized = (value & 0x00ffffff) / 16777216.0f;
 
 	return normalized * max * sign;
+}
+
+// What towlower() gives in the config's locale for 256 characters at a time, filled in as they are met.
+// Every section and variable name with a character past ASCII, as in most mod folders, is lowered and compared over and over while parsing,
+// and each of those characters cost a call into the system.
+static std::atomic<const wchar_t*> lower_blocks[256];
+static const wchar_t unchanged_block[1] = {}; // Stands for a block with no upper case in it
+static std::atomic<bool> in_config_locale;
+
+static const wchar_t* fill_lower_block(unsigned index)
+{
+	wchar_t lowered[256];
+	bool changed = false;
+
+	for (unsigned i = 0; i < 256; i++) {
+		wchar_t c = (wchar_t)(index << 8 | i);
+		lowered[i] = (wchar_t)towlower(c);
+		changed |= lowered[i] != c;
+	}
+
+	const wchar_t *block = unchanged_block;
+	if (changed) {
+		wchar_t *copy = new wchar_t[256];
+		memcpy(copy, lowered, sizeof(lowered));
+		block = copy;
+	}
+
+	const wchar_t *other = nullptr;
+	if (lower_blocks[index].compare_exchange_strong(other, block, std::memory_order_acq_rel))
+		return block;
+
+	if (changed)
+		delete [] block;
+	return other;
+}
+
+wchar_t lower_past_ascii(wchar_t c)
+{
+	if (!in_config_locale.load(std::memory_order_relaxed))
+		return (wchar_t)towlower(c);
+
+	const wchar_t *block = lower_blocks[c >> 8].load(std::memory_order_acquire);
+	if (!block)
+		block = fill_lower_block(c >> 8);
+
+	return block == unchanged_block ? c : block[c & 0xff];
+}
+
+void enter_config_locale()
+{
+	in_config_locale = setlocale(LC_CTYPE, "en_US.UTF-8") != nullptr;
+}
+
+void leave_config_locale()
+{
+	in_config_locale = false;
+	setlocale(LC_CTYPE, G->gDefaultLocale.c_str());
 }
 
 uint64_t GetSystemTicks()

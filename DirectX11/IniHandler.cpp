@@ -197,7 +197,10 @@ struct WStringInsensitiveLess {
 // Case insensitive version of the wstring hashing and equality functions for
 // case insensitive maps that we can use to look up ini sections and keys:
 struct WStringInsensitiveHash {
-	size_t operator()(const wstring &s) const
+	// Keys are looked up by the literals of the code, without making a string of each:
+	using is_transparent = void;
+
+	size_t operator()(std::wstring_view s) const
 	{
 		// The value std::hash gives the lower case copy of the string
 		// (FNV-1a over its bytes), without making that copy:
@@ -212,9 +215,15 @@ struct WStringInsensitiveHash {
 	}
 };
 struct WStringInsensitiveEquality {
-	size_t operator()(const wstring &x, const wstring &y) const
+	using is_transparent = void;
+
+	static const wchar_t* text(const wstring &s) { return s.c_str(); }
+	static const wchar_t* text(const wchar_t *s) { return s; }
+
+	template <typename X, typename Y>
+	bool operator()(const X &x, const Y &y) const
 	{
-		return fast_wcsicmp(x.c_str(), y.c_str()) == 0;
+		return fast_wcsicmp(text(x), text(y)) == 0;
 	}
 };
 
@@ -240,6 +249,24 @@ typedef std::map<wstring, IniSection, WStringInsensitiveLess> IniSections;
 
 IniSections ini_sections;
 std::unordered_set<wstring> recursive_includes;
+
+// A section is asked for every key it could have, one after the other.
+// Finding it again each time was most of the cost of parsing it, so the last one found is remembered.
+// Whoever removes sections has to forget it.
+static IniSections::value_type *last_section_found;
+
+static IniSection* FindIniSection(const wchar_t *section)
+{
+	if (last_section_found && !wcscmp(last_section_found->first.c_str(), section))
+		return &last_section_found->second;
+
+	auto i = ini_sections.find(section);
+	if (i == ini_sections.end())
+		return nullptr;
+
+	last_section_found = &*i;
+	return &i->second;
+}
 
 // Returns an iterator to the first element in a set that does not begin with
 // prefix in a case insensitive way. Combined with set::lower_bound, this can
@@ -319,42 +346,31 @@ wstring get_namespaced_var_name_lower(const wstring& low_name, const wstring* in
 	return ret;
 }
 
-static bool _get_section_namespace(IniSections *custom_ini_sections, const wchar_t *section, wstring *ret)
-{
-	try {
-		*ret = custom_ini_sections->at(wstring(section)).ini_namespace;
-	} catch (std::out_of_range) {
-		return false;
-	}
-	return (!ret->empty());
-}
-
 bool get_section_namespace(const wchar_t *section, wstring *ret)
 {
-	return _get_section_namespace(&ini_sections, section, ret);
+	IniSection *entry = FindIniSection(section);
+
+	if (!entry)
+		return false;
+
+	*ret = entry->ini_namespace;
+	return (!ret->empty());
 }
 
-static bool _get_section_path(IniSections *custom_ini_sections, const wchar_t *section, wstring *ret)
+static const wstring& get_section_path(const IniSection &entry)
 {
-	IniSection *entry;
-
-	try {
-		entry = &custom_ini_sections->at(wstring(section));
-	} catch (std::out_of_range) {
-		return false;
-	}
-
-	if (entry->ini_path.empty())
-		*ret = entry->ini_namespace;
-	else
-		*ret = entry->ini_path;
-
-	return (!ret->empty());
+	return entry.ini_path.empty() ? entry.ini_namespace : entry.ini_path;
 }
 
 bool get_section_path(const wchar_t *section, wstring *ret)
 {
-	return _get_section_path(&ini_sections, section, ret);
+	IniSection *entry = FindIniSection(section);
+
+	if (!entry)
+		return false;
+
+	*ret = get_section_path(*entry);
+	return (!ret->empty());
 }
 
 static size_t get_section_namespace_endpos(const wchar_t *section)
@@ -372,11 +388,12 @@ static size_t get_section_namespace_endpos(const wchar_t *section)
 	return wcslen(section_prefix) + ini_namespace.length() + 2;
 }
 
-static bool _get_namespaced_section_path(IniSections *custom_ini_sections, const wchar_t *section, wstring *ret)
+static bool get_namespaced_section_path(const IniSection &entry, wstring *ret)
 {
 	wstring::size_type pos;
 
-	if (!_get_section_path(custom_ini_sections, section, ret))
+	*ret = get_section_path(entry);
+	if (ret->empty())
 		return false;
 
 	// Strip the ini name from the end of the namespace leaving the relative path:
@@ -390,7 +407,9 @@ static bool _get_namespaced_section_path(IniSections *custom_ini_sections, const
 
 static bool get_namespaced_section_path(const wchar_t *section, wstring *ret)
 {
-	return _get_namespaced_section_path(&ini_sections, section, ret);
+	IniSection *entry = FindIniSection(section);
+
+	return entry && get_namespaced_section_path(*entry, ret);
 }
 
 void for_each_ini_section(const wchar_t *prefix, const std::function<void(const wstring &section, const wstring &path, const wstring &ini_namespace, const IniSectionVector &lines)> &visit)
@@ -398,7 +417,7 @@ void for_each_ini_section(const wchar_t *prefix, const std::function<void(const 
 	IniSections::iterator i, upper = prefix_upper_bound(ini_sections, wstring(prefix));
 
 	for (i = ini_sections.lower_bound(wstring(prefix)); i != upper; i++)
-		visit(i->first, i->second.ini_path.empty() ? i->second.ini_namespace : i->second.ini_path, i->second.ini_namespace, i->second.kv_vec);
+		visit(i->first, get_section_path(i->second), i->second.ini_namespace, i->second.kv_vec);
 }
 
 static void ParseIniSectionLine(wstring *wline, wstring *section,
@@ -754,6 +773,7 @@ static void ParseNamespacedIniFile(const wchar_t *ini, const wstring *ini_namesp
 
 static void ParseIniFile(const wchar_t *ini)
 {
+	last_section_found = nullptr;
 	ini_sections.clear();
 
 	return ParseNamespacedIniFile(ini, NULL);
@@ -921,36 +941,30 @@ static void ParseIniFilesRecursive(wchar_t *migoto_path, const wstring &rel_path
 
 static bool IniHasKey(const wchar_t *section, const wchar_t *key)
 {
-	try {
-		return !!ini_sections.at(section).kv_map.count(key);
-	} catch (std::out_of_range) {
-		return false;
-	}
+	IniSection *entry = FindIniSection(section);
+
+	return entry && entry->kv_map.contains(key);
 }
 
-static void _GetIniSection(IniSections *custom_ini_sections, IniSectionVector **key_vals, const wchar_t *section)
+void GetIniSection(IniSectionVector **key_vals, const wchar_t *section)
 {
 	static IniSectionVector empty_section_vector;
+	IniSection *entry = FindIniSection(section);
 
-	try {
-		*key_vals = &custom_ini_sections->at(section).kv_vec;
-	} catch (std::out_of_range) {
+	if (entry) {
+		*key_vals = &entry->kv_vec;
+	} else {
 		LogDebug("WARNING: GetIniSection() called on a section not in the ini_sections map: %S\n", section);
 		*key_vals = &empty_section_vector;
 	}
 }
 
-void GetIniSection(IniSectionVector **key_vals, const wchar_t *section)
-{
-	return _GetIniSection(&ini_sections, key_vals, section);
-}
-
 const std::wstring& GetIniSectionNamespace(const wchar_t* section)
 {
-	auto it = ini_sections.find(section);
+	IniSection *entry = FindIniSection(section);
 
-	if (it != ini_sections.end() && !it->second.ini_namespace.empty())
-		return it->second.ini_namespace;
+	if (entry && !entry->ini_namespace.empty())
+		return entry->ini_namespace;
 
 	return G->gDefaultNamespace;
 }
@@ -972,11 +986,9 @@ int GetIniString(const wchar_t *section, const wchar_t *key, const wchar_t *def,
 	int rc;
 	bool found = false;
 
-	auto ini_section = ini_sections.find(section);
-
 	// Switch from try-catch to more explicit and efficient checks
-	if (ini_section != ini_sections.end()) {
-		auto& kv_map = ini_section->second.kv_map;
+	if (IniSection *ini_section = FindIniSection(section)) {
+		auto& kv_map = ini_section->kv_map;
 		auto kv_pair = kv_map.find(key);
 		if (kv_pair != kv_map.end()) {
 			const std::wstring& val = kv_pair->second;
@@ -1034,9 +1046,8 @@ bool GetIniString(const wchar_t *section, const wchar_t *key, const wchar_t *def
 	}
 
 	// Switch from try-catch to more explicit and efficient checks
-	auto ini_section = ini_sections.find(section);
-	if (ini_section != ini_sections.end()) {
-		auto& kv_map = ini_section->second.kv_map;
+	if (IniSection *ini_section = FindIniSection(section)) {
+		auto& kv_map = ini_section->kv_map;
 		auto kv_pair = kv_map.find(key);
 		if (kv_pair != kv_map.end()) {
 			wret = kv_pair->second;
@@ -1099,12 +1110,12 @@ static bool GetIniStringAndLog(const wchar_t *section, const wchar_t *key,
 
 const wstring* GetIniWstring(const wchar_t* section, const wchar_t* key)
 {
-	auto section_it = ini_sections.find(section);
-	if (section_it == ini_sections.end())
+	IniSection *entry = FindIniSection(section);
+	if (!entry)
 		return nullptr;
 
-	auto value_it = section_it->second.kv_map.find(key);
-	if (value_it == section_it->second.kv_map.end())
+	auto value_it = entry->kv_map.find(key);
+	if (value_it == entry->kv_map.end())
 		return nullptr;
 
 	return &value_it->second;
@@ -1715,15 +1726,16 @@ static void ParseIncludedIniFiles()
 		upper = prefix_upper_bound(ini_sections, wstring(L"Include"));
 		include_sections.clear();
 		include_sections.insert(lower, upper);
+		last_section_found = nullptr;
 		ini_sections.erase(lower, upper);
 
 		for (i = include_sections.begin(); i != include_sections.end(); i++) {
 			section_id = &i->first;
 			LogInfo("[%S]\n", section_id->c_str());
 
-			_get_namespaced_section_path(&include_sections, section_id->c_str(), &namespace_path);
+			get_namespaced_section_path(i->second, &namespace_path);
 
-			_GetIniSection(&include_sections, &section, section_id->c_str());
+			section = &i->second.kv_vec;
 
 			for (entry = section->begin(); entry < section->end(); entry++) {
 				key = &entry->first;
@@ -4740,7 +4752,7 @@ void LoadConfigFile()
 	wchar_t iniFile[MAX_PATH], logFilename[MAX_PATH];
 	wchar_t setting[MAX_PATH];
 
-	setlocale(LC_CTYPE, "en_US.UTF-8");
+	enter_config_locale();
 
 	if (!GetModuleFileName(migoto_handle, iniFile, MAX_PATH))
 		DoubleBeepExit();
@@ -5213,7 +5225,7 @@ void LoadConfigFile()
 	if (G->hide_cursor)
 		InstallMouseHooks(G->hide_cursor);
 
-	setlocale(LC_CTYPE, G->gDefaultLocale.c_str());
+	leave_config_locale();
 
 	emit_ini_warning_tone();
 }
@@ -5283,12 +5295,12 @@ bool SavePersistentSettings(bool force, bool incremental)
 	if (!force && (!G->user_config_dirty || !HasPersistentChanges())) return false;
 	if (incremental) return SaveIncrementalSettings();
 
-	setlocale(LC_CTYPE, "en_US.UTF-8");
+	enter_config_locale();
 	const std::wstring temporary = G->user_config + L".qaqr-tmp-" + std::to_wstring(GetCurrentProcessId());
 	FILE* file = NULL;
 	_wfopen_s(&file, temporary.c_str(), L"w");
 	if (!file) {
-		setlocale(LC_CTYPE, G->gDefaultLocale.c_str());
+		leave_config_locale();
 		return false;
 	}
 	fputs("; AUTOMATICALLY GENERATED FILE - DO NOT EDIT\n[Constants]\n", file);
@@ -5305,7 +5317,7 @@ bool SavePersistentSettings(bool force, bool incremental)
 	const bool closed = fclose(file) == 0;
 	const bool saved = written && closed && MoveFileExW(temporary.c_str(), G->user_config.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 	if (!saved) DeleteFileW(temporary.c_str());
-	setlocale(LC_CTYPE, G->gDefaultLocale.c_str());
+	leave_config_locale();
 	if (!saved) return false;
 	for (auto var : dirty_persistent_variables) var->persist_queued = false;
 	dirty_persistent_variables.clear();
@@ -5457,7 +5469,7 @@ void ReloadConfig(HackerDevice *device)
 
 		G->current_unknown_settings_hash = HashUnknownSettings();
 
-		setlocale(LC_CTYPE, "en_US.UTF-8");
+		enter_config_locale();
 
 		optimise_command_lists(device);
 
@@ -5495,7 +5507,7 @@ void ReloadConfig(HackerDevice *device)
 		HandleUnknownPersistentSettings();
 	}
 
-	setlocale(LC_CTYPE, G->gDefaultLocale.c_str());
+	leave_config_locale();
 
 	Mira::StageReload();
 
