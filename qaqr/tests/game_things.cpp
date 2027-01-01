@@ -1,6 +1,6 @@
 // Effects, the interface, voices, close-ups and the ground of the game layer on a made-up engine, with things of a fight among them that must stay.
 // with: Mira/unreal/Bridge.cpp Mira/unreal/Engine.cpp Mira/unreal/Memory.cpp Mira/ControlProtocol.cpp Mira/game/Look.cpp Mira/game/Held.cpp Mira/game/Find.cpp
-// with: Mira/game/Effects.cpp Mira/game/Hud.cpp
+// with: Mira/game/Effects.cpp Mira/game/Hud.cpp Mira/game/Voice.cpp
 
 #include "fake_scene.h"
 #include "../../DirectX11/Mira/game/Words.h"
@@ -253,6 +253,70 @@ void WorldInterface()
 	Check(e.Get<float>(map, 0x310) == 1, "stopped");
 }
 
+void Voices()
+{
+	FakeScene e;
+	Fight fight(e);
+	std::wstring culture = L"Chinese";
+	std::vector<std::string> asked;
+	bool deaf = false;
+	int lines = 0;
+	uint8_t *const ak = e.Class("AkGameplayStatics", nullptr, "/Script/AkAudio");
+	e.Function(ak, "GetCurrentAudioCulture", {{"", "StrProperty", 16, FakeParam::Return}}, [&](FakeCall &c) { c.Set("", e.String(culture)); });
+	e.Function(ak, "GetAvailableAudioCultures", {{"", "ArrayProperty", 16, FakeParam::Return}}, [&](FakeCall &c) {
+		auto *list = reinterpret_cast<UeFString *>(e.Blob(48));
+		list[0] = e.String(L"Chinese");
+		list[1] = e.String(L"English(US)");
+		list[2] = e.String(L"Japanese");
+		c.Set("", UeTArray<UeFString>{list, 3, 3});
+	});
+	e.Function(ak, "SetCurrentAudioCulture", {{"AudioCulture", "StrProperty", 16}, {"LatentInfo", "StructProperty", 0x18}, {"WorldContextObject", "ObjectProperty", 8}}, [&](FakeCall &c) {
+		asked.push_back(c.Text("AudioCulture"));
+		Check(c.Get<int32_t>("LatentInfo") == -1 && c.Get<uint8_t *>("WorldContextObject") == e.world, "nobody_is_told");
+		if (!deaf)
+			culture.assign(asked.back().begin(), asked.back().end());
+	});
+	uint8_t *const event = e.Class("AkAudioEvent", nullptr, "/Script/AkAudio");
+	e.Object("Play_Bgm_Town", event);
+	e.Object("Stop_Vo_All", event);
+	uint8_t *const line = e.Object("Play_Vo_Greeting", event);
+	e.Function(ak, "PostEvent", {{"AkEvent", "ObjectProperty", 8}, {"Actor", "ObjectProperty", 8}, {"CallbackMask", "IntProperty", 4}, {"", "IntProperty", 4, FakeParam::Return}}, [&](FakeCall &c) {
+		Check(c.Get<uint8_t *>("AkEvent") == line && c.Get<uint8_t *>("Actor") == e.pawn, "one_line_of_a_voice");
+		++lines;
+	});
+	auto voice = MakeVoice();
+	e.Run(*voice, 15000);
+	Check(asked.empty() && voice->IntervalMs() == 0, "nothing_without_settings");
+	const std::string status = e.Ask(*voice, {});
+	Check(Has(status, R"("function":"AkGameplayStatics.SetCurrentAudioCulture","current":"zh","culture":"Chinese")") && Has(status, R"_({"id":"en","culture":"English(US)"})_"), "what_there_is", status);
+	e.Apply(*voice, {{"language", "ja"}});
+	e.Run(*voice, 5000);
+	Check(culture == L"Japanese" && asked.size() == 1 && lines == 1 && voice->At("language").state == State::Held, "another_language");
+	e.Apply(*voice, {{"language", "ko"}});
+	e.Run(*voice, 3000);
+	Check(asked.size() == 1 && voice->At("language").state == std::string("missing_pack"), "a_language_that_is_not_there");
+	e.Apply(*voice, {{"language", "en"}, {"confirm", "off"}});
+	e.Run(*voice, 3000);
+	Check(culture == L"English(US)" && lines == 1, "without_a_word");
+	e.Apply(*voice, {});
+	e.Run(*voice, 1000);
+	Check(culture == L"Chinese" && voice->IntervalMs() == 0, "its_own_again");
+	e.Ask(*voice, {"test"});
+	Check(lines == 2, "a_try");
+	deaf = true;
+	asked.clear();
+	e.Apply(*voice, {{"language", "ja"}});
+	e.Run(*voice, 60000);
+	Check(asked.size() == 3 && voice->At("language").state == State::Contested, "it_does_not_ask_for_ever", std::to_string(asked.size()));
+
+	FakeScene silent;
+	auto nothing = MakeHud();
+	Check(silent.Ask(*nothing, {"widgets"}) == R"({"widgets":[],"next":null})", "a_screen_without_anything");
+	auto other = MakeVoice();
+	silent.Apply(*other, {{"language", "ja"}});
+	silent.Run(*other, 30000);
+	Check(other->At("language").state == State::Unsupported, "a_game_without_the_function");
+}
 
 
 
@@ -264,5 +328,6 @@ int main()
 	EffectsShown();
 	Interface();
 	WorldInterface();
+	Voices();
 	return Finish("game_things");
 }
