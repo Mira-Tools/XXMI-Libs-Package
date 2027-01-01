@@ -12,6 +12,7 @@
 #include <atomic>
 #include <compare>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -65,8 +66,9 @@ enum class Doubt : uint8_t {
 	Watching,     // not all of the mesh was seen yet
 	FewSegments,  // too little of it agrees
 	Ambiguous,    // two meshes fit, or two hashes claim the same one
-	Bones,        // the game binds another number of bones
-	BonesUnread,  // the vertices could not be read
+	Bones,         // the game binds another number of bones
+	BonesUnusable, // the same, but the numbers of scripts do not hold for any mesh of this game
+	BonesUnread,   // the vertices could not be read
 	Shapes,       // the shape keys were laid out anew
 	ShapesUnseen, // the game did not run the shape keys the script knows
 	Off,          // it would be done, but remap = 0
@@ -92,9 +94,11 @@ struct Record {
 	std::string game;
 	std::vector<Remap> remaps;
 	// Facts about the program above only: hashes that are in it as they are,
-	// ones that two meshes fit, and the shape keys that ran.
+	// ones that two meshes fit, the shape keys that ran, and whether the bones
+	// of a mesh in it are as many as scripts say.
 	std::set<uint32_t> live, ambiguous;
 	std::set<std::pair<uint32_t, ShapeBatch>> shapes;
+	std::map<uint32_t, bool> bones;
 	// Pairs that turned out to be two meshes.
 	std::set<std::pair<uint32_t, uint32_t>> distinct;
 
@@ -140,6 +144,14 @@ public:
 	virtual void remap(uint32_t from, uint32_t to, std::span<const uint32_t> scripts) = 0;
 	virtual void unmap(uint32_t from, uint32_t to) = 0;
 	virtual void log(const std::string &line) = 0;
+};
+
+// Comparing bones rests on how the tools that write scripts count them. Meshes
+// that scripts still match tell whether that is right.
+struct BoneCheck {
+	static constexpr uint32_t Most = 8, Enough = 3;
+	uint32_t agree = 0, compared = 0;
+	bool usable() const { return agree || compared < Enough; }
 };
 
 struct Draw {
@@ -190,8 +202,13 @@ public:
 	void shape(uint32_t hash, ShapeBatch batch);
 
 	void end_frame();
+	// There is something for end_frame() to do, also while the filter lets nothing pass.
+	bool pending() const { return busy.load(std::memory_order_relaxed); }
 
 	// ---- State ----
+
+	// Takes no lock.
+	BoneCheck bone_check() const { return {bones_agree, bones_compared}; }
 
 	struct State {
 		bool remapped = false;
@@ -221,6 +238,10 @@ private:
 	const Needs &needs(Old &old, uint32_t script);
 	void retire(Old &old);
 	void touch(const Mesh &mesh);
+	void question(Old &old);
+	void start_check();
+	void stop_check(bool again);
+	void count_checks();
 	void changed(bool urgent) { record_dirty = true; record_urgent |= urgent; }
 
 	Host &host;
@@ -234,14 +255,22 @@ private:
 	std::atomic<uint64_t> epoch{0}; // makes up for addresses that another buffer uses later
 	std::array<std::atomic<const void*>, 8> follow_list{};
 
+	std::atomic<uint32_t> bones_agree{0}, bones_compared{0};
+	std::atomic<bool> busy{false}; // there is something to decide at the end of the frame
+
 	std::mutex mutex;
-	bool busy = false; // there is something to decide at the end of the frame
 	uint32_t frame = 1;
 	std::vector<Old> olds;
 	std::unordered_map<uint32_t, uint32_t> old_index;
 	std::unordered_map<uint32_t, Mesh> meshes;
 	std::vector<uint32_t> following;       // meshes
 	std::set<uint32_t> dirty, arrived;     // indices of olds
+	// Olds in the game whose bones are to be compared. Draws of the first one pass while it is open.
+	std::deque<uint32_t> checks;
+	bool check_open = false;
+	std::vector<Segment> check_wanted;
+	uint32_t check_since = 0;
+	bool check_reading = false;
 	std::unordered_set<uint32_t> run_seen; // hashes, for the whole run
 	std::map<uint32_t, uint32_t> shape_hashes;                    // to look at, and how often
 	std::unordered_map<uint32_t, std::set<uint32_t>> shape_owners; // olds whose scripts have sections for them

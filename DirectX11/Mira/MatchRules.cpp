@@ -19,6 +19,8 @@ constexpr uint32_t Patience = 600;
 constexpr uint32_t Audit = 64;
 // Shape key dispatches to look at before giving up. Both batches of a mesh run in every frame of an animated face.
 constexpr uint32_t Samples = 16;
+// Frames to wait for a mesh whose bones are to be compared before it is another one's turn, and how many turns one gets.
+constexpr uint32_t CheckPatience = 300, CheckTurns = 10;
 
 std::string text(const char *format, auto... args)
 {
@@ -45,6 +47,7 @@ std::string_view doubt_name(Doubt doubt)
 		case Doubt::FewSegments: return "few_segments";
 		case Doubt::Ambiguous: return "ambiguous";
 		case Doubt::Bones: return "bones";
+		case Doubt::BonesUnusable: return "bones_unusable";
 		case Doubt::BonesUnread: return "bones_unread";
 		case Doubt::Shapes: return "shape_keys";
 		case Doubt::ShapesUnseen: return "shape_keys_unseen";
@@ -57,7 +60,7 @@ std::string_view doubt_name(Doubt doubt)
 
 struct Rules::Slot {
 	Segment segment;
-	std::atomic<uint32_t> waiting{0}; // hashes with this segment that were not seen yet
+	std::atomic<uint32_t> waiting{0}; // hashes with this segment that were not seen yet, or whose bones are to be compared
 	std::atomic<uint64_t> last{0};    // the buffer it was asked about last
 	uint32_t begin = 0, end = 0;      // into owners
 };
@@ -136,6 +139,7 @@ struct Rules::Old {
 	std::vector<uint32_t> meshes;  // that share a segment with it
 	std::map<uint32_t, Doubt> doubts; // per script
 	std::map<uint32_t, Needs> needs;
+	uint32_t turns = 0;            // it was waited for to compare its bones
 };
 
 // A mesh of the game that no section is for.
@@ -212,7 +216,9 @@ void Rules::load(std::span<const Section> sections, Settings settings, std::stri
 		record.live.clear();
 		record.ambiguous.clear();
 		record.shapes.clear();
+		record.bones.clear();
 	}
+	count_checks();
 	if (!options.watch)
 		return;
 
@@ -259,6 +265,11 @@ void Rules::load(std::span<const Section> sections, Settings settings, std::stri
 
 	if (!options.remap)
 		return;
+	for (Old &old : olds)
+		if (run_seen.contains(old.hash))
+			question(old);
+	if (!checks.empty())
+		start_check();
 	uint32_t restored = 0;
 	for (const Record::Remap &r : record.remaps) {
 		const auto i = old_index.find(r.from);
@@ -309,6 +320,9 @@ void Rules::unload()
 	arrived.clear();
 	shape_hashes.clear();
 	shape_owners.clear();
+	checks.clear();
+	check_open = false;
+	bones_agree = bones_compared = 0;
 }
 
 // ---------------------------------------------------------------- draws
@@ -377,11 +391,14 @@ bool Rules::draw(const Draw &d)
 	std::lock_guard lock(mutex);
 	if (!current || !d.hash || !d.segment.count)
 		return false;
+	if (check_open && d.hash == olds[checks.front()].hash)
+		return !check_reading;
 	auto i = meshes.find(d.hash);
 	if (i == meshes.end()) {
 		const Slot *slot = current->find(d.segment);
+		const auto missing = [&](uint32_t n) { return !olds[n].known; };
 		// A hash that scripts have sections for is theirs alone:
-		if (!slot || !slot->waiting || meshes.size() >= MaxMeshes || host.scripted(d.hash))
+		if (!slot || std::ranges::none_of(current->owners_of(*slot), missing) || meshes.size() >= MaxMeshes || host.scripted(d.hash))
 			return false;
 		i = meshes.try_emplace(d.hash).first;
 		i->second.hash = d.hash;
@@ -414,6 +431,11 @@ bool Rules::draw(const Draw &d)
 std::vector<Segment> Rules::wanted_bones(uint32_t hash)
 {
 	std::lock_guard lock(mutex);
+	if (check_open && hash == olds[checks.front()].hash) {
+		check_reading = true;
+		check_since = frame;
+		return check_wanted;
+	}
 	const auto i = meshes.find(hash);
 	if (i == meshes.end() || i->second.read != Mesh::Read::Wanted)
 		return {};
@@ -424,6 +446,20 @@ std::vector<Segment> Rules::wanted_bones(uint32_t hash)
 void Rules::bones(uint32_t hash, std::span<const uint32_t> counts)
 {
 	std::lock_guard lock(mutex);
+	if (check_open && check_reading && hash == olds[checks.front()].hash) {
+		if (!counts.empty() && counts.size() == check_wanted.size()) {
+			bool agree = true;
+			for (size_t n = 0; n < counts.size(); n++)
+				agree &= std::ranges::any_of(olds[checks.front()].needs, [&](const auto &need) {
+					return std::ranges::find(need.second.bones, std::pair(check_wanted[n], counts[n])) != need.second.bones.end();
+				});
+			record.bones[hash] = agree;
+			changed(false);
+			count_checks();
+		}
+		stop_check(false);
+		return;
+	}
 	const auto i = meshes.find(hash);
 	if (i == meshes.end() || i->second.read != Mesh::Read::Reading)
 		return;
@@ -501,6 +537,60 @@ void Rules::retire(Old &old)
 	// What it stood in the way of may be clear now:
 	for (uint32_t hash : old.meshes)
 		touch(meshes.at(hash));
+	question(old);
+}
+
+// Takes a mesh that is in the game to compare its bones, if its scripts say how many there are.
+void Rules::question(Old &old)
+{
+	const uint32_t index = uint32_t(&old - olds.data());
+	if (!options.remap || record.bones.size() >= BoneCheck::Most || record.bones.contains(old.hash)
+			|| checks.size() >= BoneCheck::Most * 2 || std::ranges::find(checks, index) != checks.end())
+		return;
+	if (std::ranges::none_of(old.scripts, [&](uint32_t script) { return !needs(old, script).bones.empty(); }))
+		return;
+	checks.push_back(index);
+}
+
+// Lets the draws of the first mesh pass, and no longer than it takes: the filter closes again with the last one.
+void Rules::start_check()
+{
+	const Old &old = olds[checks.front()];
+	check_open = true;
+	check_since = frame;
+	check_reading = false;
+	check_wanted.clear();
+	for (const auto &[script, need] : old.needs)
+		for (const auto &[segment, count] : need.bones)
+			if (std::ranges::binary_search(old.segments, segment))
+				add(check_wanted, segment);
+	for (const Segment &s : old.segments) {
+		Slot *slot = current->find(s);
+		slot->last = 0;
+		slot->waiting++;
+	}
+	filter.waiting++;
+}
+
+void Rules::stop_check(bool again)
+{
+	const uint32_t index = checks.front();
+	for (const Segment &s : olds[index].segments)
+		current->find(s)->waiting--;
+	filter.waiting--;
+	check_open = false;
+	checks.pop_front();
+	if (again)
+		checks.push_back(index);
+	if (record.bones.size() >= BoneCheck::Most)
+		checks.clear();
+	busy = true; // the next one starts with the next frame
+}
+
+void Rules::count_checks()
+{
+	bones_compared = uint32_t(record.bones.size());
+	bones_agree = uint32_t(std::ranges::count_if(record.bones, [](const auto &b) { return b.second; }));
 }
 
 void Rules::end_frame()
@@ -508,6 +598,10 @@ void Rules::end_frame()
 	std::lock_guard lock(mutex);
 	if (busy)
 		decide();
+	if (check_open && frame - check_since > (check_reading ? Patience : CheckPatience))
+		stop_check(!check_reading && ++olds[checks.front()].turns < CheckTurns);
+	if (!check_open && !checks.empty())
+		start_check();
 	++frame;
 	if (!(frame % (Audit * 2)))
 		epoch = uint64_t(frame / (Audit * 2) & 0xffff) << 48;
@@ -725,8 +819,9 @@ Rules::State Rules::state(uint32_t hash, uint32_t script)
 	const Old &old = olds[i->second];
 	if (std::ranges::find(old.adopted, script) != old.adopted.end())
 		return {true};
-	const auto doubt = old.doubts.find(script);
-	return {false, doubt == old.doubts.end() ? Doubt::None : doubt->second};
+	const auto found = old.doubts.find(script);
+	const Doubt doubt = found == old.doubts.end() ? Doubt::None : found->second;
+	return {false, doubt == Doubt::Bones && !bone_check().usable() ? Doubt::BonesUnusable : doubt};
 }
 
 uint32_t Rules::target(uint32_t hash)
@@ -821,6 +916,8 @@ std::string write_record(const Record &r)
 		line(text("ambiguous %08x", h));
 	for (const auto &[h, batch] : r.shapes)
 		line(text("shape %08x %u:%u", h, batch.checksum, batch.vertex_offset));
+	for (const auto &[h, agree] : r.bones)
+		line(text("bones %08x %u", h, unsigned(agree)));
 	for (const auto &[from, to] : r.distinct)
 		line(text("distinct %08x %08x", from, to));
 	return out + text("end %zu\n", lines);
@@ -872,6 +969,9 @@ std::optional<Record> read_record(std::string_view rest)
 			ShapeBatch batch;
 			ok = words.size() == 3 && hash(words[1], a) && numbers(words[2], batch.checksum, batch.vertex_offset);
 			r.shapes.insert({a, batch});
+		} else if (kind == "bones") {
+			ok = words.size() == 3 && hash(words[1], a) && number(words[2], b) && b < 2;
+			r.bones[a] = b;
 		} else if (kind == "distinct") {
 			ok = words.size() == 3 && hash(words[1], a) && hash(words[2], b);
 			r.distinct.insert({a, b});

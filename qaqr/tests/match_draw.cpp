@@ -88,6 +88,15 @@ static std::vector<uint16_t> indices()
 			out.push_back(uint16_t(s * 4 + (i < 6 ? "\0\1\2\2\1\3"[i] : 2)));
 	return out;
 }
+// A mod has a mesh of its own, with indices and bones of its own.
+static std::vector<uint32_t> own_indices()
+{
+	std::vector<uint32_t> out;
+	for (UINT s = 0; s < SEGMENTS; s++)
+		for (UINT i : {0, 1, 2, 2, 1, 3})
+			out.push_back(s * 4 + i);
+	return out;
+}
 static D3D11_BUFFER_DESC position_desc() { return {SEGMENTS * 4 * sizeof(Position), D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER}; }
 static D3D11_BUFFER_DESC shape_desc() { return {SEGMENTS * 4 * 24, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS}; }
 
@@ -196,7 +205,13 @@ endif
 	UINT first = 0;
 	for (UINT s = 0; s < SEGMENTS; s++) {
 		ini += "[TextureOverrideComponent" + std::to_string(s) + "]\nhash = " + hex(buffer_hash(position_desc(), old.data())) + "\nmatch_first_index = " + std::to_string(first)
-			+ "\nmatch_index_count = " + std::to_string(COUNTS[s]) + "\n$\\WWMIv1\\vg_offset = 0\n$\\WWMIv1\\vg_count = " + std::to_string(BONES[s] + (s == 2 ? script.wrong_bones : 0)) + "\nvb0 = ResourcePositions\n";
+			+ "\nmatch_index_count = " + std::to_string(COUNTS[s]) + "\n$\\WWMIv1\\vg_offset = 0\n$\\WWMIv1\\vg_count = " + std::to_string(BONES[s] + (s == 2 ? script.wrong_bones : 0)) + R"(
+ResourceBypassVB0 = ref vb0
+handling = skip
+ib = ResourceIndices
+vb0 = ResourcePositions
+vb4 = ResourceBlend
+drawindexed = 6, )" + std::to_string(s * 6) + ", 0\nvb0 = ref ResourceBypassVB0\n";
 		first += COUNTS[s];
 	}
 	if (script.checksum) {
@@ -204,7 +219,14 @@ endif
 		ini += "[Constants]\nglobal $checksum = " + std::to_string(script.checksum) + "\n[TextureOverrideShapeKeyLoaderCallback]\nhash = " + hex(buffer_hash(desc, nullptr))
 			+ "\nmatch_priority = 0\nrun = CommandListSetupShapeKeys\n[CommandListSetupShapeKeys]\n$\\WWMIv1\\shapekey_checksum = $checksum\n";
 	}
-	ini += "[ResourcePositions]\ntype = Buffer\nformat = R32G32B32_FLOAT\nstride = 12\ndata = R32_FLOAT";
+	// Blend indices beyond those of any part. Only the vertex buffer of the positions is put back, as WWMI does it:
+	ini += "[ResourceBypassVB0]\n[ResourceIndices]\ntype = Buffer\nformat = R32_UINT\ndata = R32_UINT";
+	for (uint32_t i : own_indices())
+		ini += " " + std::to_string(i);
+	ini += "\n[ResourceBlend]\ntype = Buffer\nformat = R32_UINT\nstride = 8\ndata = R8_UINT";
+	for (UINT v = 0; v < SEGMENTS * 4; v++)
+		ini += " 255 255 255 255 255 0 0 0";
+	ini += "\n[ResourcePositions]\ntype = Buffer\nformat = R32G32B32_FLOAT\nstride = 12\ndata = R32_FLOAT";
 	for (const Position &p : positions(MODDED))
 		ini += " " + std::to_string(p.x) + " " + std::to_string(p.y) + " " + std::to_string(p.paint);
 	write(folder / "Mods/Test/mod.ini", ini + "\n");
@@ -334,7 +356,7 @@ struct Game {
 			DispatchMessageW(&message);
 	}
 	// What each part is painted with, after a frame with this mesh.
-	std::vector<float> frame(ID3D11Buffer *mesh, bool move_face = true)
+	std::vector<float> frame(ID3D11Buffer *mesh, bool move_face = true, bool bind = true)
 	{
 		if (move_face) {
 			context->CSSetShader(loader.Get(), nullptr, 0);
@@ -350,16 +372,19 @@ struct Game {
 		context->RSSetViewports(1, &viewport);
 		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		context->IASetInputLayout(layout.Get());
-		context->IASetIndexBuffer(index.Get(), DXGI_FORMAT_R16_UINT, 0);
 		context->VSSetShader(vertex.Get(), nullptr, 0);
 		context->PSSetShader(pixel.Get(), nullptr, 0);
 		context->VSSetConstantBuffers(4, 1, bones.GetAddressOf());
 		context->OMSetRenderTargets(1, target_view.GetAddressOf(), nullptr);
-		UINT first = 0;
-		for (UINT s = 0; s < SEGMENTS; s++) {
-			const UINT stride = sizeof(Position), blend_stride = sizeof(Blend), zero = 0;
+		// Like Unreal, which does not bind again what it has bound for the part before:
+		const UINT stride = sizeof(Position), blend_stride = sizeof(Blend), zero = 0;
+		if (bind) {
+			context->IASetIndexBuffer(index.Get(), DXGI_FORMAT_R16_UINT, 0);
 			context->IASetVertexBuffers(0, 1, &mesh, &stride, &zero);
 			context->IASetVertexBuffers(4, 1, blend.GetAddressOf(), &blend_stride, &zero);
+		}
+		UINT first = 0;
+		for (UINT s = 0; s < SEGMENTS; s++) {
 			context->DrawIndexed(COUNTS[s], first, 0);
 			first += COUNTS[s];
 		}
@@ -472,6 +497,16 @@ static const Scene scenes[] = {
 		Game game(true, 1419);
 		CHECK(game.until(game.after.Get(), MODDED, 40) < 0);
 	}},
+	{"other_count", nullptr, [] {
+		install({1});
+		Game game(true);
+		game.create_before();
+		for (int i = 0; i < 20; i++)
+			CHECK(all(game.frame(game.before.Get()), MODDED));
+		reload_key = true;
+		game.present();
+		CHECK(times(log_text(), "Match: bone counts agree for 0 of 1 meshes the scripts know") == 1);
+	}},
 	{"off", nullptr, [] {
 		install({});
 		write(folder / "mira-match.ini", "remap = 0\n");
@@ -491,9 +526,23 @@ static const Scene scenes[] = {
 		install({});
 		Game game(true);
 		game.create_before();
+		// While nothing else is drawn, the game has no reason to bind its mesh again, and the mod's buffers stay. They are not read:
+		for (int i = 0; i < 20; i++)
+			CHECK(all(game.frame(game.before.Get(), true, !i), MODDED));
+		const auto reload = [&] {
+			reload_key = true;
+			game.present();
+			reload_key = false;
+			game.present();
+		};
+		reload();
+		CHECK(times(log_text(), "Match: 5 of 5 mesh sections matched, 0 by a new hash, 0 in doubt") == 1 && times(log_text(), "bone counts") == 0);
 		for (int i = 0; i < 20; i++)
 			CHECK(all(game.frame(game.before.Get()), MODDED) && all(game.frame(game.after.Get()), AFTER));
-		CHECK(times(log_text(), "Match: ") == 0);
+		CHECK(times(log_text(), "Match: ") == 1);
+		reload(); // the bones of the mesh were counted on the side
+		CHECK(times(log_text(), "Match: bone counts agree for 1 of 1 meshes the scripts know") == 1);
+		CHECK(times(read(folder / "mira-remap.txt"), "\nbones " + hex(buffer_hash(position_desc(), positions(BEFORE).data())) + " 1") == 1);
 	}},
 };
 

@@ -62,12 +62,14 @@ Scripts whose hashes are all known to be in the game cost nothing but a test of 
 WWMI draws a mod's own vertices with its own indices, so the vertices of the game do not matter as such. Three things do (`Core/WWMI`):
 
 * **The order of the bones.** `SkeletonMerger.hlsl` copies the first `$\WWMIv1\vg_count` matrices of the game's skeleton for a segment to `$\WWMIv1\vg_offset`. The game leaves out bones no vertex of the segment follows, so another number of bones means another order. The runtime reads the game's index and blend buffers once, counts the bones of each segment (highest index plus one), and compares that with the `vg_count` set in the script's section. A skeleton that has the same number of bones for every segment but in another order would go unnoticed.
+
+  This rests on `vg_count` being counted the same way by the tools that write scripts. Meshes that scripts still match tell whether it is: for up to eight of them per version of the game, one after the other, the runtime counts the bones once and compares them, too. If three or more were compared and not one agrees, the comparison says nothing about a new mesh either. Nothing is remapped on a guess then. Such sections stay as they are, with `bones_unusable` for a doubt instead of `bones`.
 * **The number of vertices**, where shape keys are concerned: the hash of the section for the game's shape key buffer (`cs-u0`) is one of its size. Unless such a section of the script matches, its shape keys would not run, and the offsets of the original vertices would be applied to those of the mod.
 * **The shape key layout.** `ShapeKeyOverrider.hlsl` only replaces offsets whose sum equals `$\WWMIv1\shapekey_checksum`, and the start of a batch where it equals `$\WWMIv1\shapekey_vertex_offset_original_batch…`. The runtime reads the same constants at a dispatch of the shader WWMI marks with `filter_index = 3381.3333`.
 
 A script that says nothing about one of them, such as one that only hides a part, is not held to it. Scripts under the same hash are judged one by one.
 
-`doubt` says what stands in the way: `few_segments`, `ambiguous`, `bones`, `bones_unread`, `shape_keys` (another layout), `shape_keys_unseen` (they never ran: a face that has not moved yet, or another number of vertices), `off` (`remap = 0`).
+`doubt` says what stands in the way: `few_segments`, `ambiguous`, `bones` (another number of them), `bones_unusable` (the same, but the counts of scripts hold for no mesh), `bones_unread`, `shape_keys` (another layout), `shape_keys_unseen` (they never ran: a face that has not moved yet, or another number of vertices), `off` (`remap = 0`).
 
 ## `mira-remap.txt`
 
@@ -82,9 +84,10 @@ Match: mesh 1a2b3c4d goes by 5e6f7a8b: 7 of 8 segments and 152340 of 160002 indi
 Match: mesh 1a2b3c4d does not go by 5e6f7a8b any longer: it is in the game itself
 Match: 3 meshes go by the hashes found in this version of the game before
 Match: 40 of 214 mesh sections matched, 8 by a new hash, 3 in doubt; 310 of 900 texture sections
+Match: bone counts agree for 8 of 8 meshes the scripts know
 ```
 
-The last line comes with each reload, and in a shorter form when the game ends.
+The line before the last comes with each reload, and in a shorter form when the game ends. The last one comes once the eighth mesh was compared, or the third without any that agrees, and otherwise with the next reload or the end of the game if there is news.
 
 ## Limits
 

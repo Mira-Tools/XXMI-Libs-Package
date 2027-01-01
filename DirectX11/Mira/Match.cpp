@@ -48,14 +48,14 @@ class Engine final : public Host {
 public:
 	std::vector<std::wstring> scripts;
 	std::unordered_map<std::wstring, uint32_t> script_ids;
+	std::unordered_map<std::wstring, uint32_t>::const_iterator last_script = script_ids.end();
 	bool idle = false; // no resource holds any sections while a config is loaded
 
 	bool scripted(uint32_t hash) override { return G->mTextureOverrideMap.contains(hash); }
 
 	Needs needs(uint32_t script, uint32_t hash) override
 	{
-		if (!indexed)
-			index();
+		index();
 		const auto known = facts.find(script);
 		const Facts &f = known != facts.end() ? known->second : facts.emplace(script, read(script)).first->second;
 		const auto bones = f.bones.find(hash);
@@ -88,10 +88,32 @@ public:
 		const auto i = remapped.find(hash);
 		return i == remapped.end() ? nullptr : &i->second;
 	}
+	// Where the sections of each script are. Made when the first script is in question, and only
+	// its own lines are looked at then: a large library has a million of them.
+	void index()
+	{
+		if (std::exchange(indexed, true))
+			return;
+		for (const wchar_t *kind : {L"TextureOverride", L"CommandList"})
+			for_each_ini_section(kind, [&](const std::wstring &section, const std::wstring &path, const std::wstring &ini_namespace, const IniSectionVector &lines) {
+				if (const uint32_t *script = script_id(path))
+					places[*script].push_back({&section, &ini_namespace, &lines});
+			});
+	}
+	// Null for one without [TextureOverride] sections.
+	const uint32_t *script_id(const std::wstring &path)
+	{
+		// Sections of a script follow each other:
+		if (last_script != script_ids.end() && last_script->first == path)
+			return &last_script->second;
+		last_script = script_ids.find(path);
+		return last_script == script_ids.end() ? nullptr : &last_script->second;
+	}
 	void clear()
 	{
 		scripts.clear();
 		script_ids.clear();
+		last_script = script_ids.end();
 		places.clear();
 		facts.clear();
 		remapped.clear();
@@ -137,17 +159,6 @@ private:
 		// Shaders get these as floats and make integers of them, too:
 		*out = number > 0 && number < 4294967040.0f ? uint32_t(number) : 0;
 		return true;
-	}
-
-	// Where the sections of each script are. Made when the first script is in question, and only
-	// its own lines are looked at then: a large library has a million of them.
-	void index()
-	{
-		indexed = true;
-		for (const wchar_t *kind : {L"TextureOverride", L"CommandList"})
-			for_each_ini_section(kind, [&](const std::wstring &section, const std::wstring &path, const std::wstring &ini_namespace, const IniSectionVector &lines) {
-				places[Script(path)].push_back({&section, &ini_namespace, &lines});
-			});
 	}
 
 	Facts read(uint32_t script)
@@ -215,6 +226,7 @@ Engine &engine = *new Engine;
 Rules &rules = *new Rules(engine, filter);
 MeshReader &reader = *new MeshReader;
 bool loaded, by_vertex_buffer;
+uint32_t told; // of how many meshes the log has the comparison of bones
 uint32_t frame;
 std::wstring folder; // of the runtime, with a backslash
 
@@ -367,6 +379,14 @@ std::string summary(const Totals &t, uint32_t remapped, uint32_t suspected)
 	return text;
 }
 
+// Once for the numbers at hand, when there will be no more of them for now.
+void tell_bones()
+{
+	const BoneCheck check = rules.bone_check();
+	if (std::exchange(told, check.compared) != check.compared)
+		LogInfo("Match: bone counts agree for %u of %u meshes the scripts know\n", check.agree, check.compared);
+}
+
 }
 
 void Unloading()
@@ -382,6 +402,7 @@ void Unloading()
 	const Totals t = totals();
 	if (t.meshes)
 		LogInfo("Match: %s\n", summary(t, remapped, suspected).c_str());
+	tell_bones();
 	for (const auto &[hash, list] : G->mTextureOverrideMap)
 		for (const TextureOverride &section : list)
 			if (section.tally.first)
@@ -398,14 +419,11 @@ void Unloading()
 
 uint32_t Script(const std::wstring &path)
 {
-	// Sections of a script follow each other:
-	static uint32_t last;
-	if (last < engine.scripts.size() && engine.scripts[last] == path)
-		return last;
-	const auto [i, added] = engine.script_ids.try_emplace(path, uint32_t(engine.scripts.size()));
-	if (added)
-		engine.scripts.push_back(path);
-	return last = i->second;
+	if (const uint32_t *known = engine.script_id(path))
+		return *known;
+	engine.last_script = engine.script_ids.try_emplace(path, uint32_t(engine.scripts.size())).first;
+	engine.scripts.push_back(path);
+	return engine.last_script->second;
 }
 
 void Loaded()
@@ -439,6 +457,10 @@ void Loaded()
 		if (settings.watch)
 			record = read_record(read_file(folder + L"mira-remap.txt", size_t(4) << 20)).value_or(Record());
 		rules.load(sections, settings, version, std::move(record));
+		told = rules.bone_check().compared;
+		// The first mesh to compare the bones of turns up during play, where this would take a moment:
+		if (settings.remap && told < BoneCheck::Most)
+			engine.index();
 	}
 	loaded = true;
 	engine.idle = false;
@@ -511,19 +533,33 @@ void Observe(const ResourceCopyTarget &target, CommandListState *state, ID3D11Re
 	DXGI_FORMAT format;
 	UINT offset;
 	state->mOrigContext1->IAGetIndexBuffer(&indices, &format, &offset);
-	if (indices) {
+	const bool own_indices = indices && hash_of(indices.Get());
+	if (own_indices) {
 		D3D11_BUFFER_DESC desc;
 		indices->GetDesc(&desc);
 		draw.indices = desc.ByteWidth > offset ? (desc.ByteWidth - offset) / (format == DXGI_FORMAT_R16_UINT ? 2 : 4) : 0;
 	}
-	if (rules.draw(draw) && !reader.bones(draw.hash, rules.wanted_bones(draw.hash), state->mOrigContext1,
-			blend_indices(layout.GetElements(), layout.GetElementCount()), int(call->FirstVertex)))
+	if (!rules.draw(draw))
+		return;
+
+	// The game does not bind a mesh again for each part of it, so a script may have left its own
+	// buffers there. Those have no hash. Another draw will do:
+	const std::vector<BlendIndices> blend = blend_indices(layout.GetElements(), layout.GetElementCount());
+	Microsoft::WRL::ComPtr<ID3D11Buffer> vertices;
+	UINT stride;
+	state->mOrigContext1->IAGetVertexBuffers(blend.front().slot, 1, &vertices, &stride, &offset);
+	if (!own_indices || !vertices || !hash_of(vertices.Get())) {
+		if (slot)
+			rules.ask(*slot, nullptr);
+		return;
+	}
+	if (!reader.bones(draw.hash, rules.wanted_bones(draw.hash), state->mOrigContext1, blend, int(call->FirstVertex)))
 		rules.bones(draw.hash, {});
 }
 
 void FrameEnd(HackerContext *context)
 {
-	if (!filter.watching())
+	if (!filter.watching() && !rules.pending())
 		return;
 	if (reader.busy())
 		reader.poll(context->GetPassThroughOrigContext1(),
@@ -534,6 +570,9 @@ void FrameEnd(HackerContext *context)
 	rules.end_frame();
 	LeaveCriticalSection(&G->mCriticalSection);
 	save(!filter.watching() || !(++frame % SaveInterval));
+	const BoneCheck check = rules.bone_check();
+	if (check.compared == BoneCheck::Most || (check.compared == BoneCheck::Enough && !check.agree))
+		tell_bones();
 }
 
 void Exit()
@@ -544,8 +583,11 @@ void Exit()
 	const Totals t = totals();
 	if (!t.meshes)
 		return;
-	char text[200];
-	const int size = sprintf_s(text, "Match: %u of %u mesh sections matched, %u of %u texture sections\r\n", t.mesh_hits, t.meshes, t.texture_hits, t.textures);
+	char text[300];
+	int size = sprintf_s(text, "Match: %u of %u mesh sections matched, %u of %u texture sections\r\n", t.mesh_hits, t.meshes, t.texture_hits, t.textures);
+	const BoneCheck check = rules.bone_check();
+	if (check.compared != told)
+		size += sprintf_s(text + size, sizeof(text) - size, "Match: bone counts agree for %u of %u meshes the scripts know\r\n", check.agree, check.compared);
 	DWORD written;
 	_fflush_nolock(LogFile);
 	WriteFile(HANDLE(_get_osfhandle(_fileno(LogFile))), text, size, &written, nullptr);

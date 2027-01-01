@@ -501,6 +501,86 @@ static void scenes()
 		CHECK(again.remaps.empty());
 	});
 
+	// Ten characters a script was made for, each with the parts and bones it still has:
+	const auto known = [](World &w, uint32_t wrong) {
+		for (uint32_t i = 0; i < 10; i++) {
+			const Mesh now = {0x100 + i, parts({12000 + 30 * i, 9000, 600}), {50 + i, 20, 3}};
+			Mesh made_from = now;
+			made_from.bones[1] += wrong;
+			w.script_of(i + 1, made_from);
+			w.put(now);
+		}
+	};
+	run("bone counts of known meshes", [&](World &w) {
+		known(w, 0);
+		w.load();
+		for (int f = 0; f < 12; f++) {
+			const unsigned reads = w.reads;
+			w.frame({0x100, 0x101, 0x102, 0x103, 0x104});
+			CHECK(w.reads <= reads + 1); // one at a time
+		}
+		CHECK(w.reads == 5 && w.rules.bone_check().agree == 5 && w.rules.bone_check().compared == 5 && w.filter.waiting == 5);
+		const Record r = w.record();
+		CHECK(r.bones.size() == 5 && read_record(write_record(r)) == r);
+		// The next run goes on with others, up to eight:
+		World next;
+		known(next, 0);
+		next.load({}, r);
+		next.frames(5, {0x100, 0x101, 0x102, 0x103, 0x104});
+		CHECK(!next.reads && next.filter.waiting == 5);
+		next.frames(20, {0x105, 0x106, 0x107, 0x108, 0x109});
+		CHECK(next.reads == 3 && next.rules.bone_check().compared == 8 && !next.filter.watching() && !next.filter.followed);
+		const unsigned slow = next.slow;
+		next.frames(200, {0x105, 0x106, 0x107, 0x108, 0x109});
+		CHECK(next.slow == slow);
+		const Record full = next.record();
+		// Never again for this version, and anew for another:
+		World same, later;
+		known(same, 0);
+		same.load({}, full);
+		same.frames(20, {0x100, 0x105, 0x108, 0x109});
+		CHECK(!same.reads && same.rules.bone_check().compared == 8);
+		known(later, 0);
+		later.load({}, full, "2.0");
+		later.frames(20, {0x100, 0x101});
+		CHECK(later.reads == 2 && later.rules.bone_check().compared == 2);
+		World off;
+		known(off, 0);
+		off.load({true, false});
+		off.frames(20, {0x100, 0x101});
+		CHECK(!off.reads);
+	});
+	run("bone counts that hold for no mesh", [&](World &w) {
+		known(w, 1);
+		w.script_of(20, {OLD, BODY, {104, 32, 57, 8, 201}});
+		w.load();
+		w.put({NEW, BODY, {104, 32, 58, 8, 201}});
+		w.frames(8, {NEW, 0x100, 0x101});
+		CHECK(w.rules.bone_check().compared == 2 && w.rules.bone_check().usable() && w.doubt(OLD, 20) == Doubt::Bones);
+		w.frames(8, {NEW, 0x102});
+		CHECK(w.rules.bone_check().compared == 3 && !w.rules.bone_check().agree && !w.rules.bone_check().usable());
+		CHECK(!w.target(OLD) && w.doubt(OLD, 20) == Doubt::BonesUnusable);
+	});
+	run("a known mesh that is loaded but not drawn", [&](World &w) {
+		known(w, 0);
+		w.load();
+		for (uint32_t i = 0; i < 10; i++)
+			w.rules.seen(0x100 + i);
+		w.frames(350, {});
+		CHECK(w.filter.waiting == 1);
+		w.frames(700, {0x103}); // gets its turn among the others
+		CHECK(w.rules.bone_check().compared == 1);
+		w.frames(300 * 10 * 10, {});
+		CHECK(!w.filter.watching() && w.rules.bone_check().compared == 1); // and then it was enough
+	});
+	run("known bones that cannot be read", [&](World &w) {
+		known(w, 0);
+		w.unreadable = true;
+		w.load();
+		w.frames(20, {0x100, 0x101});
+		CHECK(w.reads == 2 && !w.rules.bone_check().compared && w.filter.waiting == 8);
+	});
+
 	run("reload", [](World &w) {
 		w.script(1, OLD, BODY);
 		w.load();
@@ -527,6 +607,7 @@ static void files()
 	r.ambiguous = {3};
 	r.shapes = {{4, {1415, 0}}, {4, {1560, 50426}}};
 	r.distinct = {{5, 6}};
+	r.bones = {{7, true}, {8, false}};
 	const std::string good = write_record(r);
 	CHECK(read_record(good) == r);
 	CHECK(read_record(write_record({})) == std::nullopt || read_record(write_record({}))->remaps.empty());
