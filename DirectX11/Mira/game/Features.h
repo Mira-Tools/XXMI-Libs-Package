@@ -6,5 +6,6 @@ namespace Mira::Game {
 
 // The appearance features of the game layer (qaqr/docs/game.md).
 std::unique_ptr<Look> MakePicture(); // motion blur, bloom and the like
+std::unique_ptr<Look> MakeWeather(); // light, fog, rain
 
 }

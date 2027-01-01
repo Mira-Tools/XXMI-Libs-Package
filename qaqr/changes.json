@@ -36,7 +36,8 @@
     "Textures of Mods without mips can get smaller too when video memory runs short: a compute shader makes the levels their file does not have, and with mips = on in mira-video.ini it completes the mips of what the game samples (qaqr/docs/video-memory.md)",
     "With objects = on in mira-game.ini, features can work with the objects of Wuthering Waves itself: names, classes and functions are recognised in memory by their shape alone, checked against Unreal 4.26 before anything is changed, and game find and game class on the control pipe list what the game has (qaqr/docs/objects.md)",
     "With objects = on in mira-game.ini, features can work with the objects of Wuthering Waves itself: names, classes and functions are recognised in memory by their shape alone, checked against Unreal 4.26 before anything is changed, and game find and game class on the control pipe list what the game has (qaqr/docs/objects.md)",
-    "Motion blur, radial blur, vignette, colour fringes, lens flares, bloom, depth of field, film grain and fog of the game itself, each switched off or made weaker, by a picture setting of our own that leaves the game's alone (mira-game.ini, [picture]; off by default)"
+    "Motion blur, radial blur, vignette, colour fringes, lens flares, bloom, depth of field, film grain and fog of the game itself, each switched off or made weaker, by a picture setting of our own that leaves the game's alone (mira-game.ini, [picture]; off by default)",
+    "Another weather or time of day to look at: clear, dusk, night, overcast and mist, blended in over the game's own, with sun, sky, fog, colours, rain, snow and wet ground to set one by one; nothing but the look changes (mira-game.ini, [weather])"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [
