@@ -181,6 +181,7 @@ track_texture_updates = 1
 ini_params = 120
 recursive_include = 1
 [Logging]
+show_warnings = 0
 calls = 1
 unbuffered = 1
 )");

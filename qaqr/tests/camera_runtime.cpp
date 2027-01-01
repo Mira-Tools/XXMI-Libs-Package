@@ -325,7 +325,7 @@ int wmain(int count,wchar_t **args) {
 		return 1;
 	}
 	std::ofstream(root/"d3dx.ini",std::ios::binary)<<"[Loader]\ntarget = "<<fs::path(exe).filename().string()<<
-		"\n[Logging]\nlog_level = info\n[System]\ncheck_foreground_window = 0\nconfig_initialization_delay = 0\n"
+		"\n[Logging]\nlog_level = info\nshow_warnings = 0\n[System]\ncheck_foreground_window = 0\nconfig_initialization_delay = 0\n"
 		"[Hunting]\nhunting = 2\nreload_config = no_modifiers VK_F10\n";
 	std::ofstream(root/"mira-camera.ini",std::ios::binary)<<"[camera]\ntoggle=f7\nhold=f8\nfreeze_pose=p\nturn_with_game=off\n";
 	const HDESK desktop=CreateDesktopW(L"MiraCameraTest",nullptr,nullptr,0,GENERIC_ALL,nullptr);

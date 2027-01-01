@@ -43,6 +43,9 @@ try {
         # Every test is one file that passes when its program ends with 0. A line "// with: ..." near its top names the
         # sources of the runtime it is compiled with. Its program has its name, as the runtime only loads into the ones its settings name. It gets the path of the runtime just built. Tests do not depend on each other and run side by side.
         $taskQueue = [Collections.Generic.Queue[object]]::new()
+        # Without this line the runtime beeps for every load of a script with a mistake, and some tests have those on purpose:
+        $taskLoud = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp' -Recurse | Where-Object { $taskText = [IO.File]::ReadAllText($_.FullName); $taskText.Contains('"d3dx.ini"') -and !$taskText.Contains('show_warnings = 0') }
+        if ($taskLoud) { throw ('These tests would be heard, as their d3dx.ini lacks show_warnings = 0: ' + ($taskLoud.Name -join ', ')) }
         foreach ($taskFile in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp') {
             $taskFolder = Join-Path $taskWork ('tests/' + $taskFile.BaseName)
             New-Item -ItemType Directory -Path $taskFolder -Force | Out-Null

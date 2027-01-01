@@ -105,6 +105,7 @@ void write_scripts(const fs::path &root, const std::string &exe)
 	write(root / "d3dx.ini", "[Loader]\ntarget = " + exe + R"(
 [Logging]
 log_level = info
+show_warnings = 0
 [System]
 check_foreground_window = 0
 config_initialization_delay = 0
