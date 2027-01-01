@@ -1,6 +1,6 @@
 #pragma once
 #include "rig.h"
-#include "../motion/retarget.h"
+#include "../motion/contact.h"
 #include <memory>
 
 // Puts a motion on one character: takes the bone tables the game made for a frame and gives back the tables of the
@@ -27,6 +27,11 @@ public:
     // Y up and Z ahead. `weight` fades from the game's pose to the dance. `fresh` drops what is left of the last
     // frame, so a jump does not smear.
     void step(const motion::Pose &source,const motion::Transform &stage,float weight,Cloth cloth,bool legs,float seconds,bool fresh=false);
+    // The bones of the body as the motion library knows them, by its names, and how they stand since the last step: in
+    // metres with Y up and Z ahead, from the character's own place. What is turned there before the first table of the
+    // frame shows, and what hangs on the body comes along.
+    const std::vector<motion::GameBone> &bones() const {return bind;}
+    motion::Figure &figure();
     // Tells what the game made of a section this frame. All known sections first, then the tables.
     void see(size_t section,const float *rows);
     // False when a table shows a bone elsewhere than the ones already seen this frame: it is another character's.
@@ -48,7 +53,10 @@ private:
         float carry{1};         // how much of the push turns it, less below the knee
     };
     std::shared_ptr<const Rig> rig;
+    std::vector<motion::GameBone> bind;
     motion::Retarget map;
+    motion::Figure own;         // empty until somebody asks for it
+    bool posed{};               // in this frame
     std::vector<int> game;      // per rig bone, its index in the retargeting, -1 when that does not know it
     size_t body{};              // the bones up to here have targets of their own
     Quat basis{0,0,0,1};        // from component space to the axes of the motion library

@@ -138,6 +138,7 @@ void Director::finish(const char *why) {
     clock={};
     for (const auto &d:dancers) people.release(d.actor);
     dancers.clear();
+    grips.clear();
     people.watch(0);
     shown=floor={};
     ending=false;
@@ -175,13 +176,21 @@ int Director::free_number() const {
     while (std::any_of(dancers.begin(),dancers.end(),[&](const Dancer &d) {return d.number==n;})) ++n;
     return std::min(n,int(motion::maxCast));
 }
+Director::Dancer *Director::by_number(int number) {
+    for (auto &d:dancers) if (d.number==number) return &d;
+    return nullptr;
+}
 bool Director::take(uint32_t actor,size_t part,std::string &why) {
     if (!people.engage(actor,show->skeleton,why)) return false;
     Dancer d;
     d.actor=actor;
     d.part=part;
     d.number=free_number();
+    const auto &body=people.dancer(actor)->bones();
+    d.arms=motion::Arms(body);
+    d.twists=motion::Twists(body);
     dancers.push_back(std::move(d));
+    recount=true;
     return true;
 }
 // Fills the parts with who is on screen. Runs again when somebody leaves, so a performance goes on after the player
@@ -302,6 +311,7 @@ void Director::advance(double seconds) {
     std::erase_if(dancers,[&](const Dancer &d) {
         if (people.dancer(d.actor) && people.seen(d.actor,3)) return false;
         people.release(d.actor);
+        recount=true;
         return true;
     });
     if (show->dancers.empty()) {
@@ -340,6 +350,8 @@ void Director::advance(double seconds) {
     for (size_t i=0;i<poses.size();++i) show->dancers[i].solver->evaluate(at,poses[i]);
     arrange(step);
     for (auto &d:dancers) if (auto *who=people.dancer(d.actor)) who->step(poses[d.part],d.stage,smooth(weight),active.cloth,active.legs,step,jumped);
+    // Everybody stands before the first hand reaches for somebody.
+    hold();
     jumped=false;
 }
 
@@ -374,6 +386,70 @@ void Director::arrange(float seconds) {
         else d.now=to;
         d.settled=true;
         d.stage={d.own.position+rotate(d.own.rotation,d.now.position),math::normalize(d.own.rotation*d.now.rotation)};
+    }
+}
+
+// The contacts of the performance that these dancers can keep.
+void Director::take_contacts() {
+    recount=false;
+    grips.clear();
+    const auto &all=show->set.contacts;
+    std::string missing;
+    for (const auto &c:all) {
+        const auto *hand=by_number(c.dancer),*goal=c.other?by_number(c.other):hand;
+        std::string why;
+        Grip grip{&c};
+        if (!hand || !goal) why="nobody dances this part";
+        else if (!hand->arms.has(c.left)) why="no such hand";
+        else if (c.other && c.other!=c.dancer && show->dancers.size()<2) why="everybody dances alone";
+        else if (!c.stage) {
+            const auto wanted=motion::plain(c.bone);
+            const auto &body=people.dancer(goal->actor)->bones();
+            for (size_t i=0;i<body.size() && grip.bone<0;++i) if (motion::plain(body[i].name)==wanted) grip.bone=int(i);
+            if (grip.bone<0) why="no bone "+c.bone;
+        }
+        if (why.empty()) grips.push_back(grip);
+        else missing+=", "+c.name+" left out: "+why;
+    }
+    if (!all.empty()) log("Stage: "+std::to_string(grips.size())+" of "+std::to_string(all.size())+" contacts"+missing);
+}
+void Director::hold() {
+    if (recount) take_contacts();
+    if (grips.empty()) return;
+    struct Aim {Dancer *hand;bool left;motion::Goal goal;};
+    std::vector<Aim> aims;
+    for (const auto &g:grips) {
+        const auto &c=*g.contact;
+        auto *hand=by_number(c.dancer),*goal=c.other?by_number(c.other):hand;
+        const float much=c.strength(clock.time)*smooth(weight);
+        if (!hand || !goal || !(much>0)) continue;
+        // Two can only meet once it is known how they stand.
+        if (goal!=hand && ((hand->number>1 && !hand->formed) || (goal->number>1 && !goal->formed))) continue;
+        // In the space of the performance, which every dancer knows its own way to.
+        motion::Transform anchor{};
+        if (g.bone>=0) {
+            const auto &figure=people.dancer(goal->actor)->figure();
+            const auto back=inverse(goal->stage.rotation);
+            anchor.position=rotate(back,figure.position[size_t(g.bone)]-goal->stage.position);
+            anchor.rotation=math::normalize(back*figure.rotation[size_t(g.bone)]);
+        }
+        anchor.position=anchor.position+rotate(anchor.rotation,c.offset);
+        const auto &into=hand->stage;
+        aims.push_back({hand,c.left,{into.position+rotate(into.rotation,anchor.position),math::normalize(into.rotation*anchor.rotation*c.turn),much,c.turns}});
+    }
+    std::vector<motion::Goal> goals;
+    for (auto &d:dancers) {
+        if (std::none_of(aims.begin(),aims.end(),[&](const Aim &a) {return a.hand==&d;})) continue;
+        auto &figure=people.dancer(d.actor)->figure();
+        d.twists.note(figure);
+        for (const bool left:{true,false}) {
+            goals.clear();
+            for (const auto &a:aims) if (a.hand==&d && a.left==left) goals.push_back(a.goal);
+            if (!goals.empty()) d.arms.reach(figure,left,goals);
+        }
+        figure.settle();
+        d.twists.follow(figure);
+        figure.settle();
     }
 }
 

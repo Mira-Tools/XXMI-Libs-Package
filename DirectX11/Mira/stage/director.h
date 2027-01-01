@@ -5,6 +5,7 @@
 #include "soundtrack.h"
 #include "../motion/clock.h"
 #include "../motion/performance.h"
+#include "../motion/contact.h"
 #include "../motion/stage.h"
 #include <atomic>
 #include <chrono>
@@ -97,13 +98,17 @@ private:
     struct Dancer {
         uint32_t actor{};
         size_t part{};
-        int number{};               // from 1, as places count them
+        int number{};               // from 1, as places and contacts count them
         motion::Transform stage{};  // the performance in the character's own space
         // From the lead's space into its own, and where it would dance in the lead's if nobody moved it.
         motion::Transform own{};
         motion::Place base{},now{};
         bool formed{},settled{};
+        motion::Arms arms;
+        motion::Twists twists;
     };
+    // A contact of the performance and the bone it leads to.
+    struct Grip {const motion::Contact *contact{};int bone=-1;};
     std::filesystem::path folder;
     int (*keyOf)(std::string_view);
     std::function<void(const std::string &)> log;
@@ -136,6 +141,8 @@ private:
     Places spots{};
     uint32_t arranged{};
     int selected{};                             // whom the keys move
+    std::vector<Grip> grips;
+    bool recount{};                             // the dancers are others than the grips were made for
     uint32_t published{};
 
     // Shared under guard.
@@ -164,6 +171,9 @@ private:
     void finish(const char *why);
     void advance(double seconds);
     void arrange(float seconds);
+    void take_contacts();
+    void hold();
+    Dancer *by_number(int number);
     int free_number() const;
     double listen(double &seconds);
     void cue();

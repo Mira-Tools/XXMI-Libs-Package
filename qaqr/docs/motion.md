@@ -99,6 +99,49 @@ place2=-0.400,0.000,0.000,0.0
   who is far from there disappears at the edge of the screen sooner. Nothing tells this module where the ground is:
   on a slope use `place_up` and `place_down`.
 
+### Hands that touch
+
+A motion is made for other bodies, so two people who hold hands in the original can miss each other here. A contact
+leads one hand to a point while the rest of the body dances. Write one section for each into `set.ini`. The part after
+`contact` is a name for the log.
+
+```ini
+[contact palms]
+dancer=2
+hand=right
+to=1:Bip001_L_Hand
+offset=0.03,0,0
+from=12.5
+until=20
+fade_in=0.4
+fade_out=0.4
+
+[contact hip]
+hand=left
+to=Bip001_Pelvis
+offset=0.02,-0.12,0.08
+```
+
+| Key | Meaning |
+|---|---|
+| `dancer` | Whose hand, counted from 1, the default. |
+| `hand` | `left` or `right`. |
+| `to` | A bone of the same dancer, such as `Bip001_Pelvis`, or of another one, such as `1:Bip001_L_Hand`. `stage` is the point where the performance stands. |
+| `offset` | Metres to the right, up and forward as the bone stands in the reference pose, and turns with it, or on the stage. |
+| `turn` | Optional rotation of the hand in the same axes as `x,y,z,w`. Without it the hand keeps its bend against the forearm. |
+| `from`, `until` | Seconds of the motion. Without them the contact lasts all the time. |
+| `fade_in`, `fade_out` | Seconds to get there and back, 0.3 by default. They lie within `from` and `until`. |
+| `weight` | How far the hand goes, from 0 to 1. With 0.5 on both sides two hands meet in the middle. |
+
+- The bones are those the skeleton was found to have: `Bip001_Pelvis`, `_Spine`, `_Spine1`, `_Spine2`, `_Neck`, `_Head`
+  and for `L` and `R` `_Clavicle`, `_UpperArm`, `_Forearm`, `_Hand`, `_Finger0` to `_Finger42`, `_Thigh`, `_Calf`,
+  `_Foot`, `_Toe0`. Blanks, underscores and case do not matter.
+- The elbow bends in the plane that the motion gives it. The arm is never stretched: out of reach it points at the goal.
+- All bodies are posed before the first hand moves, so hands can reach for each other. Contacts of one hand that overlap
+  share it by weight.
+- A contact with a wrong setting is left out and named when the performance starts, as is one whose bone or dancer is
+  missing. `2 of 3 contacts` counts those that work.
+
 ## Limits
 
 - Only what hangs from the character's own mesh follows. Weapons and other separate objects stay with the game's pose.

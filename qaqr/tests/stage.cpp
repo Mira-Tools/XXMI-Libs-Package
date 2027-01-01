@@ -390,6 +390,42 @@ int main() {
     director.stop();
     game.run(30);
 
+    // Hands that touch: one the dancer's own hip, one the hand of a partner.
+    std::filesystem::create_directories(folder/"MMD"/"4 Touch");
+    for (const char *name:{"a.vmd","b.vmd"}) std::filesystem::copy_file(folder/"MMD"/"2 Duet"/name,folder/"MMD"/"4 Touch"/name);
+    std::ofstream(folder/"MMD"/"4 Touch"/"set.ini")<<"[set]\nmotion=a.vmd\nmotion2=b.vmd\nloop=on\n[contact hip]\nhand=left\nto=Bip001_Pelvis\noffset=-0.1,0.1,0.1\nuntil=2\n"
+        "[contact palms]\ndancer=2\nhand=right\nto=1:Bip001_L_Hand\nfrom=3.5\n[contact wing]\nhand=left\nto=Bip001_Wing\n";
+    director.reload();
+    CHECK(game.until([&] {return director.library(generation).size()==4;},200));
+    const size_t said=lines.size();
+    begin("4 Touch");
+    CHECK(std::any_of(lines.begin()+ptrdiff_t(said),lines.end(),[](const auto &l) {return l.find("2 of 3 contacts, contact wing left out")!=l.npos;}));
+    CHECK(game.dancing(a) && game.dancing(copy));
+    // The dancers by number, known by how far apart they stand from the place of the performance.
+    const Actor &one=director.status().dancers==2 && math::distance(director.view().origin,a.at)<1?a:copy,&two=&one==&a?copy:a;
+    const auto rest=[&](const char *name) {return tall.joints[size_t(tall.find(name))].at;};
+    const float arm=math::distance(rest("R_UpperArm"),rest("R_Forearm"))+math::distance(rest("R_Forearm"),rest("R_Hand"));
+    float off=0,touch=0;
+    int within=0;
+    director.seek(1);
+    for (int i=0;i<90;++i) {
+        game.run(1);
+        if (i>5 && i<35) off=std::max(off,std::abs(math::distance(at(one,"L_Hand"),at(one,"Pelvis"))-std::sqrt(3.f)*10));
+    }
+    director.seek(3.8);
+    for (int i=0;i<240;++i) {
+        game.run(1);
+        // The partner's arm is as long as it is.
+        if (i<5 || math::distance(at(one,"L_Hand"),at(two,"R_UpperArm"))>arm*.97f) continue;
+        ++within;
+        touch=std::max(touch,math::distance(at(one,"L_Hand"),at(two,"R_Hand")));
+    }
+    // The joints of a skeleton that was worked out are not where the modeller had them, to a centimetre or two.
+    std::cout<<"a hand misses the hip by "<<off<<" cm and, in reach for "<<within<<" of 235 frames, the partner's hand by "<<touch<<" cm at most\n";
+    CHECK(off<2.5f && within>10 && touch<2.5f);
+    director.stop();
+    game.run(30);
+
     CHECK(ask("off").empty());
     CHECK(!director.on());
 

@@ -48,7 +48,7 @@ Prepared prepare(const Rig &rig) {
 }
 }
 
-Dancer::Dancer(std::shared_ptr<const Rig> r,const motion::Skeleton &source):rig(std::move(r)),map(source,prepare(*rig).bones),game(prepare(*rig).index),
+Dancer::Dancer(std::shared_ptr<const Rig> r,const motion::Skeleton &source):rig(std::move(r)),bind(prepare(*rig).bones),map(source,bind),game(prepare(*rig).index),
     basis(basis_of(*rig)) {
     const size_t n=rig->bones.size();
     live.resize(n);back.resize(n);made.resize(n);madeBefore.resize(n);carry.resize(n);carryBefore.resize(n);
@@ -105,13 +105,28 @@ void Dancer::step(const motion::Pose &source,const motion::Transform &stage,floa
     std::swap(made,madeBefore);
     std::swap(carry,carryBefore);
     moving=solved && !fresh;
-    solved=false;
+    solved=posed=false;
     ++frame;
     map.solve(source,stage);
     mix=std::clamp(weight,0.f,1.f);
     cloth=mode;
     pushing=push && skirts;
     elapsed=seconds;
+}
+motion::Figure &Dancer::figure() {
+    if (posed) return own;
+    if (own.empty()) own=motion::Figure(bind);
+    posed=true;
+    const auto &at=map.positions();
+    const auto &turn=map.rotations();
+    for (size_t i=0;i<bind.size();++i) {
+        const int p=bind[i].parent;
+        if (p<0) {own.local[i]={at[i],turn[i]};continue;}
+        const auto back=inverse(turn[size_t(p)]);
+        own.local[i]={rotate(back,at[i]-at[size_t(p)]),math::normalize(back*turn[i])};
+    }
+    own.settle();
+    return own;
 }
 void Dancer::see(size_t section,const float *rows) {
     const auto &s=rig->sections[section];
@@ -138,12 +153,14 @@ bool Dancer::agrees(size_t section,const float *rows) const {
 void Dancer::solve() {
     solved=true;
     const auto &bones=rig->bones;
+    const std::span<const Vec3> at=posed?std::span<const Vec3>(own.position):map.positions();
+    const std::span<const Quat> turn=posed?std::span<const Quat>(own.rotation):map.rotations();
     for (size_t i=0;i<bones.size();++i) {
         const int g=game[i];
         if (g<0) continue;
         auto &t=targets[i];
-        t.turn=to_game(map.rotations()[size_t(g)]);
-        t.at=to_game(map.positions()[size_t(g)]);
+        t.turn=to_game(turn[size_t(g)]);
+        t.at=to_game(at[size_t(g)]);
         if (mix<1) {
             const auto own=rotation(live[i]);
             t.turn=math::slerp(own,t.turn,mix);
