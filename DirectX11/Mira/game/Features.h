@@ -10,5 +10,6 @@ std::unique_ptr<Look> MakeWeather(); // light, fog, rain
 std::unique_ptr<Look> MakeEffects(); // how many of them are shown
 std::unique_ptr<Look> MakeHud();     // the interface in pieces
 std::unique_ptr<Look> MakeVoice();   // the language of the voices
+std::unique_ptr<Unreal::Feature> MakeGround(); // Ground.h
 
 }

@@ -40,7 +40,8 @@
     "Another weather or time of day to look at: clear, dusk, night, overcast and mist, blended in over the game's own, with sun, sky, fog, colours, rain, snow and wet ground to set one by one; nothing but the look changes (mira-game.ini, [weather])",
     "Fewer or none of the effects on the player's character and in the scenery, while everything that could tell of an attack, an area or an enemy stays (mira-game.ini, [effects])",
     "The interface hidden or faded piece by piece: map, quests, chat, team, hints, damage numbers or any single control, with menus always shown (mira-game.ini, [hud])",
-    "Another language for the voices at once, without the settings of the game and without a restart, out of those that are installed (mira-game.ini, [voice])"
+    "Another language for the voices at once, without the settings of the game and without a restart, out of those that are installed (mira-game.ini, [voice])",
+    "Other parts of the runtime can ask how high the ground is below a point, for feet that stand on it"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

@@ -1,8 +1,9 @@
 // Effects, the interface, voices, close-ups and the ground of the game layer on a made-up engine, with things of a fight among them that must stay.
 // with: Mira/unreal/Bridge.cpp Mira/unreal/Engine.cpp Mira/unreal/Memory.cpp Mira/ControlProtocol.cpp Mira/game/Look.cpp Mira/game/Held.cpp Mira/game/Find.cpp
-// with: Mira/game/Effects.cpp Mira/game/Hud.cpp Mira/game/Voice.cpp
+// with: Mira/game/Effects.cpp Mira/game/Hud.cpp Mira/game/Voice.cpp Mira/game/Ground.cpp
 
 #include "fake_scene.h"
+#include "../../DirectX11/Mira/game/Ground.h"
 #include "../../DirectX11/Mira/game/Words.h"
 
 using namespace unreal_test;
@@ -319,6 +320,50 @@ void Voices()
 }
 
 
+void Feet()
+{
+	FakeScene e;
+	Fight fight(e);
+	uint8_t *const hit = e.Struct("HitResult", 0x88, 4, "/Script/Engine");
+	int traces = 0;
+	float floor = 12;
+	e.Function(e.GetBridge().ClassOf(e.DefaultOf(e.Class("Unused"))), "Nothing", {}, nullptr);
+	for (int i = 0; i < 50; ++i) e.GetBridge().Search(Deadline(100000)), e.GetBridge().FindClass("KismetSystemLibrary");
+	auto *const system = static_cast<uint8_t *>(e.GetBridge().FindClass("KismetSystemLibrary"));
+	e.Function(system, "LineTraceSingle", {{"WorldContextObject", "ObjectProperty", 8}, {"Start", "StructProperty", 12, FakeParam::In, e.vector}, {"End", "StructProperty", 12, FakeParam::In, e.vector},
+			{"TraceChannel", "ByteProperty", 1}, {"bTraceComplex", "BoolProperty", 1}, {"ActorsToIgnore", "ArrayProperty", 16}, {"DrawDebugType", "ByteProperty", 1}, {"OutHit", "StructProperty", 0x88, FakeParam::Out, hit},
+			{"bIgnoreSelf", "BoolProperty", 1}, {"", "BoolProperty", 1, FakeParam::Return}}, [&](FakeCall &c) {
+		++traces;
+		const auto from = c.Get<Float3>("Start"), to = c.Get<Float3>("End");
+		Check(c.Get<uint8_t *>("WorldContextObject") == e.pawn && c.Get<bool>("bIgnoreSelf"), "not_the_character_itself");
+		std::array<uint8_t, 0x88> out{};
+		const bool there = from.z >= floor && to.z <= floor;
+		FakeEngine::Put(out.data(), 0x1c, Float3{from.x, from.y, floor});
+		FakeEngine::Put(out.data(), 0x34, from.x > 50 ? Float3{1, 0, 0} : Float3{0, .1f, .99f});
+		c.Set("OutHit", out);
+		c.Set("", there);
+	});
+	e.Function(e.statics, "BreakHitResult", {{"Hit", "StructProperty", 0x88, FakeParam::In, hit}, {"bInitialOverlap", "BoolProperty", 1, FakeParam::Out}, {"ImpactPoint", "StructProperty", 12, FakeParam::Out, e.vector},
+			{"ImpactNormal", "StructProperty", 12, FakeParam::Out, e.vector}}, [](FakeCall &c) {
+		const auto in = c.Get<std::array<uint8_t, 0x88>>("Hit");
+		c.Set("ImpactPoint", FakeEngine::Get<Float3>(in.data(), 0x1c));
+		c.Set("ImpactNormal", FakeEngine::Get<Float3>(in.data(), 0x34));
+	});
+	auto ground = MakeGround();
+	e.Run(*ground, 1500);
+	Check(GroundWorks() && !traces && ground->IntervalMs() == 0, "it_waits_for_questions");
+	const GroundPoint points[] = {{0, 0, 20}, {10, 5, 500}, {100, 0, 20}, {1, 2, 15}, {3, 4, 25}};
+	AskGround(points);
+	Check(ground->IntervalMs() == 1, "every_frame_now");
+	e.Run(*ground, 100);
+	const auto a = ReadGround(0), b = ReadGround(1), c = ReadGround(2), d = ReadGround(4);
+	Check(a.hit && a.height == 12 && Near(a.normal.z, .99) && !b.hit && b.time && !c.hit && d.hit && d.asked.x == 3, "the_ground");
+	Check(!ReadGround(5).time && !ReadGround(99).hit, "no_such_point");
+	const std::string answer = e.Ask(*ground, {"test"});
+	Check(Has(answer, R"("works":true)"), "a_try", answer);
+	ground->Stop(e.Engine(), true);
+	Check(!GroundWorks(), "stopped");
+}
 
 }
 
@@ -329,5 +374,6 @@ int main()
 	Interface();
 	WorldInterface();
 	Voices();
+	Feet();
 	return Finish("game_things");
 }
