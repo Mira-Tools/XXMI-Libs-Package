@@ -23,6 +23,7 @@ struct AudioOrder {
 	double from{};          // frames
 	float gain{1}, speed{1};
 	bool loop{};
+	bool paused{};          // keeps its place, as it does at speed 0
 	int64_t until{INT64_MAX}; // milliseconds; the voice fades out unless this is renewed
 };
 
@@ -55,10 +56,11 @@ private:
 		std::atomic<uint32_t> start{};
 		std::atomic<double> from{};
 		std::atomic<float> gain{}, speed{};
-		std::atomic<bool> loop{};
+		std::atomic<bool> loop{}, paused{};
 		std::atomic<int64_t> until{};
 		// What the audio thread reads now: first the current source, then the one fading out.
 		std::array<std::atomic<AudioSource *>, 2> held{};
+		std::atomic<uint32_t> moves{}; // odd while a source changes its place among those
 		std::atomic<uint32_t> heard{};
 		std::atomic<bool> live{};
 		std::atomic<double> at{};
@@ -81,6 +83,6 @@ private:
 	std::array<float, block * 2> scratch{};
 
 	bool Take(Slot &slot, Voice &voice, AudioOrder &order);
-	static bool Render(Head &head, float target, float *out, uint32_t frames);
+	static bool Render(Head &head, float target, bool held, float *out, uint32_t frames);
 };
 }

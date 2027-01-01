@@ -8,15 +8,15 @@
 #include <cwctype>
 
 namespace Mira {
-bool media_in_use = false;
-
 namespace {
 std::vector<ScriptMedia *> all_media;
 uint32_t failures_seen = 0;
+bool settings_read = false;
 
 // mira-media.ini, next to d3dx.ini. Everything has a default, so the file need not exist.
 void ReadSettings()
 {
+	settings_read = true;
 	wchar_t folder[MAX_PATH], text[32];
 	if (!GetModuleFileNameW(migoto_handle, folder, MAX_PATH))
 		return;
@@ -43,7 +43,7 @@ float Gain(float value) { return std::clamp(value, 0.f, 4.f); }
 
 class SoundCommand final : public CommandListCommand {
 public:
-	enum class Verb { Play, Stop, Gain, Loop, Speed, Seek, Follow, Position };
+	enum class Verb { Play, Stop, Pause, Gain, Loop, Speed, Seek, Follow, Position };
 	Verb verb;
 	ResourceCopyTarget target;
 	CommandListVariable *result = nullptr;
@@ -76,6 +76,7 @@ public:
 			sound->Follow(value(0, 0) + own.offset, Mira::Gain(value(1, own.gain)), value(2, own.loop) != 0, value(3, own.speed));
 			break;
 		case Verb::Stop: sound->Stop(); break;
+		case Verb::Pause: sound->Pause(value(0, 1) != 0); break;
 		case Verb::Gain: sound->Gain(Mira::Gain(value(0, 1))); break;
 		case Verb::Loop: sound->Loop(value(0, 0) != 0); break;
 		case Verb::Speed: sound->Speed(value(0, 1)); break;
@@ -110,7 +111,7 @@ void ParseMediaResource(const wchar_t *section, CustomResource *resource)
 		LogOverlayW(LOG_WARNING, L"A sound needs a filename\n - [%ls]\n", section);
 		return;
 	}
-	if (!media_in_use || all_media.empty())
+	if (all_media.empty())
 		ReadSettings();
 	auto media = std::make_shared<ScriptMedia>(resource->name);
 	SoundOptions sound;
@@ -130,7 +131,8 @@ CommandListCommand *ParseSoundCommand(const wchar_t *section, const wchar_t *key
 {
 	using Verb = SoundCommand::Verb;
 	static const struct { const wchar_t *key; Verb verb; size_t least, most; } commands[] = {
-		{L"sound_play", Verb::Play, 0, 4}, {L"sound_stop", Verb::Stop, 0, 0}, {L"sound_gain", Verb::Gain, 1, 1},
+		{L"sound_play", Verb::Play, 0, 4}, {L"sound_stop", Verb::Stop, 0, 0},
+		{L"sound_pause", Verb::Pause, 0, 1}, {L"sound_gain", Verb::Gain, 1, 1},
 		{L"sound_loop", Verb::Loop, 1, 1}, {L"sound_speed", Verb::Speed, 1, 1}, {L"sound_seek", Verb::Seek, 1, 1},
 		{L"sound_follow", Verb::Follow, 1, 4}, {L"sound_position", Verb::Position, 0, 0}};
 	const auto found = std::find_if(std::begin(commands), std::end(commands), [&](const auto &c) { return !wcscmp(c.key, key); });
@@ -172,6 +174,8 @@ CommandListCommand *ParseSoundCommand(const wchar_t *section, const wchar_t *key
 
 void MediaFrame()
 {
+	if (!settings_read)
+		ReadSettings();
 	AudioFrame(G->fix_enabled);
 	if (const uint32_t failures = AudioFailures(); failures != failures_seen) {
 		failures_seen = failures;
@@ -184,7 +188,7 @@ void MediaFrame()
 		LogInfo("Mira audio: no output, %s\n", error.c_str());
 	if (all_media.empty()) {
 		const auto left = CountAudio();
-		media_in_use = left.files || left.streams || left.retired;
+		media_in_use = left.sounds || left.files || left.streams || left.retired;
 	}
 }
 

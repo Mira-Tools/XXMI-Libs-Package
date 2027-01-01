@@ -26,6 +26,7 @@ void AudioMixer::Send(uint32_t voice, const AudioOrder &order)
 	slot.gain.store(order.gain);
 	slot.speed.store(std::clamp(order.speed, 0.f, max_speed));
 	slot.loop.store(order.loop);
+	slot.paused.store(order.paused || order.speed <= 0);
 	slot.until.store(order.until);
 	slot.sequence.store(sequence + 2);
 }
@@ -42,11 +43,15 @@ AudioMixer::Report AudioMixer::Heard(uint32_t voice) const
 
 bool AudioMixer::Holds(const AudioSource *source) const
 {
-	// In this order: a source moves from the first place to the second, never back.
-	for (const Slot &slot : slots)
+	for (const Slot &slot : slots) {
+		const uint32_t moves = slot.moves.load();
 		for (const auto &held : slot.held)
 			if (held.load() == source)
 				return true;
+		// One that moved while this looked may have been missed in both places. Asking again later will tell.
+		if (moves & 1 || slot.moves.load() != moves)
+			return true;
+	}
 	return false;
 }
 
@@ -70,35 +75,40 @@ bool AudioMixer::Take(Slot &slot, Voice &voice, AudioOrder &order)
 	order.gain = slot.gain.load();
 	order.speed = slot.speed.load();
 	order.loop = slot.loop.load();
+	order.paused = slot.paused.load();
 	order.until = slot.until.load();
 	if (order.start == voice.start || !order.source)
 		return slot.sequence.load() == sequence;
 
 	// The old source stays claimed in one of the two places throughout.
 	voice.fading = {};
+	slot.moves.fetch_add(1);
 	slot.held[1].store(voice.now.source);
 	slot.held[0].store(order.source);
 	if (slot.sequence.load() != sequence) {
 		// Withdrawn in the meantime, so the claim came too late to count.
 		slot.held[0].store(voice.now.source);
 		slot.held[1].store(nullptr);
+		slot.moves.fetch_add(1);
 		return false;
 	}
+	slot.moves.fetch_add(1);
 	voice.fading = voice.now;
 	voice.start = order.start;
 	// A sound that starts at its beginning keeps its attack.
-	voice.now = {order.source, order.from, order.from > 0 ? 0 : order.gain, order.speed, order.loop};
+	voice.now = {order.source, order.from, order.from > 0 || order.paused ? 0 : order.gain, order.speed > 0 ? order.speed : 1, order.loop};
 	return true;
 }
 
 // Adds up to frames of one head to out. False once it has nothing left to play.
-bool AudioMixer::Render(Head &head, float target, float *out, uint32_t frames)
+bool AudioMixer::Render(Head &head, float target, bool held, float *out, uint32_t frames)
 {
-	float window[(block * uint32_t(max_speed) + 4) * 2];
-	if (head.speed <= 0) {
-		head.gain = target;
-		return true;
+	if (held) {
+		if (head.gain <= 0)
+			return true;
+		target = 0;
 	}
+	float window[(block * uint32_t(max_speed) + 4) * 2];
 	uint32_t done = 0;
 	if (head.speed == 1) {
 		head.at = std::floor(head.at);
@@ -158,14 +168,16 @@ bool AudioMixer::Mix(float *out, uint32_t frames, int64_t now)
 			if (voice.now.source) {
 				Head &head = voice.now;
 				float target = head.gain;
-				bool ending = false;
+				bool ending = false, held = false;
 				if (read) {
 					ending = !order.source || now > order.until;
 					target = ending ? 0 : order.gain;
-					head.speed = order.speed;
+					held = order.paused;
+					if (order.speed > 0)
+						head.speed = order.speed;
 					head.loop = order.loop;
 				}
-				if (!Render(head, target, mixed, count) || (ending && head.gain <= 0)) {
+				if (!Render(head, target, held, mixed, count) || (ending && head.gain <= 0)) {
 					head.source = nullptr;
 					slot.held[0].store(nullptr);
 				}
@@ -173,7 +185,7 @@ bool AudioMixer::Mix(float *out, uint32_t frames, int64_t now)
 			}
 			if (voice.fading.source) {
 				Head &head = voice.fading;
-				if (!Render(head, 0, mixed, count) || head.gain <= 0) {
+				if (!Render(head, 0, false, mixed, count) || head.gain <= 0) {
 					head.source = nullptr;
 					slot.held[1].store(nullptr);
 				}

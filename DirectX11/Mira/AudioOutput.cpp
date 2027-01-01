@@ -88,6 +88,13 @@ void AudioOutput::Say(const std::string &text)
 	error = text;
 }
 
+void AudioOutput::Stamp()
+{
+	LARGE_INTEGER now;
+	QueryPerformanceCounter(&now);
+	mixed.store(now.QuadPart);
+}
+
 // Leaves `running` false when it says so, under the lock Wake() asks with.
 bool AudioOutput::Finished(ULONGLONG quiet_since)
 {
@@ -117,6 +124,7 @@ bool AudioOutput::Play(Endpoint &endpoint, ULONGLONG &quiet_since)
 				return false;
 			const ULONGLONG now = GetTickCount64();
 			const bool sounding = mixer.Mix(reinterpret_cast<float *>(data), room, int64_t(now));
+			Stamp();
 			if (FAILED(endpoint.output->ReleaseBuffer(room, sounding ? 0 : AUDCLNT_BUFFERFLAGS_SILENT)))
 				return false;
 			latency.store(double(endpoint.capacity) / AudioMixer::rate + double(endpoint.delay) / 1e7, std::memory_order_relaxed);
@@ -146,6 +154,7 @@ bool AudioOutput::Pretend(DWORD for_ms, ULONGLONG &quiet_since)
 		while (frames < (now - begin) * AudioMixer::rate / 1000) {
 			if (mixer.Mix(unheard, AudioMixer::block, int64_t(now)))
 				quiet_since = now;
+			Stamp();
 			frames += AudioMixer::block;
 			blocks.fetch_add(1, std::memory_order_relaxed);
 		}

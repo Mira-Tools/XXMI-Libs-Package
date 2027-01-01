@@ -2,6 +2,7 @@
 // What scripts see of sounds: resource sections with type = Audio, the sound_ commands, and
 // the sound keys of sections that play something over time. The syntax is in qaqr/docs/media.md.
 #include "../CommandList.h"
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -19,8 +20,7 @@ public:
 	std::shared_ptr<ScriptMedia> Clone(const std::wstring &name) const;
 };
 
-// False until a section asks for media, so that a frame without any costs one test.
-extern bool media_in_use;
+extern std::atomic<bool> media_in_use; // see Audio.h
 void MediaFrame(); // once per presented frame while media_in_use
 
 // Called with the keys every type of resource shares already read.

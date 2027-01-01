@@ -7,15 +7,18 @@
 #include <cwctype>
 #include <deque>
 #include <mutex>
+#include <tuple>
 #include <unordered_map>
 
 namespace Mira {
+std::atomic<bool> media_in_use{};
+
 namespace {
 constexpr int64_t lease = 250;        // milliseconds a followed sound outlives the last Follow()
 constexpr double tolerance = .08;     // seconds a followed sound may be off
 constexpr size_t idle_bytes = 32u << 20; // samples kept for sounds that are not playing
 
-int64_t Now() { return int64_t(GetTickCount64()); }
+int64_t Ticks() { return int64_t(GetTickCount64()); }
 
 // A file, known by path and time of change, and its samples while they are needed.
 struct SoundFile {
@@ -39,7 +42,7 @@ struct Sound::State {
 	std::shared_ptr<AudioSource> source; // what order plays
 	std::shared_ptr<AudioStream> stream; // the same, for long sounds
 	int64_t begun{};
-	bool reported{};
+	bool reported{}, paused{}, finished{};
 	struct { bool any{}, loop{}; double from{}; float gain{}, speed{1}; int64_t until{}; } waiting; // for the samples
 	double followed = NAN;               // the time last asked for
 };
@@ -60,7 +63,7 @@ struct AudioBank {
 	uint32_t starts{};
 	std::atomic<uint32_t> failures{};
 	int64_t swept{};
-	bool heard{true};
+	bool audible_before{true};
 	bool reading{}; // the decoding thread exists
 	bool hurry{};   // and has something new to look at
 
@@ -148,13 +151,13 @@ void AudioBank::Decode()
 			file->error = std::move(error);
 			failures += !file->error.empty();
 			file->state = !file->error.empty() ? SoundFile::State::Failed : file->clip ? SoundFile::State::Ready : SoundFile::State::Long;
-			file->last_used = Now();
+			file->last_used = Ticks();
 			for (Sound *sound : sounds) {
 				Sound::State &s = *sound->state;
 				if (s.file != file || !s.waiting.any)
 					continue;
 				s.waiting.any = false;
-				if (s.waiting.until > Now())
+				if (s.waiting.until > Ticks())
 					Begin(*sound, s.waiting.from, s.waiting.gain, s.waiting.loop, s.waiting.speed, s.waiting.until);
 			}
 		}
@@ -196,8 +199,10 @@ void AudioBank::Begin(Sound &sound, double from, float gain, bool loop, float sp
 	const double seconds = s.file->seconds;
 	from = std::max(from, 0.);
 	if (seconds > 0 && from >= seconds) {
-		if (!loop)
+		if (!loop) {
+			s.finished = true;
 			return Halt(sound);
+		}
 		from = std::fmod(from, seconds);
 	}
 	if (s.voice < 0) {
@@ -207,9 +212,8 @@ void AudioBank::Begin(Sound &sound, double from, float gain, bool loop, float sp
 				chosen = v;
 		if (chosen < 0) {
 			// Something that ends by itself is missed less than a loop.
-			const auto older = [](const Sound *a, const Sound *b) {
-				return std::pair(a->state->order.loop, a->state->begun) < std::pair(b->state->order.loop, b->state->begun);
-			};
+			const auto age = [](const Sound *a) { return std::tuple(!!a->state->stream, a->state->order.loop, a->state->begun); };
+			const auto older = [&](const Sound *a, const Sound *b) { return age(a) < age(b); };
 			chosen = int(std::min_element(owners.begin(), owners.end(), older) - owners.begin());
 		}
 		if (owners[chosen])
@@ -235,8 +239,10 @@ void AudioBank::Begin(Sound &sound, double from, float gain, bool loop, float sp
 	s.order.start = s.start = ++starts ? starts : ++starts;
 	s.order.gain = gain;
 	s.order.speed = speed;
+	s.order.paused = s.paused;
 	s.order.until = until;
-	s.begun = s.file->last_used = Now();
+	s.finished = false;
+	s.begun = s.file->last_used = Ticks();
 	Send(sound);
 	output.Wake();
 }
@@ -279,10 +285,26 @@ double AudioBank::Heard(const Sound &sound) const
 		return std::max(s.waiting.from, 0.);
 	if (!Playing(sound))
 		return -1;
-	const auto heard = mixer.Heard(uint32_t(s.voice));
-	const double latency = output.latency, seconds = s.file->seconds;
-	const bool unheard = heard.start != s.start || double(Now() - s.begun) < latency * 1000;
-	double at = unheard ? s.order.from / AudioMixer::rate : heard.at / AudioMixer::rate - latency * s.order.speed;
+	// The mixer tells its place once for every block; the clock has gone on since.
+	AudioMixer::Report heard;
+	int64_t stamp;
+	int tries = 0;
+	do {
+		stamp = output.mixed;
+		heard = mixer.Heard(uint32_t(s.voice));
+	} while (stamp != output.mixed && ++tries < 4);
+	LARGE_INTEGER now, second;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&second);
+	const bool held = s.order.paused || s.order.speed <= 0;
+	const double since = held ? 0 : std::clamp(double(now.QuadPart - stamp) / double(second.QuadPart), 0., .05);
+	const double latency = output.latency, seconds = s.file->seconds, from = s.order.from / AudioMixer::rate;
+	double at = from;
+	if (heard.start == s.start)
+		at = heard.at / AudioMixer::rate + (since - (held ? 0 : latency)) * s.order.speed;
+	// What was played before it is not part of it.
+	if (double(Ticks() - s.begun) < latency * 1000 + 20)
+		at = std::max(at, from);
 	if (s.stream)
 		at = std::max(at, 0.) + s.stream->origin;
 	if (seconds > 0 && (s.stream ? s.stream->loop.load() : s.order.loop)) {
@@ -295,15 +317,18 @@ double AudioBank::Heard(const Sound &sound) const
 
 void AudioBank::Frame(bool audible)
 {
-	const int64_t now = Now();
+	const int64_t now = Ticks();
 	bool playing = false;
 	for (Sound *owner : owners) {
 		if (!owner)
 			continue;
-		if (Playing(*owner))
-			playing = true, owner->state->file->last_used = now;
-		else
+		if (Playing(*owner)) {
+			playing = true;
+			owner->state->file->last_used = now;
+		} else {
+			owner->state->finished = true;
 			Halt(*owner);
+		}
 	}
 	if (playing && audible && !settings.in_background) {
 		DWORD process = 0;
@@ -359,6 +384,7 @@ Sound::Sound(SoundOptions options) : defaults(std::move(options)), state(std::ma
 	}
 	state->file = file;
 	bank.sounds.push_back(this);
+	media_in_use = true;
 }
 
 Sound::~Sound()
@@ -374,6 +400,7 @@ void Sound::Play(float gain, bool loop, double offset, float speed)
 	AudioBank &bank = AudioBank::Get();
 	std::lock_guard lock(bank.guard);
 	state->followed = NAN;
+	state->paused = state->finished = false;
 	bank.Ask(*this, offset, gain, loop, speed, INT64_MAX);
 }
 
@@ -381,7 +408,18 @@ void Sound::Stop()
 {
 	AudioBank &bank = AudioBank::Get();
 	std::lock_guard lock(bank.guard);
+	state->finished = false;
 	bank.Halt(*this);
+}
+
+void Sound::Pause(bool value)
+{
+	AudioBank &bank = AudioBank::Get();
+	std::lock_guard lock(bank.guard);
+	if (std::exchange(state->paused, value) == value || state->voice < 0)
+		return;
+	state->order.paused = value;
+	bank.Send(*this);
 }
 
 void Sound::Gain(float value)
@@ -438,7 +476,8 @@ void Sound::Follow(double seconds, float gain, bool loop, float speed)
 	if (seconds == s.followed)
 		return;
 	s.followed = seconds;
-	const int64_t until = Now() + lease;
+	s.paused = s.order.paused = false;
+	const int64_t until = Ticks() + lease;
 	const double length = s.file->seconds;
 	if (!loop && (seconds < 0 || (length > 0 && seconds >= length)))
 		return bank.Halt(*this);
@@ -458,7 +497,7 @@ void Sound::Follow(double seconds, float gain, bool loop, float speed)
 		off -= length * std::round(off / length);
 	// A voice the mixer has not picked up yet cannot be judged.
 	const auto heard = bank.mixer.Heard(uint32_t(s.voice));
-	const bool settled = heard.start == s.start && Now() - s.begun > lease;
+	const bool settled = heard.start == s.start && Ticks() - s.begun > lease;
 	if (std::abs(off) > (settled ? tolerance : tolerance + latency + .3))
 		return bank.Begin(*this, seconds + latency, gain, loop, speed, until);
 	s.order.gain = gain;
@@ -476,6 +515,26 @@ double Sound::Position() const
 	AudioBank &bank = AudioBank::Get();
 	std::lock_guard lock(bank.guard);
 	return bank.Heard(*this);
+}
+
+SoundNow Sound::Now() const
+{
+	AudioBank &bank = AudioBank::Get();
+	std::lock_guard lock(bank.guard);
+	const State &s = *state;
+	SoundNow now;
+	now.length = s.file->seconds;
+	now.error = bank.settings.enabled ? s.file->error : "sounds are turned off in mira-media.ini";
+	now.finished = s.finished;
+	if (s.voice < 0)
+		return now;
+	const auto heard = bank.mixer.Heard(uint32_t(s.voice));
+	if (heard.start != s.start)
+		return now;
+	now.finished = !heard.live;
+	now.running = heard.live && heard.at > s.order.from;
+	now.position = now.running ? bank.Heard(*this) : now.finished ? now.length : 0;
+	return now;
 }
 
 std::string Sound::Error()
@@ -497,10 +556,10 @@ void SetAudio(const AudioSettings &settings)
 void AudioFrame(bool audible)
 {
 	AudioBank &bank = AudioBank::Get();
-	const int64_t now = Now();
-	if (audible == bank.heard && now - bank.swept < 50)
+	const int64_t now = Ticks();
+	if (audible == bank.audible_before && now - bank.swept < 50)
 		return;
-	bank.heard = audible;
+	bank.audible_before = audible;
 	bank.swept = now;
 	std::lock_guard lock(bank.guard);
 	bank.Frame(audible);
@@ -528,6 +587,7 @@ AudioCounts CountAudio()
 		}
 	for (const Sound *owner : bank.owners)
 		counts.voices += owner && bank.Playing(*owner);
+	counts.sounds = uint32_t(bank.sounds.size());
 	counts.streams = uint32_t(bank.streams.size());
 	counts.retired = uint32_t(bank.retired.size());
 	counts.output_thread = bank.output.thread;

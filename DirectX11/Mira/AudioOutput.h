@@ -19,6 +19,7 @@ public:
 	// Without a device the voices run against the clock and nobody hears them.
 	std::atomic<bool> use_device{true};
 	std::atomic<double> latency{}; // seconds until what is mixed now is heard
+	std::atomic<int64_t> mixed{};  // performance counter at the end of the last Mix()
 	std::atomic<DWORD> thread{};   // 0 while there is none
 	std::atomic<uint32_t> opened{}, blocks{}; // devices opened, buffers filled
 	static constexpr DWORD linger = 2000; // milliseconds of silence before the device and the thread go
@@ -34,6 +35,7 @@ private:
 	struct Endpoint;
 	struct Watcher;
 	void Run();
+	void Stamp();
 	bool Finished(ULONGLONG quiet_since);
 	bool Play(Endpoint &endpoint, ULONGLONG &quiet_since);
 	bool Pretend(DWORD for_ms, ULONGLONG &quiet_since);
