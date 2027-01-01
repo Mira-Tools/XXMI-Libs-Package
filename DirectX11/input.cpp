@@ -129,6 +129,31 @@ VKInputButton::VKInputButton(const wchar_t *keyName) :
 		throw keyParseError;
 }
 
+// Every key binding asks for a key or two of its own, and most of them for the
+// same five modifiers as well, so a set up with many mods asks for the same few
+// keys over a thousand times a frame. Each time is a call into the system, so
+// the first answer of a frame stands for all of them, which also means that all
+// the bindings see the same state. DispatchInputEvents() starts a new frame:
+static struct {
+	unsigned frame = 1;
+	struct {
+		unsigned frame = 0;
+		bool down = false;
+	} keys[256];
+
+	bool Down(int vkey)
+	{
+		if (vkey >= ARRAYSIZE(keys))
+			return GetAsyncKeyState(vkey) < 0;
+
+		if (keys[vkey].frame != frame) {
+			keys[vkey].down = GetAsyncKeyState(vkey) < 0;
+			keys[vkey].frame = frame;
+		}
+		return keys[vkey].down;
+	}
+} key_states;
+
 // The check for < 0 is a little odd.  The reason to use this form is because
 // the call can also set the low bit in different situations that can theoretically
 // result in non-zero, but top bit not set. This form ensures we only test the
@@ -136,7 +161,7 @@ VKInputButton::VKInputButton(const wchar_t *keyName) :
 
 bool VKInputButton::CheckState()
 {
-	return ((GetAsyncKeyState(vkey) < 0) ^ invert);
+	return key_states.Down(vkey) ^ invert;
 }
 
 
@@ -593,6 +618,10 @@ bool DispatchInputEvents(HackerDevice *device)
 	}
 
 	last_time = now;
+
+	// 0 is what a key never asked for has:
+	if (!++key_states.frame)
+		key_states.frame = 1;
 
 	for (i = actions.begin(); i != actions.end(); i++) {
 		action = *i;
