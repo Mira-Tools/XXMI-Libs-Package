@@ -23,6 +23,9 @@
     <ClCompile Include="Mira\TextureMemory.cpp">
       <Filter>Utilities</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\TextureMips.cpp">
+      <Filter>Utilities</Filter>
+    </ClCompile>
     <ClCompile Include="lock.cpp">
       <Filter>Utilities</Filter>
     </ClCompile>
@@ -336,6 +339,9 @@
       <Filter>Input</Filter>
     </ClInclude>
     <ClInclude Include="Mira\TextureMemory.h">
+      <Filter>Utilities</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\TextureMips.h">
       <Filter>Utilities</Filter>
     </ClInclude>
     <ClInclude Include="lock.h">
