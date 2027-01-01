@@ -1,5 +1,6 @@
 #include "Scripts.h"
 
+#include "Commands.h"
 #include "Control.h"
 #include "Host.h"
 #include "Options.h"
@@ -818,6 +819,7 @@ void FrameBegin(HackerDevice *device)
 		if (s.options.control_pipe) {
 			for (const char *name : {"animation", "binds", "menu_only", "mods_key", "set"})
 				Control::add_feature(name);
+			Control::RegisterCommands();
 			s.service.start(engine, host.version);
 		} else {
 			s.service.stop();

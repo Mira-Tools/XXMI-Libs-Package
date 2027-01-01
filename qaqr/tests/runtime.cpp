@@ -407,6 +407,8 @@ int operate(const fs::path &root)
 	down[0] = VK_F18;
 	wait_frames(3);
 	CHECK(t.value(keys + "held") == 1);
+	// Another module's command, without its settings file:
+	CHECK(has(t.ask("camera"), "\"enabled\":false,\"ready\":false") && refused(t.ask("camera on"), "unsupported") && refused(t.ask("camera path"), "malformed") && refused(t.ask("camera fov x"), "malformed"));
 	CHECK(has(t.ask("mods hide"), "\"hidden\":true,\"changed\":true"));
 	wait_frames(3);
 	CHECK(t.value(keys + "held") == 0); // let go although the key is still down

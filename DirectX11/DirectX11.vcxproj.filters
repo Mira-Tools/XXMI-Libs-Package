@@ -95,6 +95,9 @@
     <ClCompile Include="Mira\Animation.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\Commands.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
     <ClCompile Include="Mira\Control.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
@@ -351,6 +354,9 @@
       <Filter>INI Runtime</Filter>
     </ClInclude>
     <ClInclude Include="Mira\Animation.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Commands.h">
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\Control.h">

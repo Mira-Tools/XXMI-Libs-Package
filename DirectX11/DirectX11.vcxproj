@@ -154,6 +154,7 @@
     <ClCompile Include="lock.cpp" />
     <ClCompile Include="Overlay.cpp" />
     <ClCompile Include="Mira\Animation.cpp" />
+    <ClCompile Include="Mira\Commands.cpp" />
     <ClCompile Include="Mira\Control.cpp" />
     <ClCompile Include="Mira\ControlPipe.cpp" />
     <ClCompile Include="Mira\ControlProtocol.cpp" />
@@ -258,6 +259,7 @@
     <ClInclude Include="Overlay.h" />
     <ClInclude Include="CommandList.h" />
     <ClInclude Include="Mira\Animation.h" />
+    <ClInclude Include="Mira\Commands.h" />
     <ClInclude Include="Mira\Control.h" />
     <ClInclude Include="Mira\ControlPipe.h" />
     <ClInclude Include="Mira\ControlProtocol.h" />

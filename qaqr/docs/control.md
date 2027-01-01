@@ -50,7 +50,7 @@ Every reply has `protocol` (always `1`), `id`, `ok` and, when `ok` is `false`, `
 | `button <generation> <menu> <control> [secondary]` | Uses a button of an on-screen menu. |
 | `slider <generation> <menu> <control> <value>` | Sets a slider of an on-screen menu. |
 
-Other parts of the runtime can add commands of their own. `features` in the reply to `status` names what this build and configuration offers.
+Other parts of the runtime add [commands of their own](#commands-of-other-modules). `features` in the reply to `status` names what this build and configuration offers.
 
 ### status
 
@@ -148,6 +148,28 @@ The ids are `framework:mods_key`, `framework:reload`, `framework:capture` for `a
 ### button and slider
 
 They act as a click would, without the menu being open. Without on-screen menus every index is outside the range, so both return `range`.
+
+## Commands of other modules
+
+### camera
+
+For the [free camera](camera.md), with the feature `camera`. It needs `mira-camera.ini`, in which no key has to be set.
+
+| Request | Effect |
+|---|---|
+| `camera` | Reports the camera. |
+| `camera on`, `off`, `hold`, `resume`, `reset` | Switches the free camera, leaves it in place while the character is played, or takes it back to the game's. |
+| `camera path add`, `play`, `clear`, `save`, `load` | What the keys of the camera path do. |
+| `camera shot` | Starts the shot of the settings, or slows it down to a stop. |
+| `camera fov <degrees> [<offset>]` | Sets the vertical field of view, with `off` the game's own, and degrees added to it, until the next reload. |
+
+`unsupported` means that there is no settings file or that it has `enabled=off`, `unavailable` that the game's camera is not understood yet, and `inactive` that the free camera is off or rests. Everything takes effect with the next frame.
+
+```json
+{"protocol":1,"id":"c1","ok":true,"enabled":true,"ready":true,"on":true,"held":false,"playing":false,"away":3.2,"turned":12.5,"fov":42,"beyond":false,"keyframes":0,"cost":11.4}
+```
+
+`away` and `turned` are metres and degrees from the game's camera, `fov` is in vertical degrees and `beyond` says that the view looks where the game draws nothing. While `ready` is false, `missing` names what has not been seen so far. `cost` is the time for one View in microseconds.
 
 ## Errors
 
