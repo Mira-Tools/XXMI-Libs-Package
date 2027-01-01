@@ -94,7 +94,7 @@ class ExpressionSteps : public CommandListEvaluatable {
 
 		static CommandListOperand* ConstantOrVariable(CommandListEvaluatable *node)
 		{
-			auto operand = dynamic_cast<CommandListOperand*>(node);
+			auto operand = known_cast<CommandListOperand*>(node);
 
 			if (operand && (operand->type == ParamOverrideType::VALUE || operand->type == ParamOverrideType::VARIABLE))
 				return operand;
@@ -180,9 +180,9 @@ class ExpressionSteps : public CommandListEvaluatable {
 
 		void Write(CommandListEvaluatable *node)
 		{
-			if (auto operand = dynamic_cast<CommandListOperand*>(node))
+			if (auto operand = known_cast<CommandListOperand*>(node))
 				WriteOperand(operand);
-			else if (auto op = dynamic_cast<CommandListOperator*>(node))
+			else if (auto op = known_cast<CommandListOperator*>(node))
 				op->lhs ? WriteBinary(op) : WriteUnary(op);
 			else
 				WriteNode(node);
@@ -266,10 +266,10 @@ public:
 
 void CommandListExpression::compile()
 {
-	if (!evaluatable || variable || dynamic_cast<ExpressionSteps*>(evaluatable.get()))
+	if (!evaluatable || variable || known_cast<ExpressionSteps*>(evaluatable.get()))
 		return;
 
-	auto operand = dynamic_cast<CommandListOperand*>(evaluatable.get());
+	auto operand = known_cast<CommandListOperand*>(evaluatable.get());
 	if (operand && operand->type == ParamOverrideType::VARIABLE) {
 		variable = operand->var_ftarget;
 		evaluatable = nullptr;

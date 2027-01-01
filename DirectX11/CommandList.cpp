@@ -28,6 +28,7 @@
 #include "Mira/EngineHooks.h"
 #include "Mira/MediaScript.h"
 #include "Mira/ShaderCompiles.h"
+#include "Mira/KnownCast.h"
 
 #include <D3DCompiler.h>
 
@@ -5614,7 +5615,7 @@ static void group_parenthesis(CommandListSyntaxTree* tree)
 	CommandListOperatorToken* rbracket, * lbracket;
 
 	for (i = tree->tokens.begin(); i != tree->tokens.end(); ++i) {
-		rbracket = dynamic_cast<CommandListOperatorToken*>(i->get());
+		rbracket = known_cast<CommandListOperatorToken*>(i->get());
 
 		if (!rbracket || rbracket->token != L")")
 			continue;
@@ -5625,7 +5626,7 @@ static void group_parenthesis(CommandListSyntaxTree* tree)
 		while (l != tree->tokens.begin()) {
 			--l;
 
-			lbracket = dynamic_cast<CommandListOperatorToken*>(l->get());
+			lbracket = known_cast<CommandListOperatorToken*>(l->get());
 
 			if (lbracket && lbracket->token == L"(") {
 				auto inner = std::make_shared<CommandListSyntaxTree>(lbracket->token_pos);
@@ -5649,7 +5650,7 @@ static void group_parenthesis(CommandListSyntaxTree* tree)
 	}
 
 	for (i = tree->tokens.begin(); i != tree->tokens.end(); ++i) {
-		lbracket = dynamic_cast<CommandListOperatorToken*>(i->get());
+		lbracket = known_cast<CommandListOperatorToken*>(i->get());
 
 		if (lbracket && lbracket->token == L"(")
 			throw CommandListSyntaxError(L"Unmatched (", lbracket->token_pos);
@@ -5853,7 +5854,7 @@ static CommandListSyntaxTree::Tokens::iterator transform_operators_token(
 	std::shared_ptr<CommandListOperandBase> rhs;
 	int f;
 
-	token = dynamic_pointer_cast<CommandListOperatorToken>(*i);
+	token = known_pointer_cast<CommandListOperatorToken>(*i);
 	if (!token)
 		return i;
 
@@ -5864,9 +5865,9 @@ static CommandListSyntaxTree::Tokens::iterator transform_operators_token(
 		lhs = nullptr;
 		rhs = nullptr;
 		if (i > tree->tokens.begin())
-			lhs = dynamic_pointer_cast<CommandListOperandBase>(*(i-1));
+			lhs = known_pointer_cast<CommandListOperandBase>(*(i-1));
 		if (i < tree->tokens.end() - 1)
-			rhs = dynamic_pointer_cast<CommandListOperandBase>(*(i+1));
+			rhs = known_pointer_cast<CommandListOperandBase>(*(i+1));
 
 		if (unary) {
 			// It is particularly important that we check that the
@@ -5941,11 +5942,11 @@ static void transform_operators_recursive(CommandListWalkable *tree,
 		return;
 
 	// Syntax trees contain their child nodes directly in tokens.
-	if (CommandListSyntaxTree *syntax_tree = dynamic_cast<CommandListSyntaxTree *>(tree))
+	if (CommandListSyntaxTree *syntax_tree = known_cast<CommandListSyntaxTree *>(tree))
 	{
 		for (auto &token : syntax_tree->tokens)
 		{
-			if (CommandListWalkable *child = dynamic_cast<CommandListWalkable *>(token.get()))
+			if (CommandListWalkable *child = known_cast<CommandListWalkable *>(token.get()))
 				transform_operators_recursive(child, factories, num_factories, right_associative, unary);
 		}
 
@@ -5956,17 +5957,17 @@ static void transform_operators_recursive(CommandListWalkable *tree,
 
 	// Operators are also walkable, but their children are stored
 	// separately as lhs_tree/rhs_tree rather than in tokens.
-	if (CommandListOperator *op = dynamic_cast<CommandListOperator *>(tree))
+	if (CommandListOperator *op = known_cast<CommandListOperator *>(tree))
 	{
 		if (op->lhs_tree)
 		{
-			if (CommandListWalkable *lhs = dynamic_cast<CommandListWalkable *>(op->lhs_tree.get()))
+			if (CommandListWalkable *lhs = known_cast<CommandListWalkable *>(op->lhs_tree.get()))
 				transform_operators_recursive(lhs, factories, num_factories, right_associative, unary);
 		}
 
 		if (op->rhs_tree)
 		{
-			if (CommandListWalkable *rhs = dynamic_cast<CommandListWalkable *>(op->rhs_tree.get()))
+			if (CommandListWalkable *rhs = known_cast<CommandListWalkable *>(op->rhs_tree.get()))
 				transform_operators_recursive(rhs, factories, num_factories, right_associative, unary);
 		}
 	}
@@ -5995,10 +5996,10 @@ static void _log_token(CommandListToken *token)
 	// Can't use CommandListWalkable here, because it only walks over inner
 	// syntax trees and this debug dumper needs to walk over everything
 
-	inner = dynamic_cast<CommandListSyntaxTree*>(token);
-	op = dynamic_cast<CommandListOperator*>(token);
-	op_tok = dynamic_cast<CommandListOperatorToken*>(token);
-	operand = dynamic_cast<CommandListOperand*>(token);
+	inner = known_cast<CommandListSyntaxTree*>(token);
+	op = known_cast<CommandListOperator*>(token);
+	op_tok = known_cast<CommandListOperatorToken*>(token);
+	operand = known_cast<CommandListOperand*>(token);
 	if (inner) {
 		_log_syntax_tree(inner);
 	} else if (op) {
@@ -6006,13 +6007,13 @@ static void _log_token(CommandListToken *token)
 		if (op->lhs_tree)
 			_log_token(op->lhs_tree.get());
 		else if (op->lhs)
-			_log_token(dynamic_cast<CommandListToken*>(op->lhs.get()));
+			_log_token(known_cast<CommandListToken*>(op->lhs.get()));
 		if ((op->lhs_tree || op->lhs) && (op->rhs_tree || op->rhs))
 			LogInfoNoNL(", ");
 		if (op->rhs_tree)
 			_log_token(op->rhs_tree.get());
 		else if (op->rhs)
-			_log_token(dynamic_cast<CommandListToken*>(op->rhs.get()));
+			_log_token(known_cast<CommandListToken*>(op->rhs.get()));
 		LogInfoNoNL(" ]");
 	} else if (op_tok) {
 		LogInfoNoNL("OperatorToken \"%S\"", token->token.c_str());
@@ -6052,7 +6053,7 @@ static void log_syntax_tree(T token, const char *msg)
 		return;
 
 	LogInfo(msg);
-	_log_token(dynamic_cast<CommandListToken*>(token.get()));
+	_log_token(known_cast<CommandListToken*>(token.get()));
 	LogInfo("\n");
 }
 
@@ -6153,10 +6154,10 @@ bool CommandListExpression::optimise(HackerDevice *device)
 // thereby making this operator also evaluatable.
 std::shared_ptr<CommandListEvaluatable> CommandListOperator::finalise()
 {
-	auto lhs_finalisable = dynamic_pointer_cast<CommandListFinalisable>(lhs_tree);
-	auto rhs_finalisable = dynamic_pointer_cast<CommandListFinalisable>(rhs_tree);
-	auto lhs_evaluatable = dynamic_pointer_cast<CommandListEvaluatable>(lhs_tree);
-	auto rhs_evaluatable = dynamic_pointer_cast<CommandListEvaluatable>(rhs_tree);
+	auto lhs_finalisable = known_pointer_cast<CommandListFinalisable>(lhs_tree);
+	auto rhs_finalisable = known_pointer_cast<CommandListFinalisable>(rhs_tree);
+	auto lhs_evaluatable = known_pointer_cast<CommandListEvaluatable>(lhs_tree);
+	auto rhs_evaluatable = known_pointer_cast<CommandListEvaluatable>(rhs_tree);
 
 	if (lhs || rhs) {
 		LogInfo("BUG: Attempted to finalise already final operator\n");
@@ -6201,14 +6202,14 @@ std::shared_ptr<CommandListEvaluatable> CommandListSyntaxTree::finalise()
 	Tokens::iterator i;
 
 	for (i = tokens.begin(); i != tokens.end(); i++) {
-		finalisable = dynamic_pointer_cast<CommandListFinalisable>(*i);
+		finalisable = known_pointer_cast<CommandListFinalisable>(*i);
 		if (finalisable) {
 			evaluatable = finalisable->finalise();
 			if (evaluatable) {
 				// A recursive syntax tree has been finalised
 				// and we replace it with its sole evaluatable
 				// contents:
-				token = dynamic_pointer_cast<CommandListToken>(evaluatable);
+				token = known_pointer_cast<CommandListToken>(evaluatable);
 				if (!token) {
 					LogInfo("BUG: finalised token did not cast back\n");
 					throw CommandListSyntaxError(L"BUG", token_pos);
@@ -6228,7 +6229,7 @@ std::shared_ptr<CommandListEvaluatable> CommandListSyntaxTree::finalise()
 	if (tokens.size() > 1)
 		throw CommandListSyntaxError(L"Unexpected", tokens[1]->token_pos);
 
-	evaluatable = dynamic_pointer_cast<CommandListEvaluatable>(tokens[0]);
+	evaluatable = known_pointer_cast<CommandListEvaluatable>(tokens[0]);
 	if (!evaluatable)
 		throw CommandListSyntaxError(L"Non-evaluatable", tokens[0]->token_pos);
 
@@ -6242,7 +6243,7 @@ CommandListSyntaxTree::Walk CommandListSyntaxTree::walk()
 	Tokens::iterator i;
 
 	for (i = tokens.begin(); i != tokens.end(); i++) {
-		inner = dynamic_pointer_cast<CommandListWalkable>(*i);
+		inner = known_pointer_cast<CommandListWalkable>(*i);
 		if (inner)
 			ret.push_back(std::move(inner));
 	}
@@ -6299,14 +6300,14 @@ bool CommandListOperator::optimise(HackerDevice *device, std::shared_ptr<Command
 
 	// FIXME: Pretty print rather than dumping syntax tree
 	LogInfoNoNL("Statically evaluated \"");
-	_log_token(dynamic_cast<CommandListToken*>(this));
+	_log_token(known_cast<CommandListToken*>(this));
 	LogInfo("\" as %f\n", static_val);
 	static_val_str = std::to_wstring(static_val);
 
 	operand = make_shared<CommandListOperand>(token_pos, static_val_str.c_str());
 	operand->type = ParamOverrideType::VALUE;
 	operand->val = static_val;
-	*replacement = dynamic_pointer_cast<CommandListEvaluatable>(operand);
+	*replacement = known_pointer_cast<CommandListEvaluatable>(operand);
 	return true;
 }
 
@@ -6321,8 +6322,8 @@ CommandListSyntaxTree::Walk CommandListOperator::walk()
 	std::shared_ptr<CommandListWalkable> lhs;
 	std::shared_ptr<CommandListWalkable> rhs;
 
-	lhs = dynamic_pointer_cast<CommandListWalkable>(lhs_tree);
-	rhs = dynamic_pointer_cast<CommandListWalkable>(rhs_tree);
+	lhs = known_pointer_cast<CommandListWalkable>(lhs_tree);
+	rhs = known_pointer_cast<CommandListWalkable>(rhs_tree);
 
 	if (lhs)
 		ret.push_back(std::move(lhs));
@@ -10951,13 +10952,13 @@ static bool _ParseEndIfCommand(const wchar_t *section,
 	CommandList::Commands::iterator else_pos = command_list->commands.end();
 
 	for (rit = command_list->commands.rbegin(); rit != command_list->commands.rend(); rit++) {
-		else_command = dynamic_cast<ElsePlaceholder*>(rit->get());
+		else_command = known_cast<ElsePlaceholder*>(rit->get());
 		if (else_command) {
 			// C++ gotcha: reverse_iterator::base() points to the *next* element
 			else_pos = rit.base() - 1;
 		}
 
-		if_command = dynamic_cast<IfCommand*>(rit->get());
+		if_command = known_cast<IfCommand*>(rit->get());
 		if (if_command) {
 			// "else if" is treated as embedding another "if" block
 			// in the else clause of the first "if" command. The
@@ -10966,7 +10967,7 @@ static bool _ParseEndIfCommand(const wchar_t *section,
 			// as the nested IfCommand so the below code works as
 			// is, but to balance the endifs we will need to repeat
 			// this function until we find the original IfCommand:
-			else_if_command = dynamic_cast<ElseIfCommand*>(rit->get());
+			else_if_command = known_cast<ElseIfCommand*>(rit->get());
 
 			// Transfer the commands since the if command until the
 			// endif into the if command's true/false lists
@@ -14787,9 +14788,9 @@ void ConditionalSlotCopyOperation::RunWithSource(CommandListState *state, ID3D11
 // rather than the ones the lines above it just made.
 static bool expression_reads_pipeline(CommandListEvaluatable *node)
 {
-	if (auto operand = dynamic_cast<CommandListOperand *>(node))
+	if (auto operand = known_cast<CommandListOperand *>(node))
 		return operand->type == ParamOverrideType::TEXTURE;
-	if (auto op = dynamic_cast<CommandListOperator *>(node))
+	if (auto op = known_cast<CommandListOperator *>(node))
 		return (op->lhs && expression_reads_pipeline(op->lhs.get()))
 			|| (op->rhs && expression_reads_pipeline(op->rhs.get()));
 	return false;
@@ -14821,7 +14822,7 @@ static std::shared_ptr<ResourceCopyOperation> extract_batchable_branch(const Com
 	if (commands.size() != 1)
 		return nullptr;
 
-	auto op = std::dynamic_pointer_cast<ResourceCopyOperation>(commands[0]);
+	auto op = known_pointer_cast<ResourceCopyOperation>(commands[0]);
 	if (!op || !is_batchable(op.get(), direction))
 		return nullptr;
 
@@ -14876,7 +14877,7 @@ static bool collect_conditional_chain(IfCommand *if_cmd, BatchDirection directio
 
 	if (if_cmd->has_nested_else_if) {
 		auto nested_if = else_commands.size() == 1
-			? std::dynamic_pointer_cast<IfCommand>(else_commands[0]) : nullptr;
+			? known_pointer_cast<IfCommand>(else_commands[0]) : nullptr;
 
 		return nested_if && collect_conditional_chain(nested_if.get(), direction, phase, out);
 	}
@@ -14914,7 +14915,7 @@ static std::shared_ptr<ResourceCopyOperation> fold_conditional_slot_chain(const 
 // so it runs and logs exactly as before.
 static std::shared_ptr<CommandListCommand> unbatched(const std::shared_ptr<ResourceCopyOperation> &op)
 {
-	if (auto folded = std::dynamic_pointer_cast<ConditionalSlotCopyOperation>(op))
+	if (auto folded = known_pointer_cast<ConditionalSlotCopyOperation>(op))
 		return folded->source_if;
 	return op;
 }
@@ -15022,7 +15023,7 @@ void merge_shader_resource_batches(CommandList *command_list)
 	};
 
 	for (auto &command : command_list->commands) {
-		auto op = std::dynamic_pointer_cast<ResourceCopyOperation>(command);
+		auto op = known_pointer_cast<ResourceCopyOperation>(command);
 		BatchDirection direction = BatchDirection::Bind;
 
 		if (op) {
@@ -15030,7 +15031,7 @@ void merge_shader_resource_batches(CommandList *command_list)
 				direction = BatchDirection::Fetch;
 			else if (!is_batchable_bind(op.get()))
 				op = nullptr;
-		} else if (auto if_cmd = std::dynamic_pointer_cast<IfCommand>(command)) {
+		} else if (auto if_cmd = known_pointer_cast<IfCommand>(command)) {
 			// A chain that targets one fixed slot is folded in,
 			// rather than acting as a hard break:
 			for (BatchDirection candidate : { BatchDirection::Bind, BatchDirection::Fetch }) {

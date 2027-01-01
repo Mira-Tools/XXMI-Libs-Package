@@ -36,6 +36,7 @@ A `Map` of a buffer is passed on as it is unless `cache_resource_data` or `track
 - A key is looked for among the lines of its section, after one bit per key has told whether it can be there at all.
 - The last section found is remembered, as it is asked for every key it could have, and so is that the next one is asked for after it. Code that removes sections from `ini_sections` has to reset `last_section_found`.
 - The folders and files of an `include_recursive` are listed, read and decoded ahead of the parser by up to three threads of the pool Windows keeps for a process (`Mira/ScriptFiles`). There are none outside a load. The parser takes them in the same order as before, and reads itself what no thread has got to, so it never waits for a thread that cannot start.
+- What `dynamic_cast` comes to is remembered per class (`Mira/KnownCast.h`), as the parser and the optimiser ask it several times for every line.
 - Whether a `[Resource]` file exists is answered from the listing of its folder, which for the folders of scripts is the one they were found with.
 - What the HLSL of a `[CustomShader]` was compiled to is given again while the source, its name, the macros, entry, target and flags, and every file it includes are the same (`Mira/ShaderCompiles`). Includes are read again through the include handler each time. With `recursive_include = -1` the compiler opens them itself, so a source with includes is then always compiled. What three loads in a row had no use for is let go of.
 

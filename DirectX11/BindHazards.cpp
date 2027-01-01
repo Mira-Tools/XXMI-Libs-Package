@@ -4,6 +4,7 @@
 #include <typeinfo>
 
 #include "CommandList.h"
+#include "Mira/KnownCast.h"
 
 struct SlotDescription {
 	std::wstring name;
@@ -59,15 +60,15 @@ std::optional<BindConflict> BindHazardTracker::OnCommand(CommandListCommand &com
 {
 	// Slot ranges, slot filters and restores bind slots the tracker cannot name;
 	// pool copies replace element resources or proxies behind their names.
-	if (dynamic_cast<SlotRangeCopyOperation*>(&command)
-			|| dynamic_cast<PoolRangeCopyOperation*>(&command)
-			|| dynamic_cast<PoolCopyOperation*>(&command)
-			|| (dynamic_cast<ResourceCopyOperation*>(&command) && typeid(command) != typeid(ResourceCopyOperation))) {
+	if (known_cast<SlotRangeCopyOperation*>(&command)
+			|| known_cast<PoolRangeCopyOperation*>(&command)
+			|| known_cast<PoolCopyOperation*>(&command)
+			|| (known_cast<ResourceCopyOperation*>(&command) && typeid(command) != typeid(ResourceCopyOperation))) {
 		Reset();
 		return std::nullopt;
 	}
 
-	ResourceCopyOperation *copy = dynamic_cast<ResourceCopyOperation*>(&command);
+	ResourceCopyOperation *copy = known_cast<ResourceCopyOperation*>(&command);
 	if (!copy)
 		return std::nullopt;
 
