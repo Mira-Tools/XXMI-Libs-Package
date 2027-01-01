@@ -353,6 +353,6 @@ int main(int argc, char **argv)
 	d("[System]\nscreen_width = 1920\nscreen_height = 1080\ncheck_foreground_window = 0\nallow_check_interface = 1\nallow_create_device = 1\nallow_platform_update = 1\nskip_early_includes_load = 1\nconfig_initialization_delay = 0\nsettings_auto_save_interval = 60");
 	d("[Device]\nupscaling = 0\nfull_screen = 0\nget_resolution_from = swap_chain\nhide_cursor = 0");
 	d("[Rendering]\nshader_hash = 3dmigoto\ntexture_hash = 1\noverride_directory = ShaderFixes\ncache_directory = ShaderCache\nstorage_directory = ShaderFromGame\ncache_shaders = 0\ntrack_texture_updates = 1\ntrack_implicit_index_buffers = 0\ntrack_region_hashes = 0\nallow_buffer_resize = 1\nini_params = 120\nassemble_signature_comments = 1\ndisassemble_undecipherable_custom_data = 1\npatch_assembly_cb_offsets = 1\nrecursive_include = 1");
-	d("[Present]\n[Logging]\n%s\nunbuffered = 0\nshow_warnings = 1", o["log"] ? "log_level = info" : "calls = 0");
+	d("[Present]\n[Logging]\n%s\nunbuffered = 0\nshow_warnings = 0", o["log"] ? "log_level = info" : "calls = 0");
 	return 0;
 }

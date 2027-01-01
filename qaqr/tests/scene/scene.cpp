@@ -103,7 +103,7 @@ recursive_include = 1
 calls = 1
 input = 0
 debug = 0
-show_warnings = 1
+show_warnings = 0
 )";
 
 void Game::add_file(const std::string &path, const std::vector<uint8_t> &bytes)
