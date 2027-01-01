@@ -1623,6 +1623,7 @@ ULONG STDMETHODCALLTYPE ResourceReleaseTracker::Release(void)
 		//                                                        //
 		////////////////////////////////////////////////////////////
 		EnterCriticalSectionPretty(&G->mResourcesLock);
+		ResourceGeneration(resource).fetch_add(1, std::memory_order_release);
 		G->mResources.erase(resource);
 		LeaveCriticalSection(&G->mResourcesLock);
 		delete this;
@@ -2095,12 +2096,14 @@ TextureOverrideCandidates* get_texture_override_candidates(ID3D11Resource *resou
 		if (!G->mFuzzyTextureOverrides.empty())
 			collect_fuzzy_texture_overrides_for_resource(resource, &candidates->fuzzy_matches);
 
-		handle_info->texture_override_candidates_valid = true;
+		// The hash first: HackerContext::FindTextureOverrides() reads both, and then the candidates, without the lock.
 		handle_info->texture_override_hash = handle_info->hash + 1; // force rebuild below
+		std::atomic_signal_fence(std::memory_order_release);
+		handle_info->texture_override_candidates_valid = true;
 	}
 
-	const uint32_t alias_generation = Mira::engine_hooks.texture_alias_generation;
-	if (handle_info->texture_override_hash != handle_info->hash || handle_info->texture_alias_generation != alias_generation) {
+	if (!texture_override_candidates_current(*handle_info)) {
+		const uint32_t alias_generation = Mira::engine_hooks.texture_alias_generation;
 		candidates->hash_matches = NULL;
 		candidates->remapped = Mira::Match::Remapped(handle_info->hash);
 
@@ -2114,8 +2117,9 @@ TextureOverrideCandidates* get_texture_override_candidates(ID3D11Resource *resou
 				candidates->hash_matches = &i->second;
 		}
 
-		handle_info->texture_override_hash = handle_info->hash;
 		handle_info->texture_alias_generation = alias_generation;
+		std::atomic_signal_fence(std::memory_order_release);
+		handle_info->texture_override_hash = handle_info->hash;
 	}
 
 	return candidates;
@@ -2198,6 +2202,27 @@ template void find_texture_overrides<D3D11_TEXTURE1D_DESC>(uint32_t hash, const 
 template void find_texture_overrides<D3D11_TEXTURE2D_DESC>(uint32_t hash, const D3D11_TEXTURE2D_DESC *desc, TextureOverrideMatches *matches, DrawCallInfo *call_info);
 template void find_texture_overrides<D3D11_TEXTURE3D_DESC>(uint32_t hash, const D3D11_TEXTURE3D_DESC *desc, TextureOverrideMatches *matches, DrawCallInfo *call_info);
 
+void filter_texture_override_candidates(const TextureOverrideCandidates &candidates, TextureOverrideMatches *matches, DrawCallInfo *call_info)
+{
+	// Each pointer once, as a buffer's may be replaced meanwhile:
+	if (std::vector<TextureOverride> *hash_matches = candidates.hash_matches) {
+		for (TextureOverride &to : *hash_matches) {
+			if (matches_draw_info(&to, call_info))
+				matches->push_back(&to);
+		}
+	}
+	if (const std::vector<TextureOverride*> *remapped = candidates.remapped) {
+		for (TextureOverride *to : *remapped) {
+			if (matches_draw_info(to, call_info))
+				matches->push_back(to);
+		}
+	}
+	for (TextureOverride *to : candidates.fuzzy_matches) {
+		if (matches_draw_info(to, call_info))
+			matches->push_back(to);
+	}
+}
+
 void find_texture_overrides_for_resource(ID3D11Resource *resource, TextureOverrideMatches *matches, DrawCallInfo *call_info)
 {
 	if (G->mTextureOverrideMap.empty() && G->mFuzzyTextureOverrides.empty())
@@ -2216,24 +2241,8 @@ void find_texture_overrides_for_resource(ID3D11Resource *resource, TextureOverri
 	// resources) have no candidates and match nothing:
 	EnterCriticalSectionPretty(&G->mCriticalSection);
 	TextureOverrideCandidates *candidates = get_texture_override_candidates(resource);
-	if (candidates) {
-		if (candidates->hash_matches) {
-			for (TextureOverride &to : *candidates->hash_matches) {
-				if (matches_draw_info(&to, call_info))
-					matches->push_back(&to);
-			}
-		}
-		if (candidates->remapped) {
-			for (TextureOverride *to : *candidates->remapped) {
-				if (matches_draw_info(to, call_info))
-					matches->push_back(to);
-			}
-		}
-		for (TextureOverride *to : candidates->fuzzy_matches) {
-			if (matches_draw_info(to, call_info))
-				matches->push_back(to);
-		}
-	}
+	if (candidates)
+		filter_texture_override_candidates(*candidates, matches, call_info);
 	LeaveCriticalSection(&G->mCriticalSection);
 
 	if (Profiling::mode == Profiling::Mode::SUMMARY) {

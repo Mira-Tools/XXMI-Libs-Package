@@ -813,6 +813,7 @@ static bool ReloadShader(wchar_t *shaderPath, wchar_t *fileName, HackerDevice *d
 			// Any shaders that we load from disk are no longer
 			// candidates for auto patching:
 			G->mReloadedShaders[oldShader].deferred_replacement_candidate = false;
+			ShaderMapsChanged();
 
 			LogInfo("> successfully reloaded shader: %ls\n", fileName);
 		}
@@ -1121,6 +1122,7 @@ static void RevertMissingShaders()
 		// the processed flag so that any updated patterns in the ini
 		// will be [re]applied:
 		i->second.deferred_replacement_candidate = true;
+		ShaderMapsChanged();
 	}
 }
 

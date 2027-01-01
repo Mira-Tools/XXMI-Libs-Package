@@ -1453,6 +1453,7 @@ void CleanupShaderMaps(ID3D11DeviceChild *handle)
 		if (i != G->mShaders.end()) {
 			LogInfo("Shader handle %p reused, previous hash was: %016llx\n", handle, i->second);
 			G->mShaders.erase(i);
+			ShaderMapsChanged();
 		}
 	}
 
@@ -1469,6 +1470,7 @@ void CleanupShaderMaps(ID3D11DeviceChild *handle)
 			if (i->second.linkage)
 				i->second.linkage->Release();
 			G->mReloadedShaders.erase(i);
+			ShaderMapsChanged();
 		}
 	}
 

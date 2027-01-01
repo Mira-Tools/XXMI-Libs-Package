@@ -3404,27 +3404,26 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 	if (!shader)
 		return -0.0;  // Negative zero means no shader bound.
 
-	ShaderMap::iterator shader_it = lookup_shader_hash(shader);
+	const HackerContext::ShaderRecord *record = mHackerContext->FindShaderRecord(shader);
 
-	if (shader_it == G->mShaders.end())
+	if (!record)
 		return 0.0;
 
 	if (shader_target.evaluation_mode == ShaderTargetEvaluationMode::SHADER)
 	{
-		ShaderOverrideMap::iterator override = lookup_shaderoverride(shader_it->second);
-		if (override == G->mShaderOverrideMap.end())
+		if (!record->shader_override)
 			return 0.0;  // Positive zero means shader bound with no ShaderOverride.
 
-		if (override->second.filter_index != FLT_MAX)
-			return override->second.filter_index;
+		if (record->shader_override->filter_index != FLT_MAX)
+			return record->shader_override->filter_index;
 
 		return 1.0;  // Matched ShaderOverride / ShaderRegex, but no filter_index.
 	}
 
-	//LogDebug("ShaderTarget Member Evaluation hash=%016I64x\n", shader_it->second);
+	//LogDebug("ShaderTarget Member Evaluation hash=%016I64x\n", record->hash);
 
-	auto it = G->mShaderBindingsCache.find(shader_it->second);
-	if (it == G->mShaderBindingsCache.end()) {
+	const ShaderBindings *bindings = record->bindings;
+	if (!bindings) {
 		assert(false);
 		return 0.0;  // Safety check, should never happen;
 	}
@@ -3435,13 +3434,13 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 	{
 	case ShaderTargetEvaluationMode::DCL_CB_TYPE:
 	{
-		ShaderConstantBuffer& cb = it->second.constant_buffers[slot_id];
+		const ShaderConstantBuffer& cb = bindings->constant_buffers[slot_id];
 
 		return (float)cb.type;
 	}
 	case ShaderTargetEvaluationMode::DCL_CB_SIZE:
 	{
-		ShaderConstantBuffer& cb = it->second.constant_buffers[slot_id];
+		const ShaderConstantBuffer& cb = bindings->constant_buffers[slot_id];
 
 		if (cb.type == ShaderConstantBufferType::NONE)
 			return -1.0;  // Negative one means CB is not declared for this slot.
@@ -3450,13 +3449,13 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 	}
 	case ShaderTargetEvaluationMode::DCL_SRV_TYPE:
 	{
-		ShaderResource& t = it->second.resources[slot_id];
+		const ShaderResource& t = bindings->resources[slot_id];
 
 		return (float)t.type;
 	}
 	case ShaderTargetEvaluationMode::DCL_SRV_STRIDE:
 	{
-		ShaderResource& t = it->second.resources[slot_id];
+		const ShaderResource& t = bindings->resources[slot_id];
 
 		if (t.type == ShaderResourceType::NONE)
 			return -1.0;  // Negative one means SRV is not declared for this slot.
@@ -3465,7 +3464,7 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 	}
 	case ShaderTargetEvaluationMode::DCL_SRV_DIMENSION:
 	{
-		ShaderResource& t = it->second.resources[slot_id];
+		const ShaderResource& t = bindings->resources[slot_id];
 
 		if (t.type == ShaderResourceType::NONE)
 			return -1.0;  // Negative one means SRV is not declared for this slot.
@@ -3474,30 +3473,30 @@ float CommandListOperand::process_shader_filter(CommandListState *state)
 	}
 	case ShaderTargetEvaluationMode::DCL_CB_SLOT_COUNT:
 	{
-		return (float)it->second.constant_buffer_slots.count;
+		return (float)bindings->constant_buffer_slots.count;
 	}
 	case ShaderTargetEvaluationMode::DCL_CB_FIRST_SLOT:
 	{
-		const auto& range = it->second.constant_buffer_slots;
+		const auto& range = bindings->constant_buffer_slots;
 		return range.count ? (float)range.first : -1.0f;
 	}
 	case ShaderTargetEvaluationMode::DCL_CB_LAST_SLOT:
 	{
-		const auto& range = it->second.constant_buffer_slots;
+		const auto& range = bindings->constant_buffer_slots;
 		return range.count ? (float)range.last : -1.0f;
 	}
 	case ShaderTargetEvaluationMode::DCL_SRV_SLOT_COUNT:
 	{
-		return (float)it->second.resource_slots.count;
+		return (float)bindings->resource_slots.count;
 	}
 	case ShaderTargetEvaluationMode::DCL_SRV_FIRST_SLOT:
 	{
-		const auto& range = it->second.resource_slots;
+		const auto& range = bindings->resource_slots;
 		return range.count ? (float)range.first : -1.0f;
 	}
 	case ShaderTargetEvaluationMode::DCL_SRV_LAST_SLOT:
 	{
-		const auto& range = it->second.resource_slots;
+		const auto& range = bindings->resource_slots;
 		return range.count ? (float)range.last : -1.0f;
 	}
 	}
@@ -9930,20 +9929,12 @@ static const ShaderBindings* ResolvePixelShaderBindings(CommandListState* state)
 	if (!shader)
 		return nullptr;
 
-	// Find the shader's registered hash.
-	auto shader_it = lookup_shader_hash(shader);
-	if (shader_it == G->mShaders.end())
+	const HackerContext::ShaderRecord *record = state->mHackerContext->FindShaderRecord(shader);
+	if (!record)
 		return nullptr;
 
-	// Find the resource binding metadata associated with that shader hash.
-	auto bindings_it = G->mShaderBindingsCache.find(shader_it->second);
-	if (bindings_it == G->mShaderBindingsCache.end())
-	{
-		assert(false);
-		return nullptr;
-	}
-
-	return &bindings_it->second;
+	assert(record->bindings);
+	return record->bindings;
 }
 
 void InitialTexturesSnapshot::SnapshotInitialTextures(CommandListState* state)
@@ -11886,7 +11877,7 @@ void ResourceCopyTarget::MatchTextureOverrides(CommandListState *state, const Re
 			// Resource isn't index or vertex buffer, or region size cannot be computed.
 			// Fallback to original behavior. 
 			// Run Hash Matching and Fuzzy Matching.
-			find_texture_overrides_for_resource(resource, matches, state->call_info);
+			state->mHackerContext->FindTextureOverrides(resource, matches, state->call_info);
 		} 
 		else 
 		{
@@ -11929,7 +11920,7 @@ void ResourceCopyTarget::MatchTextureOverrides(CommandListState *state, const Re
 	}
 	else
 	{
-		find_texture_overrides_for_resource(resource, matches, state->call_info);
+		state->mHackerContext->FindTextureOverrides(resource, matches, state->call_info);
 	}
 
 	if (Mira::Match::Concerned(*this, state->call_info))

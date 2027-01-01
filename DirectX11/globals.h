@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <atomic>
 
 #include "DllMain.h"
 #include "DirectXMath.h"
@@ -115,6 +116,21 @@ static EnumName_t<const wchar_t *, ShaderHashType> ShaderHashNames[] = {
 //	replacement is either ID3D11VertexShader or ID3D11PixelShader
 //  found is used to revert shaders that are deleted from ShaderFixes
 //  infoText is shown in the OSD when the shader is actively selected.
+// The keys are addresses, or hashes already, so a multiplication spreads them well enough.
+// std::hash goes over them a byte at a time, which shows in lookups made for every draw call.
+struct AddressHash
+{
+	size_t operator()(const void *address) const
+	{
+		uint64_t h = (uint64_t)address * 0x9e3779b97f4a7c15ull;
+		return (size_t)(h ^ h >> 32);
+	}
+	size_t operator()(uint64_t hash) const
+	{
+		return (*this)((const void*)hash);
+	}
+};
+
 struct OriginalShaderInfo
 {
 	UINT64 hash;
@@ -146,13 +162,13 @@ struct OriginalShaderInfo
 void CleanupShaderMaps(ID3D11DeviceChild *handle);
 
 // Key is the overridden shader that was given back to the game at CreateVertexShader (vs or ps)
-typedef std::unordered_map<ID3D11DeviceChild *, OriginalShaderInfo> ShaderReloadMap;
+typedef std::unordered_map<ID3D11DeviceChild *, OriginalShaderInfo, AddressHash> ShaderReloadMap;
 
 // TODO: We can probably merge this into ShaderReloadMap
-typedef std::unordered_map<ID3D11DeviceChild *, ID3D11DeviceChild *> ShaderReplacementMap;
+typedef std::unordered_map<ID3D11DeviceChild *, ID3D11DeviceChild *, AddressHash> ShaderReplacementMap;
 
 // Key is shader, value is hash key.
-typedef std::unordered_map<ID3D11DeviceChild *, UINT64> ShaderMap;
+typedef std::unordered_map<ID3D11DeviceChild *, UINT64, AddressHash> ShaderMap;
 
 enum class FrameAnalysisOptions {
 	INVALID         = 0,
@@ -292,7 +308,7 @@ struct ShaderOverride {
 		model[0] = '\0';
 	}
 };
-typedef std::unordered_map<UINT64, struct ShaderOverride> ShaderOverrideMap;
+typedef std::unordered_map<UINT64, struct ShaderOverride, AddressHash> ShaderOverrideMap;
 
 struct TextureOverride {
 	std::wstring ini_section;
@@ -343,7 +359,7 @@ struct TextureOverride {
 	{}
 };
 
-typedef std::unordered_map<ID3D11Resource *, ResourceHandleInfo> ResourceMap;
+typedef std::unordered_map<ID3D11Resource *, ResourceHandleInfo, AddressHash> ResourceMap;
 
 // The TextureOverrideList will be sorted because we want multiple
 // [TextureOverrides] that share the same hash (differentiated by draw context
@@ -550,6 +566,17 @@ struct Globals
 	bool share_duplicate_resources;
 
 	CRITICAL_SECTION mCriticalSection;
+
+	// Counts the changes to what mShaders, mReloadedShaders and
+	// mShaderOverrideMap say about a shader the game may already have bound,
+	// so that a context can tell when what it remembers of them is out of
+	// date. Changed under mCriticalSection, see ShaderMapsChanged():
+	std::atomic<unsigned> shader_maps_generation{ 1 };
+
+	// The same for mResources. A resource leaving it only outdates what is
+	// remembered of the few that share its counter, as some games release
+	// many of them every frame. See ResourceGeneration():
+	std::atomic<unsigned> resource_generations[256] = {};
 
 	std::set<uint32_t> gVisitedVertexBufferSlotIds;
 	INT gSelectedVertexBufferSlotId;
@@ -811,6 +838,16 @@ inline bool EnsureCOM()
 }
 
 extern Globals *G;
+
+static inline void ShaderMapsChanged()
+{
+	G->shader_maps_generation.fetch_add(1, std::memory_order_release);
+}
+
+static inline std::atomic<unsigned>& ResourceGeneration(ID3D11Resource *resource)
+{
+	return G->resource_generations[AddressHash()(resource) >> 24 & 0xff];
+}
 
 static inline ShaderMap::iterator lookup_shader_hash(ID3D11DeviceChild *shader)
 {

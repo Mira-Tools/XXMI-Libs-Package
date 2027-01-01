@@ -143,6 +143,8 @@ HackerContext::HackerContext(ID3D11Device1 *pDevice1, ID3D11DeviceContext1 *pCon
 
 		if (FAILED(hr))
 			LogOverlayW(LOG_WARNING, L"Failed to initialize DHash64Gpu: 0x%08X\n", hr);
+
+		mResourceRecords = std::make_unique<ResourceRecord[]>(RESOURCE_RECORDS);
 	}
 }
 
@@ -486,6 +488,122 @@ ID3D11PixelShader* HackerContext::SwitchPSShader(ID3D11PixelShader *shader)
 	return pPixelShader;
 }
 
+const HackerContext::ShaderRecord* HackerContext::FindShaderRecord(ID3D11DeviceChild *shader)
+{
+	ShaderRecord &record = mShaderRecords[AddressHash()(shader) % SHADER_RECORDS];
+
+	if (record.shader == shader && record.generation == G->shader_maps_generation.load(std::memory_order_acquire))
+		return &record;
+
+	CriticalSectionGuard(&G->mCriticalSection);
+
+	UINT64 hash = 0;
+	if (shader) {
+		ShaderMap::iterator i = lookup_shader_hash(shader);
+		if (i == G->mShaders.end())
+			return nullptr;
+		hash = i->second;
+	}
+
+	record.shader = shader;
+	record.generation = G->shader_maps_generation.load(std::memory_order_acquire);
+	record.hash = hash;
+	record.analysis_pending = false;
+	record.replacement = nullptr;
+
+	if (shader) {
+		ShaderReloadMap::iterator i = lookup_reloaded_shader(shader);
+		if (i != G->mReloadedShaders.end()) {
+			record.replacement = i->second.replacement;
+			record.analysis_pending = i->second.deferred_replacement_candidate && !i->second.deferred_replacement_processed;
+		}
+	}
+
+	ShaderOverrideMap::iterator i = lookup_shaderoverride(hash);
+	record.shader_override = i == G->mShaderOverrideMap.end() ? nullptr : &i->second;
+
+	{
+		// Nothing is ever removed from it:
+		CriticalSectionGuard(&G->mShaderBindingsLock);
+		auto bindings = G->mShaderBindingsCache.find(hash);
+		record.bindings = bindings == G->mShaderBindingsCache.end() ? nullptr : &bindings->second;
+	}
+
+	return &record;
+}
+
+// hash is the one SetShader() noted, which stays that of the shader before when this one has none.
+ShaderOverride* HackerContext::FindShaderOverride(ID3D11DeviceChild *shader, UINT64 hash)
+{
+	const ShaderRecord *record = FindShaderRecord(shader);
+	if (record && record->hash == hash)
+		return record->shader_override;
+
+	ShaderOverrideMap::iterator i = lookup_shaderoverride(hash);
+	return i == G->mShaderOverrideMap.end() ? nullptr : &i->second;
+}
+
+bool HackerContext::ShaderAnalysisPending(ID3D11DeviceChild *shader)
+{
+	const ShaderRecord *record = FindShaderRecord(shader);
+
+	return !record || record->analysis_pending;
+}
+
+const HackerContext::ResourceRecord* HackerContext::FindResourceRecord(ID3D11Resource *resource)
+{
+	if (!mResourceRecords)
+		return nullptr;
+
+	ResourceRecord &record = mResourceRecords[AddressHash()(resource) % RESOURCE_RECORDS];
+	std::atomic<unsigned> &generation = ResourceGeneration(resource);
+
+	if (record.resource == resource && record.generation == generation.load(std::memory_order_acquire))
+		return &record;
+
+	CriticalSectionGuard(&G->mResourcesLock);
+	D3D11_RESOURCE_DIMENSION dimension;
+
+	ResourceMap::iterator i = lookup_resource_handle_info(resource);
+	if (i == G->mResources.end())
+		return nullptr;
+
+	record.resource = resource;
+	record.generation = generation.load(std::memory_order_acquire);
+	record.handle_info = &i->second;
+	resource->GetType(&dimension);
+	record.is_buffer = dimension == D3D11_RESOURCE_DIMENSION_BUFFER;
+
+	return &record;
+}
+
+void HackerContext::FindTextureOverrides(ID3D11Resource *resource, TextureOverrideMatches *matches, DrawCallInfo *call_info)
+{
+	if (Profiling::mode != Profiling::Mode::SUMMARY) {
+		if (const ResourceRecord *record = FindResourceRecord(resource)) {
+			const ResourceHandleInfo *handle_info = record->handle_info;
+			// The hash of a texture changes with its contents, and another
+			// thread may then be replacing the candidates. That of a buffer
+			// never does. Its sections change when Mira/Match lets the ones
+			// of another hash go by it or no longer does, at the end of a
+			// frame, and that keeps the lists it replaces until a reload:
+			if (!record->is_buffer)
+				EnterCriticalSectionPretty(&G->mCriticalSection);
+			bool valid = texture_override_candidates_current(*handle_info);
+			if (valid) {
+				std::atomic_signal_fence(std::memory_order_acquire);
+				filter_texture_override_candidates(handle_info->texture_override_candidates, matches, call_info);
+			}
+			if (!record->is_buffer)
+				LeaveCriticalSection(&G->mCriticalSection);
+			if (valid)
+				return;
+		}
+	}
+
+	find_texture_overrides_for_resource(resource, matches, call_info);
+}
+
 #define ENABLE_LEGACY_FILTERS 1
 void HackerContext::ProcessShaderOverride(ShaderOverride *shaderOverride, bool isPixelShader, DrawContext *data)
 {
@@ -616,6 +734,7 @@ void HackerContext::DeferredShaderReplacement(ID3D11DeviceChild *shader, UINT64 
 	// Remember that we have analysed this one so we don't check it again
 	// (until config reload) regardless of whether we patch it or not:
 	orig_info->deferred_replacement_processed = true;
+	ShaderMapsChanged();
 
 	// The ShaderRegex sections are unchanged since this shader was last
 	// analysed, as after a reload that only enabled or changed Mods without
@@ -758,6 +877,7 @@ replace:
 		orig_info->replacement->Release();
 	orig_info->replacement = patched_shader;
 	orig_info->infoText = tagline;
+	ShaderMapsChanged();
 
 	// Now that we've finished updating our data structures we can drop the
 	// critical section before calling into DirectX to bind the replacement
@@ -795,35 +915,35 @@ void HackerContext::DeferredShaderReplacementBeforeDraw()
 	if (Profiling::mode == Profiling::Mode::SUMMARY)
 		Profiling::start(&profiling_state);
 
-	if (mCurrentVertexShaderHandle) {
+	if (mCurrentVertexShaderHandle && ShaderAnalysisPending(mCurrentVertexShaderHandle)) {
 		DeferredShaderReplacement<ID3D11VertexShader,
 			&ID3D11DeviceContext::VSGetShader,
 			&ID3D11DeviceContext::VSSetShader,
 			&ID3D11Device::CreateVertexShader>
 			(mCurrentVertexShaderHandle, mCurrentVertexShader, L"vs");
 	}
-	if (mCurrentHullShaderHandle) {
+	if (mCurrentHullShaderHandle && ShaderAnalysisPending(mCurrentHullShaderHandle)) {
 		DeferredShaderReplacement<ID3D11HullShader,
 			&ID3D11DeviceContext::HSGetShader,
 			&ID3D11DeviceContext::HSSetShader,
 			&ID3D11Device::CreateHullShader>
 			(mCurrentHullShaderHandle, mCurrentHullShader, L"hs");
 	}
-	if (mCurrentDomainShaderHandle) {
+	if (mCurrentDomainShaderHandle && ShaderAnalysisPending(mCurrentDomainShaderHandle)) {
 		DeferredShaderReplacement<ID3D11DomainShader,
 			&ID3D11DeviceContext::DSGetShader,
 			&ID3D11DeviceContext::DSSetShader,
 			&ID3D11Device::CreateDomainShader>
 			(mCurrentDomainShaderHandle, mCurrentDomainShader, L"ds");
 	}
-	if (mCurrentGeometryShaderHandle) {
+	if (mCurrentGeometryShaderHandle && ShaderAnalysisPending(mCurrentGeometryShaderHandle)) {
 		DeferredShaderReplacement<ID3D11GeometryShader,
 			&ID3D11DeviceContext::GSGetShader,
 			&ID3D11DeviceContext::GSSetShader,
 			&ID3D11Device::CreateGeometryShader>
 			(mCurrentGeometryShaderHandle, mCurrentGeometryShader, L"gs");
 	}
-	if (mCurrentPixelShaderHandle) {
+	if (mCurrentPixelShaderHandle && ShaderAnalysisPending(mCurrentPixelShaderHandle)) {
 		DeferredShaderReplacement<ID3D11PixelShader,
 			&ID3D11DeviceContext::PSGetShader,
 			&ID3D11DeviceContext::PSSetShader,
@@ -840,7 +960,7 @@ void HackerContext::DeferredShaderReplacementBeforeDispatch()
 	if (shader_regex_groups.empty())
 		return;
 
-	if (!mCurrentComputeShaderHandle)
+	if (!mCurrentComputeShaderHandle || !ShaderAnalysisPending(mCurrentComputeShaderHandle))
 		return;
 
 	DeferredShaderReplacement<ID3D11ComputeShader,
@@ -1134,42 +1254,42 @@ void HackerContext::BeforeDraw(DrawContext &data)
 
 	// Override settings?
 	if (!G->mShaderOverrideMap.empty()) {
-		ShaderOverrideMap::iterator i;
+		ShaderOverride *shader_override;
 
-		i = lookup_shaderoverride(mCurrentVertexShader);
-		if (i != G->mShaderOverrideMap.end()) {
-			data.post_commands[0] = &i->second.post_command_list;
-			ProcessShaderOverride(&i->second, false, &data);
+		shader_override = FindShaderOverride(mCurrentVertexShaderHandle, mCurrentVertexShader);
+		if (shader_override) {
+			data.post_commands[0] = &shader_override->post_command_list;
+			ProcessShaderOverride(shader_override, false, &data);
 		}
 
 		if (mCurrentHullShader) {
-			i = lookup_shaderoverride(mCurrentHullShader);
-			if (i != G->mShaderOverrideMap.end()) {
-				data.post_commands[1] = &i->second.post_command_list;
-				ProcessShaderOverride(&i->second, false, &data);
+			shader_override = FindShaderOverride(mCurrentHullShaderHandle, mCurrentHullShader);
+			if (shader_override) {
+				data.post_commands[1] = &shader_override->post_command_list;
+				ProcessShaderOverride(shader_override, false, &data);
 			}
 		}
 
 		if (mCurrentDomainShader) {
-			i = lookup_shaderoverride(mCurrentDomainShader);
-			if (i != G->mShaderOverrideMap.end()) {
-				data.post_commands[2] = &i->second.post_command_list;
-				ProcessShaderOverride(&i->second, false, &data);
+			shader_override = FindShaderOverride(mCurrentDomainShaderHandle, mCurrentDomainShader);
+			if (shader_override) {
+				data.post_commands[2] = &shader_override->post_command_list;
+				ProcessShaderOverride(shader_override, false, &data);
 			}
 		}
 
 		if (mCurrentGeometryShader) {
-			i = lookup_shaderoverride(mCurrentGeometryShader);
-			if (i != G->mShaderOverrideMap.end()) {
-				data.post_commands[3] = &i->second.post_command_list;
-				ProcessShaderOverride(&i->second, false, &data);
+			shader_override = FindShaderOverride(mCurrentGeometryShaderHandle, mCurrentGeometryShader);
+			if (shader_override) {
+				data.post_commands[3] = &shader_override->post_command_list;
+				ProcessShaderOverride(shader_override, false, &data);
 			}
 		}
 
-		i = lookup_shaderoverride(mCurrentPixelShader);
-		if (i != G->mShaderOverrideMap.end()) {
-			data.post_commands[4] = &i->second.post_command_list;
-			ProcessShaderOverride(&i->second, true, &data);
+		shader_override = FindShaderOverride(mCurrentPixelShaderHandle, mCurrentPixelShader);
+		if (shader_override) {
+			data.post_commands[4] = &shader_override->post_command_list;
+			ProcessShaderOverride(shader_override, true, &data);
 		}
 
 		OverrideInputLayout();
@@ -2054,16 +2174,15 @@ bool HackerContext::BeforeDispatch(DispatchContext *context)
 
 	// Override settings?
 	if (!G->mShaderOverrideMap.empty()) {
-		ShaderOverrideMap::iterator i;
+		ShaderOverride *shader_override = FindShaderOverride(mCurrentComputeShaderHandle, mCurrentComputeShader);
 
-		i = lookup_shaderoverride(mCurrentComputeShader);
-		if (i != G->mShaderOverrideMap.end()) {
-			context->post_commands = &i->second.post_command_list;
+		if (shader_override) {
+			context->post_commands = &shader_override->post_command_list;
 			// XXX: Not using ProcessShaderOverride() as a
 			// lot of it's logic doesn't really apply to
 			// compute shaders. The main thing we care
 			// about is the command list, so just run that:
-			RunCommandListInScope(mHackerDevice, this, &i->second.command_list, &context->call_info, false);
+			RunCommandListInScope(mHackerDevice, this, &shader_override->command_list, &context->call_info, false);
 			FlushSlotCache(this);
 			return !context->call_info.skip;
 		}
@@ -2315,7 +2434,7 @@ STDMETHODIMP_(void) HackerContext::CopyResource(THIS_
 		ClearResourceRegionHashCache(pDstResource);
 
 	TextureOverrideMatches matches;
-	find_texture_overrides_for_resource(pDstResource, &matches, NULL);
+	FindTextureOverrides(pDstResource, &matches, NULL);
 
 	if (!matches.empty()) {
 		// Use CopySubresourceRegion when copying to resized buffer
@@ -2677,6 +2796,8 @@ STDMETHODIMP_(void) HackerContext::SetShader(THIS_
 	*currentShaderHandle = pShader;
 
 	if (pShader) {
+		const ShaderRecord *record = FindShaderRecord(pShader);
+
 		// Store as current shader. Need to do this even while
 		// not hunting for ShaderOverride section in BeforeDraw
 		// We also set the current shader hash, but as an optimization,
@@ -2685,14 +2806,13 @@ STDMETHODIMP_(void) HackerContext::SetShader(THIS_
 		//
 		// grumble grumble this optimisation caught me out *TWICE* grumble grumble -DSS
 		if (!G->mShaderOverrideMap.empty() || !shader_regex_groups.empty() || (G->hunting == HUNTING_MODE_ENABLED)) {
-			ShaderMap::iterator i = lookup_shader_hash(pShader);
-			if (i != G->mShaders.end()) {
-				*currentShaderHash = i->second;
+			if (record) {
+				*currentShaderHash = record->hash;
 				LogDebug("  shader found: handle = %p, hash = %016I64x\n", *currentShaderHandle, *currentShaderHash);
 
 				if ((G->hunting == HUNTING_MODE_ENABLED) && visitedShaders) {
 					EnterCriticalSectionPretty(&G->mCriticalSection);
-					visitedShaders->insert(i->second);
+					visitedShaders->insert(record->hash);
 					LeaveCriticalSection(&G->mCriticalSection);
 				}
 			}
@@ -2707,9 +2827,16 @@ STDMETHODIMP_(void) HackerContext::SetShader(THIS_
 
 		// If the shader has been live reloaded from ShaderFixes, use the new one
 		// No longer conditional on G->hunting now that hunting may be soft enabled via key binding
-		ShaderReloadMap::iterator it = lookup_reloaded_shader(pShader);
-		if (it != G->mReloadedShaders.end() && it->second.replacement != NULL) {
-			LogDebug("  shader replaced by: %p\n", it->second.replacement);
+		ID3D11DeviceChild *replacement = nullptr;
+		if (record) {
+			replacement = record->replacement;
+		} else {
+			ShaderReloadMap::iterator it = lookup_reloaded_shader(pShader);
+			if (it != G->mReloadedShaders.end())
+				replacement = it->second.replacement;
+		}
+		if (replacement) {
+			LogDebug("  shader replaced by: %p\n", replacement);
 
 			// It might make sense to Release() the original shader, to recover memory on GPU
 			//   -Bo3b
@@ -2720,7 +2847,7 @@ STDMETHODIMP_(void) HackerContext::SetShader(THIS_
 			// If we did want to do better here we could return a wrapper object when the game
 			// creates the original shader, and manage original/replaced/reverted/etc from there.
 			//   -DSS
-			repl_shader = (ID3D11Shader*)it->second.replacement;
+			repl_shader = (ID3D11Shader*)replacement;
 		}
 
 		// Mods can also be hidden while not hunting:

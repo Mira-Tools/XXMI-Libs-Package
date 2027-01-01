@@ -117,11 +117,27 @@ struct MappedResourceInfo {
 // Any HackerDevice will be the superset object ID3D11DeviceContext1 in all cases
 // except for Win7 missing the evil platform_update.
 
+struct ShaderBindings;
+
 // Hierarchy:
 //  HackerContext <- ID3D11DeviceContext1 <- ID3D11DeviceContext <- ID3D11DeviceChild <- IUnknown
 
 class DECLSPEC_UUID("A3046B1E-336B-4D90-9FD6-234BC09B8687") HackerContext : public ID3D11DeviceContext1
 {
+public:
+	// What the maps in globals.h say about a shader the game binds, so that
+	// binding and drawing with one this context has seen lately takes neither
+	// the locks nor the lookups. Good for one generation of the maps:
+	struct ShaderRecord {
+		ID3D11DeviceChild *shader = nullptr;
+		unsigned generation = 0;
+		bool analysis_pending = false;              // Due for DeferredShaderReplacement()
+		UINT64 hash = 0;
+		ID3D11DeviceChild *replacement = nullptr;
+		ShaderOverride *shader_override = nullptr;
+		const ShaderBindings *bindings = nullptr;   // What its bytecode declares
+	};
+
 private:
 	ID3D11Device1 *mOrigDevice1;
 	ID3D11DeviceContext1 * _orig;
@@ -161,6 +177,26 @@ private:
 
 	unsigned draw_number;
 	unsigned dispatch_number;
+
+	// The shaders this context has bound lately, see ShaderRecord:
+	static constexpr size_t SHADER_RECORDS = 2048;
+	std::unique_ptr<ShaderRecord[]> mShaderRecords = std::make_unique<ShaderRecord[]>(SHADER_RECORDS);
+
+	// The same for the resources the scripts check. Only for the immediate
+	// context, which the config is reloaded on: a deferred one has to hold
+	// the lock while it reads the candidates.
+	struct ResourceRecord {
+		ID3D11Resource *resource = nullptr;
+		unsigned generation = 0;
+		bool is_buffer = false;
+		ResourceHandleInfo *handle_info = nullptr;
+	};
+	static constexpr size_t RESOURCE_RECORDS = 4096;
+	std::unique_ptr<ResourceRecord[]> mResourceRecords;
+
+	ShaderOverride* FindShaderOverride(ID3D11DeviceChild *shader, UINT64 hash);
+	bool ShaderAnalysisPending(ID3D11DeviceChild *shader);
+	const ResourceRecord* FindResourceRecord(ID3D11Resource *resource);
 
 	FlatHashMap<UINT, ID3D11Buffer*> mReadbackBuffers = FlatHashMap<UINT, ID3D11Buffer*>(64);
 
@@ -281,6 +317,13 @@ public:
 
 	// Public to allow CommandList access:
 	SlotCache mSlotCache;
+
+	// Null for a shader without a hash, which only leaves the maps to ask:
+	const ShaderRecord* FindShaderRecord(ID3D11DeviceChild *shader);
+
+	// find_texture_overrides_for_resource(), without the locks and the
+	// lookup for a resource checked lately:
+	void FindTextureOverrides(ID3D11Resource *resource, TextureOverrideMatches *matches, DrawCallInfo *call_info);
 
 	HRESULT ComputeDHash(ID3D11Texture2D* texture, UINT mipLevel, DXGI_FORMAT srvFormat, uint64_t& outHash);
 

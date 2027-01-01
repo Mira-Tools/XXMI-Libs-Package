@@ -85,8 +85,8 @@ public:
 
 	void remap(uint32_t from, uint32_t to, std::span<const uint32_t> of) override
 	{
+		retire(to);
 		std::vector<TextureOverride*> &list = remapped[to];
-		list.clear();
 		const auto i = G->mTextureOverrideMap.find(from);
 		if (i != G->mTextureOverrideMap.end())
 			for (TextureOverride &t : i->second)
@@ -96,8 +96,7 @@ public:
 	}
 	void unmap(uint32_t, uint32_t to) override
 	{
-		// Nothing may point to the list when it is gone:
-		const auto list = remapped.extract(to);
+		retire(to);
 		refresh(to);
 	}
 	void log(const std::string &line) override { LogInfo("Match: %s\n", line.c_str()); }
@@ -138,6 +137,7 @@ public:
 		places.clear();
 		facts.clear();
 		remapped.clear();
+		retired.clear();
 		indexed = false;
 	}
 
@@ -155,6 +155,14 @@ private:
 	std::unordered_map<uint32_t, std::vector<Place>> places; // by script
 	std::map<uint32_t, Facts> facts;                         // of the scripts asked for
 	std::unordered_map<uint32_t, std::vector<TextureOverride*>> remapped;
+	std::vector<decltype(remapped)::node_type> retired;
+
+	// HackerContext::FindTextureOverrides() reads the list of a buffer without the lock, so it stays until the next load.
+	void retire(uint32_t to)
+	{
+		if (auto list = remapped.extract(to))
+			retired.push_back(std::move(list));
+	}
 
 	// Resources that were already matched against the sections have to do it again.
 	void refresh(uint32_t hash) const

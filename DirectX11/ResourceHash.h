@@ -11,6 +11,7 @@
 
 #include "util.h"
 #include "DrawCallInfo.h"
+#include "Mira/EngineHooks.h"
 
 // A cache-friendly hash table implementation using:
 // - Contiguous storage(std::vector)
@@ -932,6 +933,16 @@ void find_texture_overrides_for_resource_by_hash_from_fuzzy_matches(ID3D11Resour
 // without handle info, i.e. created by 3DMigoto or the swap chain, which
 // never match a TextureOverride.
 TextureOverrideCandidates* get_texture_override_candidates(ID3D11Resource* resource);
+// Whether they are for the hash the resource has now and, as far as that is a
+// texture, for what is known about those by now. Of a buffer, only Mira/Match
+// ever outdates them before a reload:
+static inline bool texture_override_candidates_current(const ResourceHandleInfo &info)
+{
+	return info.texture_override_candidates_valid && info.texture_override_hash == info.hash
+		&& (info.type != D3D11_RESOURCE_DIMENSION_TEXTURE2D || info.texture_alias_generation == Mira::engine_hooks.texture_alias_generation.load(std::memory_order_relaxed));
+}
+// Adds the candidates whose draw context fits the call:
+void filter_texture_override_candidates(const TextureOverrideCandidates &candidates, TextureOverrideMatches *matches, DrawCallInfo *call_info);
 void find_fuzzy_texture_overrides_for_resource(ID3D11Resource* resource, TextureOverrideMatches* matches, DrawCallInfo* call_info);
 void InvalidateTextureOverrideCandidates();
 
