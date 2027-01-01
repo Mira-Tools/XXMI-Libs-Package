@@ -21,6 +21,19 @@ control_pipe = on
 
 A key is one name such as `f11`, `home`, `numpad4` or `xb_y`, optionally after `ctrl`, `shift` or `alt`. The `VK_` prefix is optional. A key without a modifier only works while the modifiers are up.
 
+Here and in the `[Key…]` sections of scripts, the buttons of a controller also have the names they have on those of others, by the place they are in:
+
+| Xbox | PlayStation | Nintendo |
+|---|---|---|
+| `xb_a`, `xb_b`, `xb_x`, `xb_y` | `ps_cross`, `ps_circle`, `ps_square`, `ps_triangle` | `ns_b`, `ns_a`, `ns_y`, `ns_x` |
+| `xb_left_shoulder`, `xb_right_shoulder` | `ps_l1`, `ps_r1` | `ns_l`, `ns_r` |
+| `xb_left_trigger`, `xb_right_trigger` | `ps_l2`, `ps_r2` | `ns_zl`, `ns_zr` |
+| `xb_left_thumb`, `xb_right_thumb` | `ps_l3`, `ps_r3` | `ns_left_stick`, `ns_right_stick` |
+| `xb_back`, `xb_start`, `xb_guide` | `ps_share` or `ps_create`, `ps_options`, `ps_ps` | `ns_minus`, `ns_plus`, `ns_home` |
+| `xb_dpad_up` and so on | `ps_dpad_up` | `ns_dpad_up` |
+
+`ps1_cross` to `ps4_cross` ask one controller, and a trigger can have `> 128` after it, as with `xb`. These are names only. Every controller is read through XInput, so one of Sony or Nintendo has to be presented as an Xbox controller, as Steam does. The touchpad, the microphone button and the capture button have no place there.
+
 `mods_key` gives way to anything else that uses the same keys: `reload_key`, the reload, wipe, hunting and performance keys of `[Hunting]`, and any script. It then stays off, with a notice in the game. The `hotkeys` reply of the control channel names the winner.
 
 A mistake in the file keeps all the previous settings, and the notice names the line. A setting that this version does not know is only noted in the log.

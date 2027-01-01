@@ -228,7 +228,7 @@ void warn(const std::wstring &what)
 
 bool known_key(std::string_view name)
 {
-	if (name.starts_with("xb")) try {
+	if (name.starts_with("xb") || name.starts_with("ps") || name.starts_with("ns")) try {
 		XInputButton probe(wide(name).c_str());
 		return true;
 	} catch (...) {
@@ -243,7 +243,7 @@ std::vector<std::string> codes(std::string_view chord)
 	std::vector<std::string> out;
 	for (const auto &key : pressed_keys(chord)) {
 		const int code = ParseVKey(wide(key).c_str());
-		out.push_back(code > 0 ? std::to_string(code) : key);
+		out.push_back(code > 0 ? std::to_string(code) : utf8(lower(XboxButtonName(wide(key).c_str()))));
 	}
 	std::sort(out.begin(), out.end());
 	return out;

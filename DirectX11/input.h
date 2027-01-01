@@ -96,6 +96,10 @@ public:
 	bool CheckState() override;
 };
 
+// Of a button by its name on a PlayStation or Nintendo controller, such as PS_CROSS or NS2_ZL, the Xbox one in the same
+// place. Any other name comes back as it is:
+wstring XboxButtonName(const wchar_t *name);
+
 // -----------------------------------------------------------------------------
 // InputButtonList allows multiple InputButtons to be combined:
 class InputButtonList : public InputButton {

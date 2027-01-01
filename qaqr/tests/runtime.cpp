@@ -11,6 +11,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi1_4.h>
+#include <xinput.h>
 
 #include <atomic>
 #include <cmath>
@@ -41,6 +42,17 @@ std::atomic<bool> stopping;
 std::atomic<int> down[2]; // the keys that are held
 
 SHORT WINAPI pressed(int key) { return key && (key == down[0] || key == down[1]) ? SHORT(0x8000) : SHORT(0); }
+
+std::atomic<unsigned> buttons; // of a controller, with its right trigger above them
+DWORD WINAPI controller(DWORD index, XINPUT_STATE *state)
+{
+	if (index)
+		return ERROR_DEVICE_NOT_CONNECTED;
+	*state = {};
+	state->Gamepad.wButtons = WORD(buttons);
+	state->Gamepad.bRightTrigger = BYTE(buttons >> 16);
+	return ERROR_SUCCESS;
+}
 
 using GetDesc = HRESULT(STDMETHODCALLTYPE *)(IDXGIAdapter *, DXGI_ADAPTER_DESC *);
 GetDesc real_desc;
@@ -223,6 +235,8 @@ global $lamp = 0
 global $held = 0
 global $late = 0
 global $ran = 0
+global $cross = 0
+global $trigger = 0
 [KeyCoat]
 key = no_modifiers VK_F8
 type = cycle
@@ -250,6 +264,17 @@ $late = 1
 key = VK_F17
 $gate = 1
 $ran = 0
+[KeyCross]
+key = PS_CROSS
+type = hold
+$cross = 1
+[KeyTrigger]
+key = NS1_ZR > 100
+type = hold
+$trigger = 1
+[KeyOther]
+key = ctrl PS2_CIRCLE
+$trigger = 2
 [CommandListRan]
 $ran = $ran + 1
 [TextureOverrideCoat]
@@ -517,6 +542,17 @@ int operate(const fs::path &root)
 	wait_frames(2);
 	CHECK(has(t.ask("perf"), "\"frames\":0,"));
 
+	// Controllers of others by the same places, which only one that looks like an Xbox one presses:
+	CHECK(has(t.list, R"("section":"keycross","type":"hold","keys":["ps_cross"])") && t.value(keys + "cross") == 0);
+	Sleep(4000); // controllers that were not there are looked for once in a while
+	buttons = XINPUT_GAMEPAD_A | 90 << 16;
+	wait_frames(4);
+	CHECK(t.value(keys + "cross") == 1 && t.value(keys + "trigger") == 0);
+	buttons = 101 << 16;
+	wait_frames(4);
+	CHECK(t.value(keys + "cross") == 0 && t.value(keys + "trigger") == 1);
+	buttons = 0;
+
 	// ---- Hidden ----
 	const std::string paint = "paint.ini\\\\";
 	wait_frames(3);
@@ -636,7 +672,7 @@ int render(const wchar_t *dll, const fs::path &root)
 	REQUIRE(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) && SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))));
 	real_desc = reinterpret_cast<GetDesc>(replace(*reinterpret_cast<void ***>(adapter) + 8, some_vendor));
 	const HMODULE runtime = LoadLibraryW(dll);
-	REQUIRE(runtime && replace_import(runtime, "GetAsyncKeyState", pressed));
+	REQUIRE(runtime && replace_import(runtime, "GetAsyncKeyState", pressed) && replace_import(runtime, "XInputGetState", controller));
 
 	WNDCLASSW type{};
 	type.lpfnWndProc = DefWindowProcW;

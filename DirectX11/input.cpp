@@ -314,6 +314,53 @@ static EnumName_t<const wchar_t *, WORD> XInputButtons[] = {
 	{L"GUIDE", 0x400}, /* Requires undocumented XInputGetStateEx call in xinput 1.3 / 1.4 */
 };
 
+// What the same place on the controllers of others is called. Everything is read through XInput, so these only press
+// something on such a controller when Steam, a driver or the game's own support presents it as an Xbox one. Buttons that
+// one has none of, such as the touchpad, cannot be had that way.
+static const struct { const wchar_t *xbox, *playstation, *nintendo; } PadNames[] = {
+	{L"A", L"CROSS", L"B"},
+	{L"B", L"CIRCLE", L"A"},
+	{L"X", L"SQUARE", L"Y"},
+	{L"Y", L"TRIANGLE", L"X"},
+	{L"LEFT_SHOULDER", L"L1", L"L"},
+	{L"RIGHT_SHOULDER", L"R1", L"R"},
+	{L"LEFT_TRIGGER", L"L2", L"ZL"},
+	{L"RIGHT_TRIGGER", L"R2", L"ZR"},
+	{L"LEFT_THUMB", L"L3", L"LEFT_STICK"},
+	{L"RIGHT_THUMB", L"R3", L"RIGHT_STICK"},
+	{L"BACK", L"SHARE", L"MINUS"},
+	{L"BACK", L"CREATE", L"MINUS"},
+	{L"START", L"OPTIONS", L"PLUS"},
+	{L"GUIDE", L"PS", L"HOME"},
+	{L"DPAD_UP", L"DPAD_UP", L"DPAD_UP"},
+	{L"DPAD_DOWN", L"DPAD_DOWN", L"DPAD_DOWN"},
+	{L"DPAD_LEFT", L"DPAD_LEFT", L"DPAD_LEFT"},
+	{L"DPAD_RIGHT", L"DPAD_RIGHT", L"DPAD_RIGHT"},
+};
+
+// PS_, PS1_ and so on to PS4_, the same with NS, and XB:
+static bool IsPadButton(const wchar_t *name)
+{
+	if (_wcsnicmp(name, L"XB", 2) && _wcsnicmp(name, L"PS", 2) && _wcsnicmp(name, L"NS", 2))
+		return false;
+	name += 2;
+	return *name == L'_' || (*name >= L'1' && *name <= L'4' && name[1] == L'_');
+}
+
+wstring XboxButtonName(const wchar_t *name)
+{
+	if (!IsPadButton(name) || !_wcsnicmp(name, L"XB", 2))
+		return name;
+	const bool playstation = !_wcsnicmp(name, L"PS", 2);
+	const size_t start = wcschr(name, L'_') + 1 - name, length = wcscspn(name + start, L" >");
+	for (const auto &pad : PadNames) {
+		const wchar_t *button = playstation ? pad.playstation : pad.nintendo;
+		if (wcslen(button) == length && !_wcsnicmp(name + start, button, length))
+			return L"XB" + wstring(name + 2, start - 2) + pad.xbox + (name + start + length);
+	}
+	return name;
+}
+
 // This function is parsing strings with formats such as:
 //
 // XB_DPAD_DOWN           - dpad down on any controller
@@ -333,11 +380,15 @@ XInputButton::XInputButton(const wchar_t *keyName) :
 {
 	int i, threshold = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
 	BYTE *trigger;
+	wstring xbox_name;
 
 	if (!_wcsnicmp(keyName, L"no_", 3)) {
 		invert = true;
 		keyName += 3;
 	}
+
+	xbox_name = XboxButtonName(keyName);
+	keyName = xbox_name.c_str();
 
 	if (_wcsnicmp(keyName, L"XB", 2))
 		throw keyParseError;
@@ -493,7 +544,7 @@ static InputButton* SingleButton(const wchar_t *keyName)
 
 	if (ParseVKey(name) >= 0)
 		return new VKInputButton(keyName);
-	if (!_wcsnicmp(name, L"XB", 2))
+	if (IsPadButton(name))
 		return new XInputButton(keyName);
 	return nullptr;
 }
