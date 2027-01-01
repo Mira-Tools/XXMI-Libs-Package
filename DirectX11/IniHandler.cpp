@@ -27,6 +27,7 @@
 #include "Mira/MediaScript.h"
 #include "Mira/ShaderCompiles.h"
 #include "Mira/ScriptFiles.h"
+#include "Mira/LoadMemory.h"
 #include <chrono>
 
 #include "vector"
@@ -233,14 +234,16 @@ struct WStringInsensitiveEquality {
 // Unsorted set for fast case insensitive key lookups by name
 typedef std::unordered_set<wstring, WStringInsensitiveHash, WStringInsensitiveEquality> IniSectionSet;
 
-// What the lines are pieces of: the text of every script, and the namespaces and
-// paths, which all lines of a script share. Both go with the sections.
-static std::deque<wstring> ini_texts;
+// Has the sections, their lines, and the text of every script these are pieces of. A
+// container that outlives Renew() has to be a new one, even when it is empty:
+static Mira::LoadMemory &ini_memory = *new Mira::LoadMemory;
+
+// The namespaces and paths, which all lines of a script share. They go with the sections.
 static std::deque<wstring> ini_names;
 static const wstring no_ini_name;
 
 struct IniSection {
-	IniSectionVector kv_vec;
+	IniSectionVector kv_vec{ &ini_memory };
 
 	// One bit for each key, by its length and first character. Most of
 	// the keys a section is asked for it does not have:
@@ -276,9 +279,9 @@ struct IniSection {
 };
 
 // std::map is used so this is sorted for iterating over a prefix:
-typedef std::map<wstring, IniSection, WStringInsensitiveLess> IniSections;
+typedef std::pmr::map<wstring, IniSection, WStringInsensitiveLess> IniSections;
 
-IniSections ini_sections;
+IniSections ini_sections{ &ini_memory };
 std::unordered_set<wstring> recursive_includes;
 
 // A section is asked for every key it could have, one after the other.
@@ -478,32 +481,30 @@ void for_each_ini_section(const wchar_t *prefix, const std::function<void(const 
 // The settings of the global sections stay, as a few are still looked up later on.
 static void ReleaseScriptSections()
 {
-	std::erase_if(ini_sections, [](const auto &section) {
-		const wchar_t *name = section.first.c_str();
-		return SectionPrefix(name) || IsCommandListSection(name);
-	});
-	last_section_found = ini_sections.end();
+	Mira::LoadMemory::Blocks scripts = ini_memory.Renew();
+	IniSections kept(&ini_memory);
 
-	// Of the text only their lines:
-	size_t size = 0;
 	for (const auto &section : ini_sections) {
-		for (const IniLine &line : section.second.kv_vec)
-			size += line.raw_line.size() + 1;
-	}
-	std::deque<wstring> scripts;
-	std::swap(scripts, ini_texts);
-	wstring &text = ini_texts.emplace_back();
-	text.reserve(size);
-	for (auto &section : ini_sections) {
-		for (IniLine &line : section.second.kv_vec) {
-			const wchar_t *from = line.raw_line.data(), *to = text.data() + text.size();
-			text.append(line.raw_line).append(1, L'\n');
+		const wchar_t *name = section.first.c_str();
+		if (SectionPrefix(name) || IsCommandListSection(name))
+			continue;
+
+		IniSection &copy = kept.emplace_hint(kept.end(), section.first, section.second)->second;
+		for (IniLine &line : copy.kv_vec) {
+			const wchar_t *from = line.raw_line.data();
+			const size_t length = line.raw_line.size();
+			wchar_t *to = static_cast<wchar_t*>(ini_memory.allocate((length + 1) * sizeof(wchar_t), alignof(wchar_t)));
+			wmemcpy(to, from, length);
+			to[length] = L'\0';
 			for (std::wstring_view *piece : { &line.first, &line.second, &line.raw_line }) {
 				if (!piece->empty())
 					*piece = std::wstring_view(to + (piece->data() - from), piece->size());
 			}
 		}
 	}
+
+	ini_sections.swap(kept);
+	last_section_found = ini_sections.end();
 }
 
 static void ParseIniSectionLine(std::wstring_view wline, wstring *section,
@@ -708,7 +709,7 @@ class IniTextParser
 {
 	wstring section, ini_path;
 	IniSection* section_entry = NULL;
-	IniSection collected; // of its lines
+	IniSection collected{ IniSectionVector() }; // of its lines
 	const wstring *shared_namespace = &no_ini_name, *shared_path = &no_ini_name;
 
 	int warn_duplicates = 1;
@@ -808,9 +809,9 @@ bool IniTextParser::ParseLine(const wchar_t *line, size_t len)
 	return true;
 }
 
-static void ParseIniText(wstring &&decoded, const wstring *ini_namespace)
+// The text has to stay where it is for as long as its sections do.
+static void ParseIniText(std::wstring_view text, const wstring *ini_namespace)
 {
-	const wstring &text = ini_texts.emplace_back(std::move(decoded));
 	IniTextParser parser(ini_namespace);
 
 	ForEachIniLine(text, [&](const wchar_t *line, size_t len) {
@@ -819,7 +820,7 @@ static void ParseIniText(wstring &&decoded, const wstring *ini_namespace)
 	parser.FinishSection();
 }
 
-static void ParseIniExcerpt(const wchar_t *excerpt)
+static void ParseIniExcerpt(std::wstring_view excerpt)
 {
 	ParseIniText(excerpt, NULL);
 }
@@ -844,20 +845,22 @@ static void ParseIniExcerpt(const wchar_t *excerpt)
 // it, make sure you delay calling it until after the log file has been opened!
 static void ParseNamespacedIniFile(const wchar_t *ini, const wstring *ini_namespace)
 {
-	wstring text;
-	if (!Mira::ReadScript(ini, &text)) {
+	std::wstring_view text;
+	string buffer;
+	if (!Mira::ReadScript(ini, &ini_memory, &buffer, &text)) {
 		LogOverlay(LOG_WARNING, "  Error opening %S\n", ini);
 		return;
 	}
 
-	ParseIniText(std::move(text), ini_namespace);
+	ParseIniText(text, ini_namespace);
 }
 
 static void ParseIniFile(const wchar_t *ini)
 {
-	ini_sections.clear();
+	Mira::LoadMemory::Blocks last_load = ini_memory.Renew();
+	IniSections empty(&ini_memory);
+	ini_sections.swap(empty);
 	last_section_found = ini_sections.end();
-	ini_texts.clear();
 	ini_names.clear();
 
 	return ParseNamespacedIniFile(ini, NULL);
@@ -1085,7 +1088,7 @@ static void ParseIniFolder(Mira::ScriptFiles &scripts, Mira::ScriptFiles::Folder
 		ini_namespace.assign(rel_path).append(1, L'\\').append(file->name);
 		LogInfo("    Processing \"%S\"\n", file->path.c_str());
 		if (scripts.Ready(*file).read)
-			ParseIniText(std::move(file->text), &ini_namespace);
+			ParseIniText(file->text, &ini_namespace);
 		else
 			LogOverlay(LOG_WARNING, "  Error opening %S\n", file->path.c_str());
 	}
@@ -1102,7 +1105,7 @@ static void ParseIniFilesRecursive(wchar_t *migoto_path, const wstring &rel_path
 {
 	Mira::ScriptFiles scripts(wstring(migoto_path) + rel_path, [&exclude](const wchar_t *name) {
 		return matches_globbing_vector(name, exclude);
-	});
+	}, &ini_memory);
 
 	ParseIniFolder(scripts, scripts.Root(), rel_path);
 }

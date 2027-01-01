@@ -1,6 +1,7 @@
 #include "HackerDevice.h"
 
 #include <functional>
+#include <memory_resource>
 #include <string_view>
 
 void FlagConfigReload(HackerDevice *device, void *private_data);
@@ -44,7 +45,7 @@ struct IniLine {
 // Whereas settings within a section are in the same order they were in the ini
 // file. This will become more important as shader overrides gains more
 // functionality and dependencies between different features form:
-typedef std::vector<IniLine> IniSectionVector;
+typedef std::pmr::vector<IniLine> IniSectionVector;
 
 template<typename T>
 struct IniValueTypeName

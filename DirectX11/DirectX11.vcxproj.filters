@@ -648,6 +648,9 @@
     <ClInclude Include="Mira\ShaderCompiles.h">
       <Filter>Mira</Filter>
     </ClInclude>
+    <ClInclude Include="Mira\LoadMemory.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
     <ClInclude Include="Mira\ScriptFiles.h">
       <Filter>Mira</Filter>
     </ClInclude>

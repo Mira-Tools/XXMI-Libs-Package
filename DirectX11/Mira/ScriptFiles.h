@@ -6,6 +6,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <memory_resource>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -20,9 +21,9 @@
 namespace Mira {
 
 // The text of a script, as the C runtime reads a text file: a line ends with a newline alone, Ctrl+Z ends the text.
-// Without the byte order mark of UTF-8. False when the file cannot be read.
-bool ReadScript(const wchar_t *path, std::wstring *text);
-std::wstring DecodeScript(std::string &&bytes);
+// Without the byte order mark of UTF-8, and with a null character behind it. False when the file cannot be read.
+// The bytes of the file go through the buffer, to be used again for the next one.
+bool ReadScript(const wchar_t *path, std::pmr::memory_resource *memory, std::string *buffer, std::wstring_view *text);
 
 class ScriptFiles {
 public:
@@ -35,7 +36,7 @@ public:
 		friend ScriptFiles;
 		enum : int { WAITING, TAKEN, DONE };
 		std::atomic<int> state = WAITING;
-		virtual void Run(ScriptFiles &files) = 0;
+		virtual void Run(ScriptFiles &files, std::string *buffer) = 0;
 	public:
 		virtual ~Work() = default;
 	};
@@ -44,9 +45,9 @@ public:
 		std::wstring path;
 		std::wstring_view name; // in the names of its folder
 		bool read = false;
-		std::wstring text;
+		std::wstring_view text; // in the memory given
 	private:
-		void Run(ScriptFiles &files) override;
+		void Run(ScriptFiles &files, std::string *buffer) override;
 	};
 
 	struct Folder final : Work {
@@ -59,11 +60,11 @@ public:
 		std::vector<std::unique_ptr<File>> files;     // the scripts
 		std::vector<std::unique_ptr<Folder>> folders; // without . and ..
 	private:
-		void Run(ScriptFiles &files) override;
+		void Run(ScriptFiles &files, std::string *buffer) override;
 	};
 
 	// Begins with a folder and goes on with all folders in it.
-	ScriptFiles(std::wstring path, Excluded excluded);
+	ScriptFiles(std::wstring path, Excluded excluded, std::pmr::memory_resource *memory);
 	~ScriptFiles();
 	ScriptFiles(const ScriptFiles&) = delete;
 	ScriptFiles &operator=(const ScriptFiles&) = delete;
@@ -81,11 +82,13 @@ private:
 
 	void Finish(Work &work);
 	static bool Take(Work &work);
-	void Do(Work &work);
+	void Do(Work &work, std::string *buffer);
 	void Add(const std::vector<Work*> &more);
 	static void CALLBACK Thread(PTP_CALLBACK_INSTANCE, void *files, PTP_WORK);
 
 	Excluded excluded;
+	std::pmr::memory_resource *memory;
+	std::string buffer; // of the caller, every thread has its own
 	PTP_WORK pool = nullptr;
 	std::mutex mutex;
 	std::deque<Work*> waiting;

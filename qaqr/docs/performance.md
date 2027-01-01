@@ -32,7 +32,7 @@ A `Map` of a buffer is passed on as it is unless `cache_resource_data` or `track
 ## Loading and reloading
 
 - The lower case of characters past ASCII comes from a table filled in from the C runtime as they are met. It is only used between `enter_config_locale()` and `leave_config_locale()`.
-- The lines of the sections are pieces of the text of their file (`ini_texts`), not copies, and share the name of its namespace (`ini_names`). They keep the case they were written in. A piece does not end with a null character. Whoever needs a line for longer than the load makes a copy.
+- The lines of the sections are pieces of the text of their file, not copies, and share the name of its namespace (`ini_names`). They keep the case they were written in. A piece does not end with a null character. Whoever needs a line for longer than the load makes a copy.
 - A key is looked for among the lines of its section, after one bit per key has told whether it can be there at all.
 - The last section found is remembered, as it is asked for every key it could have, and so is that the next one is asked for after it. Code that removes sections from `ini_sections` has to reset `last_section_found`.
 - The folders and files of an `include_recursive` are listed, read and decoded ahead of the parser by up to three threads of the pool Windows keeps for a process (`Mira/ScriptFiles`). There are none outside a load. The parser takes them in the same order as before, and reads itself what no thread has got to, so it never waits for a thread that cannot start.
@@ -41,7 +41,7 @@ A `Map` of a buffer is passed on as it is unless `cache_resource_data` or `track
 
 ## Memory
 
-- The text of the scripts is released once it is parsed (`ReleaseScriptSections()`). Sections without a name of their own, such as `[Hunting]` or `[Rendering]`, stay. Anything that wants to read another section has to do so while the config is loaded, and keep what it needs, as `Mira/Scripts` does for the keys it lists and `Mira::Match::Keep()` for the meshes that are still looked for.
+- The text of the scripts is released once it is parsed (`ReleaseScriptSections()`). It, the lines and the sections are in memory of their own (`Mira/LoadMemory.h`), which goes back to Windows in one piece instead of leaving holes in the heap. A container with that memory has to be made anew after `Renew()`, even an empty one. Sections without a name of their own, such as `[Hunting]` or `[Rendering]`, stay. Anything that wants to read another section has to do so while the config is loaded, and keep what it needs, as `Mira/Scripts` does for the keys it lists and `Mira::Match::Keep()` for the meshes that are still looked for.
 - Expression trees, the empty lists of `if` blocks, and the arguments and resource pools most commands do not use are not kept either.
 - The original bytecode of every shader is kept compressed, and once for all shaders created from the same code (`ShaderBytecode.h`).
 - With `hunting = 0` in the `d3dx.ini`, and no `dump_usage`, the history of every resource hash is not collected. Setting `hunting` and reloading starts it, for the resources created from then on.

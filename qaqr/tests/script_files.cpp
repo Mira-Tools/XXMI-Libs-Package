@@ -8,7 +8,9 @@
 #include <random>
 #include <set>
 #include <share.h>
+#include <psapi.h>
 #include "../../DirectX11/Mira/ScriptFiles.cpp"
+#include "../../DirectX11/Mira/LoadMemory.h"
 
 namespace fs = std::filesystem;
 using Mira::ScriptFiles;
@@ -22,6 +24,8 @@ static void check(bool ok, const char *what)
 		failures++;
 	}
 }
+
+static Mira::LoadMemory memory;
 
 static const fs::path folder = fs::absolute("script_files");
 
@@ -51,6 +55,7 @@ static void texts()
 	std::mt19937 random(7);
 	const std::string parts[] = { "\r\n", "\r\n", "\r\n", "\n", "\r", "a", "[Section]", "key = value and more of it", " ", "\xe4\xb8\xad", "\xf0\x9f\x98\x80", "\xff", "\xe4", std::string(1, '\0'), "\xef\xbb\xbf" };
 	const fs::path path = folder / "text.ini";
+	std::string buffer;
 	size_t different = 0;
 
 	for (int i = 0; i < 3000; i++) {
@@ -63,15 +68,15 @@ static void texts()
 		if (i % 7 == 0)
 			bytes.insert(random() % (bytes.size() + 1), 1, '\x1a');
 		write(path, bytes);
-		std::wstring text;
-		different += !Mira::ReadScript(path.c_str(), &text) || text != reference(path);
+		std::wstring_view text;
+		different += !Mira::ReadScript(path.c_str(), &memory, &buffer, &text) || text != reference(path) || text.data()[text.size()];
 	}
 	check(!different, "the text is that of a file read in text mode");
 
-	std::wstring text = L"kept";
-	check(!Mira::ReadScript((folder / "none.ini").c_str(), &text) && text == L"kept", "a file that is not there");
+	std::wstring_view text = L"kept";
+	check(!Mira::ReadScript((folder / "none.ini").c_str(), &memory, &buffer, &text) && text == L"kept", "a file that is not there");
 	write(path, "");
-	check(Mira::ReadScript(path.c_str(), &text) && text.empty(), "an empty one");
+	check(Mira::ReadScript(path.c_str(), &memory, &buffer, &text) && text.empty(), "an empty one");
 }
 
 static bool excluded(const wchar_t *name) { return !wcsncmp(name, L"DISABLED", 8); }
@@ -107,7 +112,7 @@ static void visit(ScriptFiles &files, ScriptFiles::Folder &at, std::set<std::wst
 	for (auto &file : at.files) {
 		files.Ready(*file);
 		check(file->read && file->path == at.path + L"\\" + std::wstring(file->name), "a script is read");
-		out->insert(L"script " + file->path + L" " + file->text);
+		out->insert(L"script " + file->path + L" " + std::wstring(file->text));
 	}
 	for (auto &inner : at.folders)
 		visit(files, files.Ready(*inner), out);
@@ -133,7 +138,7 @@ static void folders()
 	walk(root, &expected);
 	for (int i = 0; i < 20; i++) {
 		actual.clear();
-		ScriptFiles files(root.wstring(), excluded);
+		ScriptFiles files(root.wstring(), excluded, &memory);
 		visit(files, files.Root(), &actual);
 		check(actual == expected, "every folder and file is there once");
 	}
@@ -141,13 +146,38 @@ static void folders()
 
 	// Given up in the middle:
 	for (int i = 0; i < 200; i++) {
-		ScriptFiles files(root.wstring(), excluded);
+		ScriptFiles files(root.wstring(), excluded, &memory);
 		if (i % 2)
 			files.Ready(*files.Root().folders[i % files.Root().folders.size()]);
 	}
 
-	ScriptFiles none((folder / "none").wstring(), excluded);
+	ScriptFiles none((folder / "none").wstring(), excluded, &memory);
 	check(!none.Root().found && none.Root().names.empty(), "a folder that is not there");
+}
+
+static void blocks()
+{
+	struct Piece { char *at; size_t size; char fill; };
+	std::mt19937 random(5);
+	std::vector<Piece> pieces;
+	Mira::LoadMemory::Blocks first;
+	for (int i = 0; i < 4000; i++) {
+		if (i == 2000)
+			first = memory.Renew();
+		const size_t size = i % 100 ? random() % 3000 + 1 : random() % 3000000 + 1, alignment = size_t(1) << random() % 7;
+		char *at = static_cast<char*>(memory.allocate(size, alignment));
+		check(!(uintptr_t(at) & (alignment - 1)), "memory is aligned");
+		memset(at, char(i), size);
+		pieces.push_back({ at, size, char(i) });
+	}
+	check(std::all_of(pieces.begin(), pieces.end(), [](const Piece &p) { return std::all_of(p.at, p.at + p.size, [&](char c) { return c == p.fill; }); }), "no piece is part of another");
+
+	PROCESS_MEMORY_COUNTERS_EX before = {}, after = {};
+	GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&before, sizeof(before));
+	first = {};
+	(void)memory.Renew();
+	GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&after, sizeof(after));
+	check(after.PrivateUsage + 50000000 < before.PrivateUsage, "it goes back to Windows");
 }
 
 int main()
@@ -155,6 +185,7 @@ int main()
 	fs::remove_all(folder);
 	texts();
 	folders();
+	blocks();
 	fs::remove_all(folder);
 	if (failures)
 		return 1;
