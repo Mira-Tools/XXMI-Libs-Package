@@ -40,6 +40,10 @@ void Section(const std::wstring &section, const void *lines, size_t count);
 void Line(const wchar_t *section, const void *lines, size_t index);
 // A line of a section is about to move up. Called for every line in order.
 void Moved(const void *lines, size_t from, size_t to);
+// A file that is no script. Marks folders whose keys are silenced.
+void OtherFile(const std::wstring &folder, const wchar_t *name);
+// False when a [Key...] section must not bind its keys.
+bool KeysBound(const std::wstring &path);
 void Key(const wchar_t *section, KeyOverrideType type, const std::shared_ptr<KeyOverrideBase> &key);
 void Warned();
 void Loaded();

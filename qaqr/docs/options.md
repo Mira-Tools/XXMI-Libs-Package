@@ -1,0 +1,69 @@
+# Settings of the runtime
+
+Two optional files beside `d3d11.dll` hold what `d3dx.ini` has no place for. Both are read at startup and on every reload. Without them nothing changes.
+
+## mira-options.ini
+
+```ini
+[mira]
+mods_key = f11
+reload_key = off
+menu_only = off
+control_pipe = on
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `mods_key` | `off` | Hides every Mod and shows the game's own draws, and the next press shows the Mods again. |
+| `reload_key` | `off` | Reloads the scripts, besides the `reload_config` key of `d3dx.ini`, which stays as it is. |
+| `menu_only` | `off` | On, the `[Key…]` sections of scripts take no keyboard or controller input. |
+| `control_pipe` | `on` | Off, the [control channel](control.md) is closed. |
+
+A key is one name such as `f11`, `home`, `numpad4` or `xb_y`, optionally after `ctrl`, `shift` or `alt`. The `VK_` prefix is optional. A key without a modifier only works while the modifiers are up.
+
+`mods_key` gives way to anything else that uses the same keys: `reload_key`, the reload, wipe, hunting and performance keys of `[Hunting]`, and any script. It then stays off, with a notice in the game. The `hotkeys` reply of the control channel names the winner.
+
+A mistake in the file keeps all the previous settings, and the notice names the line. A setting that this version does not know is only noted in the log.
+
+### While Mods are hidden
+
+Hiding uses the engine's switch behind `show_original` and works without hunting. No draw reaches a script, and shaders that were patched or replaced go back to the game's. `[Present]` and the other global lists keep running, so an on-screen menu that a script draws there stays visible, but its keys do nothing. A held key is let go. A reload shows the Mods again.
+
+## Silencing one Mod
+
+When two Mods use the same key, put an empty file named `mira-menu-only.txt` into the folder of the one whose keys should go, and reload. It covers the scripts in that folder and below. The control channel and your own keys still work on them.
+
+## Keys of your own
+
+`mira-binds.ini` gives keys to animation tracks and to `[Key…]` sections, also to silenced ones.
+
+```ini
+[BindIdle]
+key = ctrl f5
+file = Mods\Pack\body.ini
+track = Idle
+action = toggle
+
+[BindHalfSpeed]
+key = ctrl f6
+file = Mods\Pack\body.ini
+action = speed
+speed = 0.5
+
+[BindCoat]
+key = ctrl f7
+file = Mods\Pack\coat.ini
+section = KeyCoat
+action = back
+```
+
+| Setting | Meaning |
+|---|---|
+| `key` | As above. Several binds and scripts can share a key and then all respond. |
+| `file` | The script's path from the runtime's folder. |
+| `track` | A track's name. Without it the first track of the file. |
+| `section` | A `[Key…]` section instead of a track. |
+| `action` | For a track `toggle` (default), `play`, `pause`, `stop` or `speed`. For a section `press` (default) or, for a cycle, `back`. |
+| `speed` | 0.1 to 4, for `action = speed`. |
+
+`press` acts like the section's own key, including `hold`. A bind that is incomplete or has no target is left out with a notice, and the others work. The keys follow the same rules as those of scripts: they need the game window in front when `check_foreground_window` is on, and `toggle_input` can switch them off.

@@ -7,8 +7,12 @@
 #include "globals.h"
 #include "IniHandler.h"
 #include "Override.h"
+#include "input.h"
+#include "vkeys.h"
 
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 #include <set>
 
 // The engine keeps the state of its keys to itself.
@@ -88,6 +92,7 @@ namespace {
 using Control::Error;
 
 constexpr uint32_t None = UINT32_MAX;
+constexpr const wchar_t *Marker = L"mira-menu-only.txt";
 
 struct Script {
 	std::wstring path;
@@ -101,6 +106,7 @@ struct KeySection {
 	uint32_t script;
 	KeyOverrideType type;
 	std::shared_ptr<KeyOverrideBase> key;
+	bool bound;
 };
 struct AnimationSection { std::wstring id; uint32_t script; bool curve; };
 // Where another file's lines start in a section like [Present]. Kept only for
@@ -108,6 +114,8 @@ struct AnimationSection { std::wstring id; uint32_t script; bool curve; };
 struct Part { const void *lines; size_t start; uint32_t script; };
 
 struct State {
+	Options options;
+	std::vector<Bind> binds;
 	uint32_t generation = 0, warnings = 0;
 
 	std::vector<Script> files;
@@ -116,7 +124,10 @@ struct State {
 	std::vector<AnimationSection> sections;
 	std::vector<Part> parts;
 	size_t moved = 0; // parts already past in Moved()
+	std::vector<std::wstring> silent; // folders in lower case, ending in a backslash
 	std::unique_ptr<Animations> animations = std::make_unique<Animations>(), previous;
+	std::string mods_key_lost; // the shortcut that has the key instead, or
+	uint32_t mods_key_owner = None; // the script key
 
 	// What clients ask for, built for the first request of a generation.
 	std::vector<std::string> paths;
@@ -128,8 +139,9 @@ struct State {
 	size_t line = 0;
 
 	HackerDevice *device = nullptr;
+	bool fresh = false; // no keys were handled since the scripts were loaded
 	Control::Service service;
-	bool pipe_tried = false;
+	bool pipe_tried = false; // with the present options
 };
 
 State &state()
@@ -159,6 +171,29 @@ void warn(const std::wstring &what)
 {
 	++state().warnings;
 	LogOverlayW(LOG_WARNING, L"%ls\n", what.c_str());
+}
+
+bool known_key(std::string_view name)
+{
+	if (name.starts_with("xb")) try {
+		XInputButton probe(wide(name).c_str());
+		return true;
+	} catch (...) {
+		return false;
+	}
+	return !name.starts_with("0x") && ParseVKey(wide(name).c_str()) > 0;
+}
+
+// The keys of a chord in order, so that two spellings of a key compare equal.
+std::vector<std::string> codes(std::string_view chord)
+{
+	std::vector<std::string> out;
+	for (const auto &key : pressed_keys(chord)) {
+		const int code = ParseVKey(wide(key).c_str());
+		out.push_back(code > 0 ? std::to_string(code) : key);
+	}
+	std::sort(out.begin(), out.end());
+	return out;
 }
 
 const std::wstring &space_of(const Script &file) { return file.name_space.empty() ? file.path : file.name_space; }
@@ -294,9 +329,11 @@ Control::KeyItem describe(const KeySection &section)
 	out.scope = script_scope(section.script);
 	out.section = section_name(section.id, wcslen(L"Key"), script);
 	out.type = utf8(lookup_enum_name(KeyOverrideTypeNames, section.type));
-	out.keys = chords(section.id, L"Key");
-	if (section.type == KeyOverrideType::CYCLE)
-		out.back = chords(section.id, L"Back");
+	if (section.bound) {
+		out.keys = chords(section.id, L"Key");
+		if (section.type == KeyOverrideType::CYCLE)
+			out.back = chords(section.id, L"Back");
+	}
 	if (auto *cycle = dynamic_cast<KeyOverrideCycle *>(section.key.get())) {
 		out.steps = uint32_t(MiraKeyAccess::steps(*cycle));
 		out.current = MiraKeyAccess::current(*cycle, s.device);
@@ -314,7 +351,7 @@ public:
 	Control::Status status() override
 	{
 		const auto &s = state();
-		return {true, hidden, false, G->gReloadConfigPending, s.generation, uint32_t(s.files.size()), s.warnings};
+		return {true, hidden, s.options.menu_only, G->gReloadConfigPending, s.generation, uint32_t(s.files.size()), s.warnings};
 	}
 
 	void describe(Control::Snapshot &out) override
@@ -333,6 +370,7 @@ public:
 	void hotkeys(Control::Hotkeys &out) override
 	{
 		auto &s = state();
+		out.menuOnly = s.options.menu_only;
 		out.hunting = G->hunting == HUNTING_MODE_ENABLED;
 		std::unordered_map<uint32_t, uint32_t> places;
 		for (const auto &section : s.keys) {
@@ -346,8 +384,15 @@ public:
 				out.files.push_back(std::move(path));
 			item.file = place->second;
 		}
-		out.shortcuts.push_back({"framework:reload", shown(setting(L"Hunting", L"reload_config"))});
+		auto &mods = out.shortcuts.emplace_back(Control::Shortcut{"framework:mods_key", shown(s.options.mods_key)});
+		mods.row = s.mods_key_lost;
+		if (s.mods_key_owner != None)
+			mods.index = s.mods_key_owner;
+		out.shortcuts.push_back({"framework:reload", shown(s.options.reload_key.empty() ?
+			setting(L"Hunting", L"reload_config") : s.options.reload_key)});
 		out.shortcuts.push_back({"framework:capture", shown(setting(L"Hunting", L"analyse_frame"))});
+		for (const auto &bind : s.binds)
+			out.shortcuts.push_back({"bind:" + bind.name, shown(bind.key)});
 	}
 
 	const std::vector<std::string> &files() override
@@ -414,6 +459,153 @@ public:
 	void log(const std::string &line) override { LogInfo("%s\n", line.c_str()); }
 } engine;
 
+// The engine takes a key that is held through a reload for a new press. Of the
+// keys here, that would reload again and again, or undo what was just done.
+class UserKey : public InputListener {
+	virtual void press() = 0;
+	void DownEvent(HackerDevice *) final
+	{
+		if (!state().fresh)
+			press();
+	}
+};
+
+class ModsKey final : public UserKey {
+	void press() override { engine.hide(!hidden); }
+};
+
+class ReloadKey final : public UserKey {
+	void press() override { engine.reload(); }
+};
+
+class TrackKey final : public UserKey {
+	size_t track;
+	Bind bind;
+public:
+	TrackKey(size_t track, const Bind &bind) : track(track), bind(bind) {}
+	void press() override
+	{
+		if (hidden)
+			return;
+		auto &animations = *state().animations;
+		const auto &row = animations.tracks()[track];
+		switch (bind.action) {
+		case Bind::Toggle:
+			if (row.active && !row.paused) animations.pause(track);
+			else animations.play(track);
+			break;
+		case Bind::Play: animations.play(track); break;
+		case Bind::Pause: animations.pause(track); break;
+		case Bind::Stop: animations.stop(track); break;
+		case Bind::Speed: animations.speed(track, bind.speed); break;
+		default: break;
+		}
+	}
+};
+
+void register_key(const wchar_t *what, const std::string &chord, std::shared_ptr<InputListener> listener)
+{
+	RegisterKeyBinding(what, wide(chord).c_str(), std::move(listener), 0, 0, 0, InputDisableScope::ALL);
+}
+
+// The hide key gives way to every other use of the same keys.
+void bind_mods_key()
+{
+	auto &s = state();
+	s.mods_key_lost.clear();
+	s.mods_key_owner = None;
+	if (s.options.mods_key.empty())
+		return;
+	const auto wanted = codes(s.options.mods_key);
+	static constexpr std::pair<const wchar_t *, const char *> runtime[]{
+		{L"reload_config", "framework:reload"}, {L"wipe_user_config", "hunting:wipe_user_config"},
+		{L"toggle_hunting", "hunting:toggle_hunting"}, {L"show_original", "hunting:show_original"},
+		{L"monitor_performance", "hunting:monitor_performance"}, {L"freeze_performance_monitor", "hunting:freeze_performance_monitor"},
+	};
+	if (codes(s.options.reload_key) == wanted)
+		s.mods_key_lost = "framework:reload";
+	for (const auto &[key, row] : runtime)
+		if (s.mods_key_lost.empty() && codes(setting(L"Hunting", key)) == wanted)
+			s.mods_key_lost = row;
+	for (uint32_t i = 0; i < s.keys.size() && s.mods_key_lost.empty() && s.mods_key_owner == None; ++i) {
+		if (!s.keys[i].bound)
+			continue;
+		for (const wchar_t *key : {L"Key", L"Back"})
+			for (const auto &chord : chords(s.keys[i].id, key))
+				if (codes(chord) == wanted)
+					s.mods_key_owner = i;
+	}
+	if (s.mods_key_lost.empty() && s.mods_key_owner == None)
+		register_key(L"mods_key", s.options.mods_key, std::make_shared<ModsKey>());
+	else
+		warn(L"mira-options.ini: mods_key is already in use and stays off");
+}
+
+void bind_user_keys()
+{
+	auto &s = state();
+	const auto rows = s.animations->tracks();
+	std::erase_if(s.binds, [&](const Bind &bind) {
+		const auto name = L"[Bind" + wide(bind.name) + L"]";
+		if (bind.section.empty()) {
+			const auto track = std::find_if(rows.begin(), rows.end(), [&](const Track &row) {
+				return lower(wide(row.source)) == wide(bind.file) && (bind.track.empty() || lower(wide(row.name)) == lower(wide(bind.track)));
+			});
+			if (track == rows.end()) {
+				warn(L"mira-binds.ini: no such animation track\n - " + name);
+				return true;
+			}
+			register_key(name.c_str(), bind.key, std::make_shared<TrackKey>(track - rows.begin(), bind));
+			return false;
+		}
+		for (const auto &section : s.keys) {
+			if (section.script == None || lower(s.files[section.script].path) != wide(bind.file))
+				continue;
+			if (section_name(section.id, wcslen(L"Key"), &s.files[section.script]) != bind.section)
+				continue;
+			auto cycle = std::dynamic_pointer_cast<KeyOverrideCycle>(section.key);
+			if (bind.action == Bind::Press)
+				register_key(name.c_str(), bind.key, section.key);
+			else if (cycle)
+				register_key(name.c_str(), bind.key, std::make_shared<KeyOverrideCycleBack>(cycle));
+			else
+				break;
+			return false;
+		}
+		warn(L"mira-binds.ini: no such [Key...] section for this action\n - " + name);
+		return true;
+	});
+}
+
+std::string file_text(const std::wstring &path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string();
+}
+
+void read_settings()
+{
+	auto &s = state();
+	wchar_t folder[MAX_PATH];
+	if (!GetModuleFileName(migoto_handle, folder, MAX_PATH))
+		return;
+	wcsrchr(folder, L'\\')[1] = 0;
+
+	std::vector<std::string> notes;
+	Options options;
+	const auto error = read_options(file_text(folder + std::wstring(L"mira-options.ini")), known_key, options, notes);
+	if (error.empty()) s.options = options;
+	else warn(L"mira-options.ini: " + wide(error) + L", the previous settings stay in effect");
+	for (const auto &name : notes)
+		LogInfo("mira-options.ini: %s is not known to this version\n", name.c_str());
+
+	notes.clear();
+	s.binds = read_binds(file_text(folder + std::wstring(L"mira-binds.ini")), known_key, notes);
+	for (const auto &note : notes)
+		warn(L"mira-binds.ini: " + wide(note));
+	s.pipe_tried = false;
+}
+
 // A track or curve, whose variables are those of its file.
 void add_section(const AnimationSection &section)
 {
@@ -469,6 +661,7 @@ void Loading()
 	s.keys.clear();
 	s.sections.clear();
 	s.parts.clear();
+	s.silent.clear();
 	s.paths.clear();
 	s.variables.clear();
 	s.variable_index.clear();
@@ -477,6 +670,7 @@ void Loading()
 	s.lines = nullptr;
 	// The scripts' operands point into the old tracks until they are gone.
 	s.previous = std::exchange(s.animations, std::make_unique<Animations>());
+	read_settings();
 }
 
 void File(const std::wstring &path, const std::wstring &name_space)
@@ -540,10 +734,28 @@ void Moved(const void *lines, size_t from, size_t to)
 	}
 }
 
+void OtherFile(const std::wstring &folder, const wchar_t *name)
+{
+	if (!fast_wcsicmp(name, Marker))
+		state().silent.push_back(lower(folder) + L'\\');
+}
+
+bool KeysBound(const std::wstring &path)
+{
+	const auto &s = state();
+	if (s.options.menu_only)
+		return false;
+	if (s.silent.empty())
+		return true;
+	const auto low = lower(path);
+	return std::none_of(s.silent.begin(), s.silent.end(), [&](const auto &folder) { return low.starts_with(folder); });
+}
+
 void Key(const wchar_t *section, KeyOverrideType type, const std::shared_ptr<KeyOverrideBase> &key)
 {
 	auto &s = state();
-	s.keys.push_back({section, file_of_section(section), type, key});
+	const auto script = file_of_section(section);
+	s.keys.push_back({section, script, type, key, KeysBound(script == None ? std::wstring() : s.files[script].path)});
 }
 
 void Warned() { ++state().warnings; }
@@ -574,7 +786,12 @@ void Loaded()
 	s.previous.reset();
 	s.parts = {};
 	s.sections = {};
+	if (!s.options.reload_key.empty())
+		register_key(L"reload_key", s.options.reload_key, std::make_shared<ReloadKey>());
+	bind_mods_key();
+	bind_user_keys();
 	++s.generation;
+	s.fresh = true;
 }
 
 void Reloaded(float seconds)
@@ -597,10 +814,15 @@ void FrameBegin(HackerDevice *device)
 	if (!host.ready())
 		return;
 	s.animations->observe(host.frame());
-	if (!std::exchange(s.pipe_tried, true)) {
-		for (const char *name : {"animation", "set"})
-			Control::add_feature(name);
-		s.service.start(engine, host.version);
+	if (s.service.running() != s.options.control_pipe && !std::exchange(s.pipe_tried, true)) {
+		if (s.options.control_pipe) {
+			for (const char *name : {"animation", "binds", "menu_only", "mods_key", "set"})
+				Control::add_feature(name);
+			s.service.start(engine, host.version);
+		} else {
+			s.service.stop();
+			engine.log("Control pipe closed by mira-options.ini");
+		}
 	}
 	s.service.begin(engine);
 	s.animations->tick(host.time());
@@ -610,6 +832,7 @@ void FrameInput(HackerDevice *device)
 {
 	auto &s = state();
 	s.device = device;
+	s.fresh = false;
 	if (s.service.acting())
 		s.service.act(engine);
 	if (hidden)

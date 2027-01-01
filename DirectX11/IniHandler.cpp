@@ -888,6 +888,7 @@ static void ParseIniFilesRecursive(wchar_t *migoto_path, const wstring &rel_path
 			ini_files.insert(wstring(find_data.cFileName));
 		} else {
 			LogDebug("    Not a directory or ini file: \"%S\"\n", find_data.cFileName);
+			Mira::Scripts::OtherFile(rel_path, find_data.cFileName);
 		}
 	} while (FindNextFile(hFind, &find_data));
 
@@ -1809,6 +1810,11 @@ static void RegisterPresetKeyBindings()
 		if (keys.empty() && back.empty()) {
 			IniWarningW(L"Missing Key=\n - [%ls]\n", id);
 			continue;
+		}
+
+		if (!Mira::Scripts::KeysBound(i->second.ini_path.empty() ? i->second.ini_namespace : i->second.ini_path)) {
+			keys.clear();
+			back.clear();
 		}
 
 		type = GetIniEnumClass(id, L"type", KeyOverrideType::ACTIVATE, NULL, KeyOverrideTypeNames);
