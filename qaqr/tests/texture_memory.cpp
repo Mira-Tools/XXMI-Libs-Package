@@ -1337,6 +1337,7 @@ static void MadeLevelsHoldUpUnderChurn(bool chains)
 		const ComPtr<ID3D11Resource> resource = sections[i]->Use(TextureUse::Material);
 		CHECK(Desc(resource.Get()).MipLevels == 1 && Desc(resource.Get()).Width == plains[i % kinds].first.width);
 	}
+	context->Flush(); // Until then the last ones replaced are still there
 	CHECK(s.making.empty() && !s.freeing && !s.going && counters.texture_bytes == all && counters.smaller == 0 && counters.out == 0);
 	sections.clear();
 	Drop();
