@@ -71,6 +71,13 @@ class ExpressionSteps : public CommandListEvaluatable {
 		unsigned deepest = 0;
 		bool asks_nodes = false;
 
+		void Begin()
+		{
+			steps.clear();
+			depth = deepest = 0;
+			asks_nodes = false;
+		}
+
 		ExpressionStep& Add(ExpressionStepCode code)
 		{
 			steps.emplace_back();
@@ -193,8 +200,10 @@ public:
 	// Null when the expression has to stay the tree it is.
 	static std::shared_ptr<ExpressionSteps> FromTree(const std::shared_ptr<CommandListEvaluatable> &tree)
 	{
-		Writer writer;
+		// The space for the steps is used again for the next one, under the engine lock:
+		static Writer writer;
 
+		writer.Begin();
 		writer.Write(tree.get());
 		writer.Add(ExpressionStepCode::RETURN);
 		if (writer.deepest > STACK_SIZE)

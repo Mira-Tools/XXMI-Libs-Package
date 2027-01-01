@@ -2540,6 +2540,7 @@ private:
 	size_t m_error_pos = 0;
 
 	void SetError(const wstring& error, size_t pos);
+	void SetError(const wchar_t* before, const wstring& token, const wchar_t* after, size_t pos);
 	void SkipWhitespace();
 
 	// token_end_pos points to the first character after the token, before any separators or whitespace.

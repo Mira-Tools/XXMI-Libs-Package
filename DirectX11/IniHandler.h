@@ -95,5 +95,6 @@ bool get_section_path(const wchar_t *section, wstring *ret);
 // All sections of a kind, with the path of the ini file each is from and the namespace it is in.
 void for_each_ini_section(const wchar_t *prefix, const std::function<void(const wstring &section, const wstring &path, const wstring &ini_namespace, const IniSectionVector &lines)> &visit);
 wstring get_namespaced_var_name_lower(const wstring& low_name, const wstring* ini_namespace);
+void get_namespaced_var_name_lower(const wstring& low_name, const wstring* ini_namespace, wstring *ret);
 
 CommandListVariable* RegisterGlobalVariable(wstring& name, float* fval, VariableFlags flags);

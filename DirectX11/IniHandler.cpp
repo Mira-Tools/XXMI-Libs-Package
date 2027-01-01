@@ -340,12 +340,13 @@ static bool get_namespaced_section_name(const wstring *section, const wstring *i
 	if (!section_prefix)
 		return false;
 
+	// Used again, as the lines that are parsed name sections all the time.
+	// Under the engine lock:
+	static wstring name;
 	size_t prefix_length = wcslen(section_prefix);
-	wstring name;
-	name.reserve(section->size() + ini_namespace->size() + 2);
-	name.append(section_prefix, prefix_length).append(1, L'\\').append(*ini_namespace);
+	name.assign(section_prefix, prefix_length).append(1, L'\\').append(*ini_namespace);
 	name.append(1, L'\\').append(*section, prefix_length, wstring::npos);
-	*ret = std::move(name);
+	ret->swap(name);
 	return true;
 }
 
@@ -359,13 +360,19 @@ bool get_namespaced_section_name_lower(const wstring *section, const wstring *in
 	return rc;
 }
 
+void get_namespaced_var_name_lower(const wstring& low_name, const wstring* ini_namespace, wstring *ret)
+{
+	ret->clear();
+	ret->reserve(ini_namespace->size() + low_name.size() + 2);
+	ret->append(L"$\\").append(*ini_namespace).append(1, L'\\');
+	lower_text(ret->data() + 2, ini_namespace->size(), ret->data() + 2);  // Skip "$\\"
+	ret->append(low_name, 1, wstring::npos);
+}
+
 wstring get_namespaced_var_name_lower(const wstring& low_name, const wstring* ini_namespace)
 {
 	wstring ret;
-	ret.reserve(ini_namespace->size() + low_name.size() + 2);
-	ret.append(L"$\\").append(*ini_namespace).append(1, L'\\');
-	lower_text(ret.data() + 2, ini_namespace->size(), ret.data() + 2);  // Skip "$\\"
-	ret.append(low_name, 1, wstring::npos);
+	get_namespaced_var_name_lower(low_name, ini_namespace, &ret);
 	return ret;
 }
 
@@ -863,6 +870,11 @@ static void InsertBuiltInIniSections()
 	ParseIniExcerpt(text);
 }
 
+struct ExcludePattern {
+	PlainFilePattern plain;
+	pcre2_code *regex; // for one that is not
+};
+
 static pcre2_code* glob_to_regex(wstring &pattern)
 {
 	PCRE2_UCHAR *converted = NULL;
@@ -887,23 +899,26 @@ static pcre2_code* glob_to_regex(wstring &pattern)
 	return regex;
 }
 
-static vector<pcre2_code*> globbing_vector_to_regex(const vector<wstring> &globbing_patterns)
+static vector<ExcludePattern> globbing_vector_to_regex(const vector<wstring> &globbing_patterns)
 {
-	vector<pcre2_code*> ret;
-	pcre2_code *regex;
+	vector<ExcludePattern> ret;
 
 	for (wstring pattern : globbing_patterns) {
-		regex = glob_to_regex(pattern);
-		if (regex)
-			ret.push_back(regex);
+		ExcludePattern exclude = {};
+		if (!exclude.plain.Parse(pattern)) {
+			exclude.regex = glob_to_regex(pattern);
+			if (!exclude.regex)
+				continue;
+		}
+		ret.push_back(exclude);
 	}
 
 	return ret;
 }
 
-static void free_globbing_vector(vector<pcre2_code*> &patterns) {
-	for (pcre2_code *regex : patterns)
-		pcre2_code_free(regex);
+static void free_globbing_vector(vector<ExcludePattern> &patterns) {
+	for (ExcludePattern &pattern : patterns)
+		pcre2_code_free(pattern.regex);
 }
 
 static string to_utf8(const wstring& wstr) {
@@ -918,7 +933,7 @@ static string to_utf8(const wstring& wstr) {
 }
 
 // Called from several threads at once.
-static bool matches_globbing_vector(const wchar_t *filename, const vector<pcre2_code*> &patterns) {
+static bool matches_globbing_vector(const wchar_t *filename, const vector<ExcludePattern> &patterns) {
 	string afilename;
 	pcre2_match_data *md;
 	int rc;
@@ -928,11 +943,17 @@ static bool matches_globbing_vector(const wchar_t *filename, const vector<pcre2_
 	// eliminate all unecessary uses of wchar_t/wstring). Since this is a
 	// filename, it can contain legitimate unicode characters, so we should
 	// convert it properly to UTF8:
-	afilename = to_utf8(filename); // Replaced deprecated wstring_convert with custom optimized function
+	if (std::any_of(patterns.begin(), patterns.end(), [](const ExcludePattern &pattern) { return pattern.regex != NULL; }))
+		afilename = to_utf8(filename); // Replaced deprecated wstring_convert with custom optimized function
 
-	for (pcre2_code *regex : patterns) {
-		md = pcre2_match_data_create_from_pattern(regex, NULL);
-		rc = pcre2_match(regex, (PCRE2_SPTR)afilename.c_str(), PCRE2_ZERO_TERMINATED, 0, 0, md, NULL);
+	for (const ExcludePattern &pattern : patterns) {
+		if (!pattern.regex) {
+			if (pattern.plain.Matches(filename))
+				return true;
+			continue;
+		}
+		md = pcre2_match_data_create_from_pattern(pattern.regex, NULL);
+		rc = pcre2_match(pattern.regex, (PCRE2_SPTR)afilename.c_str(), PCRE2_ZERO_TERMINATED, 0, 0, md, NULL);
 		pcre2_match_data_free(md);
 		if (rc > 0)
 			return true;
@@ -1068,7 +1089,7 @@ static void ParseIniFolder(Mira::ScriptFiles &scripts, Mira::ScriptFiles::Folder
 	resource_folders.Add(folder.path, std::move(folder.names));
 }
 
-static void ParseIniFilesRecursive(wchar_t *migoto_path, const wstring &rel_path, vector<pcre2_code*> &exclude)
+static void ParseIniFilesRecursive(wchar_t *migoto_path, const wstring &rel_path, vector<ExcludePattern> &exclude)
 {
 	Mira::ScriptFiles scripts(wstring(migoto_path) + rel_path, [&exclude](const wchar_t *name) {
 		return matches_globbing_vector(name, exclude);
@@ -1802,7 +1823,7 @@ static void ParseIncludedIniFiles()
 	std::unordered_set<wstring> seen;
 	wstring namespace_path, rel_path, ini_path;
 	wchar_t migoto_path[MAX_PATH];
-	vector<pcre2_code*> exclude;
+	vector<ExcludePattern> exclude;
 
 	recursive_includes.clear();
 
@@ -2486,7 +2507,7 @@ static void ParseResourceSections()
 	IniSections::iterator upper = prefix_upper_bound(ini_sections, wstring(L"Pool"));
 
 	for (IniSections::iterator i = lower; i != upper; i++) {
-		wstring section_name = i->first;
+		const wstring &section_name = i->first;
 
 		LogInfoW(L"[%s]\n", section_name.c_str());
 
@@ -2497,7 +2518,7 @@ static void ParseResourceSections()
 	upper = prefix_upper_bound(ini_sections, wstring(L"Resource"));
 
 	for (IniSections::iterator i = lower; i != upper; i++) {
-		wstring section_name = i->first;
+		const wstring &section_name = i->first;
 
 		LogInfoW(L"[%s]\n", section_name.c_str());
 
@@ -2562,7 +2583,7 @@ static void ParseFilterSections()
 	IniSections::iterator upper = prefix_upper_bound(ini_sections, wstring(L"Filter"));
 
 	for (IniSections::iterator i = lower; i != upper; i++) {
-		wstring section_name = i->first;
+		const wstring &section_name = i->first;
 
 		LogInfoW(L"[%s]\n", section_name.c_str());
 

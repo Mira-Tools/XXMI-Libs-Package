@@ -1352,6 +1352,10 @@ static bool ParseDrawCommand(const wchar_t *section,
 		CommandList *post_command_list,
 		const wstring *ini_namespace)
 {
+	// Every key that is no other command ends up here:
+	if (wcsncmp(key, L"draw", 4) && wcsncmp(key, L"dispatch", 8))
+		return false;
+
 	DrawCommand *operation = new DrawCommand();
 	bool ok = true;
 
@@ -4779,7 +4783,7 @@ bool CommandArgumentReader::GetEnum(const EnumName_t<const wchar_t*, T>* names, 
 
 	if (!found)
 	{
-		SetError(L"Unknown option `" + token + L"`", m_peek_start_pos);
+		SetError(L"Unknown option `", token, L"`", m_peek_start_pos);
 		return false;
 	}
 
@@ -4799,13 +4803,13 @@ bool CommandArgumentReader::GetVariable(CommandListVariable*& out, bool is_sourc
 
 	if (token[0] != L'$')
 	{
-		SetError(L"Expected variable, got: " + token, m_peek_start_pos);
+		SetError(L"Expected variable, got: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
 	if (is_source && FindVariableTokenEnd(token, 1) != token.size())
 	{
-		SetError(L"Invalid variable: " + token, m_peek_start_pos);
+		SetError(L"Invalid variable: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
@@ -4820,7 +4824,7 @@ bool CommandArgumentReader::GetVariable(CommandListVariable*& out, bool is_sourc
 	}
 
 	if (out->flags & VariableFlags::LOCKED) {
-		SetError(L"Unable to assign value to <locked> variable: " + token, m_peek_start_pos);
+		SetError(L"Unable to assign value to <locked> variable: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
@@ -4842,13 +4846,13 @@ bool CommandArgumentReader::GetTarget(ResourceCopyTarget* out, bool is_source, P
 
 	if (is_source && validate && FindResourceCopyTargetTokenEnd(token, has_prefix ? 1 : 0) != token.size())
 	{
-		SetError(L"Invalid target: " + token, m_peek_start_pos);
+		SetError(L"Invalid target: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
 	if (!out->ParseTarget(token.c_str(), is_source, m_ini_namespace, m_scope, true, allow_range))
 	{
-		SetError(L"Unknown target: " + token, m_peek_start_pos);
+		SetError(L"Unknown target: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
@@ -4868,13 +4872,13 @@ bool CommandArgumentReader::GetFilter(ResourceFilterTarget* out, bool is_source,
 
 	if (validate && FindResourceCopyTargetTokenEnd(token, 0) != token.size())
 	{
-		SetError(L"Invalid filter: " + token, m_peek_start_pos);
+		SetError(L"Invalid filter: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
 	if (!out->ParseTarget(token.c_str(), is_source, m_ini_namespace, m_scope))
 	{
-		SetError(L"Unknown filter: " + token, m_peek_start_pos);
+		SetError(L"Unknown filter: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
@@ -4896,7 +4900,7 @@ bool CommandArgumentReader::GetFloat(float* out)
 
 	if (!ParseFloatToken(token, *out, len) || len != token.size())
 	{
-		SetError(L"Invalid float: " + token, m_peek_start_pos);
+		SetError(L"Invalid float: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
@@ -4918,7 +4922,7 @@ bool CommandArgumentReader::GetHash(uint64_t* out)
 
 	if (!ParseHashToken(token, *out, len) || len != token.size())
 	{
-		SetError(L"Invalid hash: " + token, m_peek_start_pos);
+		SetError(L"Invalid hash: ", token, L"", m_peek_start_pos);
 		return false;
 	}
 
@@ -5041,6 +5045,18 @@ void CommandArgumentReader::SetError(const wstring& error, size_t pos)
 		return;
 
 	m_error = error;
+	m_error_pos = pos;
+}
+
+// Only puts the text together for the one that is kept, as trying what a token
+// could be runs into errors for nearly every line.
+void CommandArgumentReader::SetError(const wchar_t* before, const wstring& token, const wchar_t* after, size_t pos)
+{
+	if (!m_error.empty())
+		return;
+
+	m_error.reserve(wcslen(before) + token.size() + wcslen(after));
+	m_error.append(before).append(token).append(after);
 	m_error_pos = pos;
 }
 
@@ -5528,6 +5544,7 @@ static void tokenise(const wstring* expression, CommandListSyntaxTree* tree, con
 	std::vector<OpenParenthesis> open;
 
 	LogDebug("    Tokenising \"%S\"\n", expr.c_str());
+	tree->tokens.reserve(8);
 
 	while (true)
 	{
@@ -6431,14 +6448,18 @@ bool parse_command_list_var_name(const wstring &name, const wstring *ini_namespa
 	// We need value in lower case so our keys will be consistent in the
 	// unordered_map. ParseCommandList will have already done this, but the
 	// Key/Preset parsing code will not have, and rather than require it to
-	// we do it here:
-	wstring low_name(name);
+	// we do it here. Both are used again, as there are tens of thousands of
+	// variables to find, under the engine lock:
+	static wstring low_name, namespaced_name;
+	low_name = name;
 
 	for (wchar_t& c : low_name)
 		c = ascii_tolower(c);
 
-	if (!ini_namespace->empty())
-		var = command_list_globals.find(get_namespaced_var_name_lower(low_name, ini_namespace));
+	if (!ini_namespace->empty()) {
+		get_namespaced_var_name_lower(low_name, ini_namespace, &namespaced_name);
+		var = command_list_globals.find(namespaced_name);
+	}
 
 	if (var == command_list_globals.end())
 		var = command_list_globals.find(low_name);
@@ -6600,10 +6621,14 @@ bool ParseCommandListIniParamOverride(const wchar_t *section,
 		const wchar_t *key, wstring *val, CommandList *command_list,
 		const wstring *ini_namespace)
 {
-	ParamOverride *param = new ParamOverride();
+	int param_idx;
+	float DirectX::XMFLOAT4::*param_component;
+	if (!ParseIniParamName(key, &param_idx, &param_component))
+		return false;
 
-	if (!ParseIniParamName(key, &param->param_idx, &param->param_component))
-		goto bail;
+	ParamOverride *param = new ParamOverride();
+	param->param_idx = param_idx;
+	param->param_component = param_component;
 
 	if (!param->expression.parse(val, ini_namespace, command_list->scope))
 		goto bail;
@@ -6624,6 +6649,11 @@ bool ParseCommandListVariableAssignment(const wchar_t *section,
 		CommandList *command_list, CommandList *pre_command_list, CommandList *post_command_list,
 		const wstring *ini_namespace)
 {
+	// Most lines are neither:
+	const wchar_t *first = *key || !raw_line ? key : raw_line->c_str();
+	if (*first != L'$' && wcsncmp(first, L"local", 5))
+		return false;
+
 	wstring line = key;
 
 	// Declaration without assignment?
@@ -9340,9 +9370,9 @@ IniParserResult ResourceCopyTarget::ParseTargetCustomResource(const wchar_t*& ta
 
 	// section name should already have been transformed to lower
 	// case from ParseCommandList, so our keys will be consistent
-	// in the unordered_map:
-	wstring resource_id(target);
-	wstring namespaced_section;
+	// in the unordered_map. The strings are used again, under the engine lock:
+	static wstring resource_id, namespaced_section;
+	resource_id = target;
 
 	CustomResources::iterator res = customResources.end();
 	if (get_namespaced_section_name_lower(&resource_id, ini_namespace, &namespaced_section))
@@ -14908,11 +14938,13 @@ static bool collect_conditional_chain(IfCommand *if_cmd, BatchDirection directio
 static std::shared_ptr<ResourceCopyOperation> fold_conditional_slot_chain(const std::shared_ptr<IfCommand> &if_cmd,
 	BatchDirection direction, CommandListPhase phase)
 {
-	auto folded = std::make_shared<ConditionalSlotCopyOperation>();
+	std::vector<ConditionalSlotBranch> branches;
 
-	if (!collect_conditional_chain(if_cmd.get(), direction, phase, folded->branches))
+	if (!collect_conditional_chain(if_cmd.get(), direction, phase, branches))
 		return nullptr;
 
+	auto folded = std::make_shared<ConditionalSlotCopyOperation>();
+	folded->branches = std::move(branches);
 	folded->direction = direction;
 	if (chain_may_keep_binding(folded->branches))
 		folded->options |= ResourceCopyOptions::UNLESS_NULL;
@@ -15018,11 +15050,16 @@ static void emit_slot_batches(const std::vector<std::shared_ptr<ResourceCopyOper
 // operation.
 void merge_shader_resource_batches(CommandList *command_list)
 {
+	// It takes two to make a batch:
+	if (command_list->commands.size() < 2)
+		return;
+
 	CommandList::Commands out;
 	std::vector<std::shared_ptr<ResourceCopyOperation>> run;
 	BatchDirection run_direction = BatchDirection::Bind;
 	wchar_t run_stage = L'\0';
 	CommandListPhase phase = command_list->post ? CommandListPhase::Post : CommandListPhase::Pre;
+	out.reserve(command_list->commands.size());
 
 	// Ends the current run: a lone operation goes through unchanged, two or
 	// more are handed to emit_slot_batches.
