@@ -153,6 +153,13 @@
     <ClCompile Include="Input.cpp" />
     <ClCompile Include="lock.cpp" />
     <ClCompile Include="Overlay.cpp" />
+    <ClCompile Include="Mira\Animation.cpp" />
+    <ClCompile Include="Mira\HostD3D11.cpp">
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="Mira\Scripts.cpp">
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="Override.cpp" />
     <ClCompile Include="profiling.cpp" />
     <ClCompile Include="SlotCache.cpp" />
@@ -235,6 +242,10 @@
     <ClInclude Include="lock.h" />
     <ClInclude Include="Overlay.h" />
     <ClInclude Include="CommandList.h" />
+    <ClInclude Include="Mira\Animation.h" />
+    <ClInclude Include="Mira\Host.h" />
+    <ClInclude Include="Mira\ScriptClock.h" />
+    <ClInclude Include="Mira\Scripts.h" />
     <ClInclude Include="Override.h" />
     <ClInclude Include="profiling.h" />
     <ClInclude Include="SlotCache.h" />

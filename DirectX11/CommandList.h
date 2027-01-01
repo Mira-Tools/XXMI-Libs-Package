@@ -15,6 +15,7 @@
 #include "DrawCallInfo.h"
 #include "ResourceHash.h"
 #include "HackerInputLayout.h"
+#include "Mira/ScriptClock.h"
 
 // Used to prevent typos leading to infinite recursion (or at least overflowing
 // the real stack) due to a section running itself or a circular reference. 64
@@ -2003,8 +2004,12 @@ public:
 	float DirectX::XMFLOAT4::*param_component;
 	int param_idx;
 
-	// For VARIABLE type:
-	float *var_ftarget;
+	union {
+		// For VARIABLE type:
+		float *var_ftarget;
+		// For TIME and FRAME_NUMBER, once the script's playback was changed:
+		const Mira::ScriptClock *clock;
+	};
 
 	// For texture filters:
 	ResourceCopyTarget texture_filter_target;

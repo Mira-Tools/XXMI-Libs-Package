@@ -19,6 +19,7 @@
 #include "Hunting.h"
 #include "ShaderRegex.h"
 #include "cursor.h"
+#include "Mira/Scripts.h"
 #include <chrono>
 
 #include "vector"
@@ -85,6 +86,8 @@ static Section RegularSections[] = {
 	{L"Profile", false},
 	{L"Stereo", false},
 	{L"ConvergenceMap", false},
+	{L"NativeAnimation", true},
+	{L"NativeCurve", true},
 };
 
 // List of sections that will not trigger a warning if they contain a line
@@ -104,6 +107,9 @@ static bool whitelisted_duplicate_key(const wchar_t *section, const wchar_t *key
 	}
 
 	if (!fast_wcsicmp(section, L"include"))
+		return true;
+
+	if (!fast_wcsnicmp(section, L"NativeCurve", 11) && !fast_wcsicmp(key, L"frame"))
 		return true;
 
 	return false;
@@ -338,6 +344,11 @@ static bool _get_section_path(IniSections *custom_ini_sections, const wchar_t *s
 		*ret = entry->ini_path;
 
 	return (!ret->empty());
+}
+
+bool get_section_path(const wchar_t *section, wstring *ret)
+{
+	return _get_section_path(&ini_sections, section, ret);
 }
 
 static size_t get_section_namespace_endpos(const wchar_t *section)
@@ -637,11 +648,17 @@ bool IniTextParser::ParseLine(const wchar_t *line, size_t len)
 
 	// Section?
 	if (wline[0] == L'[') {
+		if (preamble)
+			Mira::Scripts::File(ini_path, ini_namespace);
 		preamble = false;
 		ParseIniSectionLine(&wline, &section, &warn_duplicates,
 				    &warn_lines_without_equals,
 				    &section_entry, &ini_namespace,
 				    &ini_path);
+		if (section_entry) {
+			bool shared = section_entry->ini_namespace.empty();
+			Mira::Scripts::Section(section, shared ? &section_entry->kv_vec : NULL, section_entry->kv_vec.size());
+		}
 		return true;
 	}
 
@@ -1811,6 +1828,7 @@ static void RegisterPresetKeyBindings()
 			preset = make_shared<KeyOverride>(type);
 		}
 
+		Mira::Scripts::Line(id, NULL, 0);
 		preset->ParseIniSection(id);
 
 		for (wstring key : keys)
@@ -1852,6 +1870,7 @@ static void ParsePresetOverrideSections()
 		LogInfo("[%S]\n", id);
 
 		// Read parameters from ini
+		Mira::Scripts::Line(id, NULL, 0);
 		preset->ParseIniSection(id);
 		preset->unique_triggers_required = GetIniInt(id, L"unique_triggers_required", 0, NULL);
 	}
@@ -2512,6 +2531,7 @@ static void ParseCommandList(const wchar_t *id,
 		key = &entry->first;
 		val = &entry->second;
 		raw_line = &entry->raw_line;
+		Mira::Scripts::Line(id, section, entry - section->begin());
 
 		// Convert key + val to lower case since ini files are supposed
 		// to be case insensitive:
@@ -2650,6 +2670,7 @@ static void ParseConstantsSection()
 	for (size_t read_index = 0; read_index < section->size(); ++read_index)
 	{
 		IniLine& entry = (*section)[read_index];
+		Mira::Scripts::Moved(section, read_index, write_index);
 
 		key = &entry.first;
 		val = &entry.second;
@@ -4773,6 +4794,7 @@ void LoadConfigFile()
 
 	gLogDebug = gLogVerbosity == LogVerbosity::DEBUG;
 
+	Mira::Scripts::Loading();
 	ParseIniFile(iniFile);
 	InsertBuiltInIniSections();
 
@@ -5152,6 +5174,8 @@ void LoadConfigFile()
 	// through chains of custom resource references:
 	PropagateDeferredBindFlags();
 
+	Mira::Scripts::Loaded();
+
 	LogInfo("\n");
 
 	if (G->hide_cursor)
@@ -5445,4 +5469,5 @@ void ReloadConfig(HackerDevice *device)
 	std::chrono::duration<float> duration = stop - start;
 
 	LogOverlayW(LOG_INFO, L"> Reloaded config in %.3fs\n", duration.count());
+	Mira::Scripts::Reloaded(duration.count());
 }

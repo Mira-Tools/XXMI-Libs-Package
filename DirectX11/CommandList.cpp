@@ -21,6 +21,7 @@
 #include "profiling.h"
 #include "Hunting.h"
 #include "cursor.h"
+#include "Mira/Scripts.h"
 
 #include <D3DCompiler.h>
 
@@ -3938,13 +3939,13 @@ float CommandListOperand::evaluate(CommandListState *state, HackerDevice *device
 		case ParamOverrideType::RES_HEIGHT:
 			return (float)G->mResolutionInfo.height;
 		case ParamOverrideType::TIME:
-			return G->gTime;
+			return Mira::ScriptTime(clock, G->gTime);
 		case ParamOverrideType::FRAME_TIME:
 			return G->gFrameTime;
 		case ParamOverrideType::FPS:
 			return G->gFPSCounter.GetFPS();
 		case ParamOverrideType::FRAME_NUMBER:
-			return (float)G->frame_no;
+			return Mira::ScriptFrame(clock, (float)G->frame_no);
 		case ParamOverrideType::HUNTING:
 			return (float)G->hunting;
 		case ParamOverrideType::FRAME_ANALYSIS:
@@ -4116,7 +4117,7 @@ bool CommandListOperand::static_evaluate(float *ret, HackerDevice *device, bool 
 			return false;
 		case ParamOverrideType::TIME:
 			if (evaluate_variables) {
-				*ret = G->gTime;
+				*ret = Mira::ScriptTime(clock, G->gTime);
 				return true;
 			}
 			return false;
@@ -4128,7 +4129,7 @@ bool CommandListOperand::static_evaluate(float *ret, HackerDevice *device, bool 
 			return false;
 		case ParamOverrideType::FRAME_NUMBER:
 			if (evaluate_variables) {
-				*ret = (float)G->frame_no;
+				*ret = Mira::ScriptFrame(clock, (float)G->frame_no);
 				return true;
 			}
 			return false;
@@ -6373,6 +6374,8 @@ bool CommandListOperand::parse_ini_keywords(const wstring* operand, const wstrin
 	else
 	{
 		type = lookup_enum_val<const wchar_t*, ParamOverrideType>(ParamOverrideTypeNames, operand->c_str(), ParamOverrideType::INVALID);
+		if (type == ParamOverrideType::TIME || type == ParamOverrideType::FRAME_NUMBER)
+			clock = Mira::Scripts::Clock(ini_namespace);
 	}
 
 	if (type != ParamOverrideType::INVALID)

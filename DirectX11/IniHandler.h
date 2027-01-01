@@ -88,6 +88,7 @@ bool ParseBinaryLiterals(std::wstring_view input, size_t start, uint64_t& out, s
 inline wchar_t ascii_tolower(wchar_t c);
 bool get_namespaced_section_name_lower(const wstring *section, const wstring *ini_namespace, wstring *ret);
 bool get_section_namespace(const wchar_t *section, wstring *ret);
+bool get_section_path(const wchar_t *section, wstring *ret);
 wstring get_namespaced_var_name_lower(const wstring& low_name, const wstring* ini_namespace);
 
 CommandListVariable* RegisterGlobalVariable(wstring& name, float* fval, VariableFlags flags);

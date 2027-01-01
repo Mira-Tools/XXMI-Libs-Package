@@ -12,6 +12,7 @@
 #include "IniHandler.h"
 #include "CommandList.h"
 #include "profiling.h"
+#include "Mira/Scripts.h"
 #include "ReShadeRuntime.hpp"
 #include "dll_log.hpp"
 #include "com_ptr.hpp"
@@ -233,6 +234,8 @@ void HackerSwapChain::RunFrameActions()
 	G->gSystemTickCount = system_tick_count;
 
 	G->gFPSCounter.Update(system_tick_count);
+
+	Mira::Scripts::FrameBegin();
 
 	// Run the command list here, before drawing the overlay so that a
 	// custom shader on the present call won't remove the overlay. Also,
@@ -556,6 +559,7 @@ void HackerSwapChain::on_finish_present(HRESULT hr, UINT flags)
 		// state changed in the pre-present command list, or to perform some
 		// action at the start of a frame:
 		RunCommandList(mHackerDevice, mHackerContext, &G->post_present_command_list, NULL, true);
+		Mira::Scripts::FrameEnd();
 
 		if (profiling)
 			Profiling::end(&profiling_state, &Profiling::present_overhead);

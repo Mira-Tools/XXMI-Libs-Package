@@ -42,10 +42,20 @@ try {
         Enter-VsDevShell -VsInstallPath $taskVisualStudio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
         Push-Location $taskWork
         try {
-            & cl.exe /nologo /EHsc /std:c++17 /O2 /MT (Join-Path $PSScriptRoot 'tests/initext.cpp') /Fe:initext.exe
-            if ($LASTEXITCODE -ne 0) { throw 'Ini text probe build failed' }
-            & ./initext.exe
-            if ($LASTEXITCODE -ne 0) { throw 'INI line splitting differs from the reference stream' }
+            # Every file in tests is a program of its own that prints what failed. Each gets the runtime just built.
+            $taskProbes = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cpp') {
+                $name = $file.BaseName
+                $build = 'cl.exe /nologo /EHsc /std:c++20 /O2 /MT "{0}" /Fo{1}.obj /Fe{1}.exe && .\{1}.exe "{2}"' -f $file.FullName, $name, (Join-Path $taskWork 'd3d11.dll')
+                $process = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c "' + $build + '"') -WorkingDirectory $taskWork -NoNewWindow -PassThru -RedirectStandardOutput "$name.log" -RedirectStandardError "$name.err"
+                $null = $process.Handle # keeps the exit code readable after the process has ended
+                [pscustomobject]@{ Name = $name; Process = $process }
+            }
+            $taskFailed = @(foreach ($probe in $taskProbes) {
+                $probe.Process.WaitForExit()
+                if ($probe.Process.ExitCode -ne 0) { Get-Content "$($probe.Name).log", "$($probe.Name).err" | Write-Host; $probe.Name }
+            })
+            if ($taskFailed) { throw 'Failed checks: ' + ($taskFailed -join ', ') }
+            Write-Output ('Checks passed: ' + ($taskProbes.Name -join ', '))
         } finally { Pop-Location }
     }
     $taskHash = [Security.Cryptography.SHA256]::Create()

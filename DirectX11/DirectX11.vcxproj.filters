@@ -74,6 +74,15 @@
     <ClCompile Include="BindHazards.cpp">
       <Filter>INI Runtime</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\Animation.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\HostD3D11.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\Scripts.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
     <ClCompile Include="Override.cpp">
       <Filter>INI Runtime</Filter>
     </ClCompile>
@@ -277,6 +286,18 @@
     </ClInclude>
     <ClInclude Include="BindHazards.h">
       <Filter>INI Runtime</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Animation.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Host.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\ScriptClock.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Scripts.h">
+      <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Override.h">
       <Filter>INI Runtime</Filter>
@@ -493,6 +514,9 @@
     </Filter>
     <Filter Include="Third-Party Dependencies\ReShade\core\runtime">
       <UniqueIdentifier>{e84fffce-dc7c-4f44-9a2d-b8abb92ab668}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Mira">
+      <UniqueIdentifier>{5b0c8f0e-7c52-4b0b-9a5e-3f1c0a6d2e71}</UniqueIdentifier>
     </Filter>
     <Filter Include="Build">
       <UniqueIdentifier>{441205e1-3052-4326-aa63-cefd32f14029}</UniqueIdentifier>
