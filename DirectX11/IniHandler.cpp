@@ -26,6 +26,7 @@
 #include "Mira/StageHost.h"
 #include "Mira/MediaScript.h"
 #include "Mira/ShaderCompiles.h"
+#include "Mira/ScriptFiles.h"
 #include <chrono>
 
 #include "vector"
@@ -823,29 +824,6 @@ static void ParseIniExcerpt(const wchar_t *excerpt)
 	ParseIniText(excerpt, NULL);
 }
 
-static bool ReadIniFileBytes(const wchar_t *ini, string *bytes)
-{
-	// Text mode so CRLF line endings are translated as before.
-	FILE *f = _wfsopen(ini, L"rt", _SH_DENYNO);
-	if (!f)
-		return false;
-
-	char buf[4096];
-	size_t n;
-	while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
-		bytes->append(buf, n);
-	fclose(f);
-
-	return true;
-}
-
-static size_t Utf8BomLength(const string &bytes)
-{
-	if (bytes.size() >= 3 && (unsigned char)bytes[0] == 0xEF && (unsigned char)bytes[1] == 0xBB && (unsigned char)bytes[2] == 0xBF)
-		return 3;
-	return 0;
-}
-
 // Parse the ini file into data structures. We used to use the
 // GetPrivateProfile family of Windows API calls to parse the ini file, but
 // they have the disadvantage that they open and parse the whole ini file every
@@ -866,14 +844,13 @@ static size_t Utf8BomLength(const string &bytes)
 // it, make sure you delay calling it until after the log file has been opened!
 static void ParseNamespacedIniFile(const wchar_t *ini, const wstring *ini_namespace)
 {
-	string bytes;
-	if (!ReadIniFileBytes(ini, &bytes)) {
+	wstring text;
+	if (!Mira::ReadScript(ini, &text)) {
 		LogOverlay(LOG_WARNING, "  Error opening %S\n", ini);
 		return;
 	}
 
-	const char *start = bytes.data() + Utf8BomLength(bytes);
-	ParseIniText(utf8_to_wstring(start, bytes.data() + bytes.size()), ini_namespace);
+	ParseIniText(std::move(text), ini_namespace);
 }
 
 static void ParseIniFile(const wchar_t *ini)
@@ -970,7 +947,8 @@ static string to_utf8(const wstring& wstr) {
 	return utf8_str;
 }
 
-static bool matches_globbing_vector(wchar_t *filename, vector<pcre2_code*> &patterns) {
+// Called from several threads at once.
+static bool matches_globbing_vector(const wchar_t *filename, const vector<pcre2_code*> &patterns) {
 	string afilename;
 	pcre2_match_data *md;
 	int rc;
@@ -993,57 +971,140 @@ static bool matches_globbing_vector(wchar_t *filename, vector<pcre2_code*> &patt
 	return false;
 }
 
-static void ParseIniFilesRecursive(wchar_t *migoto_path, const wstring &rel_path, vector<pcre2_code*> &exclude)
+// What is in the folders that files of resources are looked for in. Resource
+// sections come in hundreds to a folder, and each used to be asked for on its
+// own. The folders of the scripts are already listed by then. Only a file that
+// is not in the listing is still asked for, as the name may have been written in
+// another way.
+class ResourceFolders
 {
-	std::set<wstring, WStringInsensitiveLess> ini_files, directories;
-	WIN32_FIND_DATA find_data;
-	HANDLE hFind;
-	wstring search_path, ini_path, ini_namespace;
+	struct Folder {
+		wstring names; // each with a null character behind it
+		bool sorted = false;
+		std::vector<std::wstring_view> lower; // pieces of names, which are in lower case then
+	};
+	std::unordered_map<wstring, Folder> folders;
+	wstring last_path, lower; // the folder asked for last
+	Folder *last = nullptr;
 
-	search_path = wstring(migoto_path) + rel_path + L"\\*";
-	LogInfo("    Searching \"%S\"\n", search_path.c_str());
+	static void List(const wstring &path, wstring *names)
+	{
+		WIN32_FIND_DATAW data;
+
+		HANDLE find = FindFirstFileExW((path + L"\\*").c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+		if (find != INVALID_HANDLE_VALUE) {
+			do {
+				names->append(data.cFileName).append(1, L'\0');
+			} while (FindNextFileW(find, &data));
+			FindClose(find);
+		}
+	}
+
+	static void Sort(Folder &folder)
+	{
+		lower_text(&folder.names);
+		for (size_t at = 0, end; at < folder.names.size(); at = end + 1) {
+			end = folder.names.find(L'\0', at);
+			folder.lower.emplace_back(folder.names.data() + at, end - at);
+		}
+		std::sort(folder.lower.begin(), folder.lower.end());
+		folder.sorted = true;
+	}
+
+public:
+	void Add(wstring path, wstring &&names)
+	{
+		lower_text(&path);
+		folders[std::move(path)] = Folder{ std::move(names) };
+		last = nullptr;
+	}
+
+	bool Exists(const wchar_t *path)
+	{
+		std::wstring_view whole(path);
+		size_t end = whole.find_last_of(L"\\/");
+
+		if (end != whole.npos) {
+			if (!last || last_path != whole.substr(0, end)) {
+				last_path = whole.substr(0, end);
+				lower = last_path;
+				lower_text(&lower);
+				auto added = folders.try_emplace(lower);
+				last = &added.first->second;
+				if (added.second)
+					List(last_path, &last->names);
+			}
+			if (!last->sorted)
+				Sort(*last);
+			lower = whole.substr(end + 1);
+			lower_text(&lower);
+			if (std::binary_search(last->lower.begin(), last->lower.end(), std::wstring_view(lower)))
+				return true;
+		}
+
+		return GetFileAttributes(path) != INVALID_FILE_ATTRIBUTES;
+	}
+
+	void Clear() { folders.clear(); last = nullptr; }
+};
+static ResourceFolders resource_folders;
+
+static void ParseIniFolder(Mira::ScriptFiles &scripts, Mira::ScriptFiles::Folder &folder, const wstring &rel_path)
+{
+	using Kind = Mira::ScriptFiles::Kind;
+	wstring ini_namespace;
+
+	LogInfo("    Searching \"%S\\*\"\n", folder.path.c_str());
 
 	// We want to make sure the order will be consistent in case of any
 	// interactions between mods, so we read the entire directory, sort it
 	// in a case insensitive manner, then process the matching files &
 	// directories in the same order every time
 
-	hFind = FindFirstFile(search_path.c_str(), &find_data);
-	if (hFind == INVALID_HANDLE_VALUE) {
-		LogInfo("    Recursive include path \"%S\" not found\n", search_path.c_str());
+	if (!folder.found) {
+		LogInfo("    Recursive include path \"%S\\*\" not found\n", folder.path.c_str());
 		return;
 	}
 
-	do {
-		if (matches_globbing_vector(find_data.cFileName, exclude)) {
-			LogInfo("    Excluding \"%S\"\n", find_data.cFileName);
-			continue;
+	const wchar_t *name = folder.names.c_str();
+	for (Kind kind : folder.kinds) {
+		if (kind == Kind::EXCLUDED) {
+			LogInfo("    Excluding \"%S\"\n", name);
+		} else if (kind == Kind::OTHER) {
+			LogDebug("    Not a directory or ini file: \"%S\"\n", name);
+			Mira::Scripts::OtherFile(rel_path, name);
 		}
-
-		if (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-			if (wcscmp(find_data.cFileName, L".") && wcscmp(find_data.cFileName, L".."))
-				directories.insert(wstring(find_data.cFileName));
-		} else if (!wcscmp(find_data.cFileName + wcslen(find_data.cFileName) - 4, L".ini")) {
-			ini_files.insert(wstring(find_data.cFileName));
-		} else {
-			LogDebug("    Not a directory or ini file: \"%S\"\n", find_data.cFileName);
-			Mira::Scripts::OtherFile(rel_path, find_data.cFileName);
-		}
-	} while (FindNextFile(hFind, &find_data));
-
-	FindClose(hFind);
-
-	for (wstring i: ini_files) {
-		ini_namespace = rel_path + wstring(L"\\") + i;
-		ini_path = wstring(migoto_path) + ini_namespace;
-		LogInfo("    Processing \"%S\"\n", ini_path.c_str());
-		ParseNamespacedIniFile(ini_path.c_str(), &ini_namespace);
+		name += wcslen(name) + 1;
 	}
 
-	for (wstring i: directories) {
-		ini_namespace = rel_path + wstring(L"\\") + i;
-		ParseIniFilesRecursive(migoto_path, ini_namespace, exclude);
+	auto by_name = [](const auto &x, const auto &y) { return fast_wcsicmp(x->name.data(), y->name.data()) < 0; };
+	std::sort(folder.files.begin(), folder.files.end(), by_name);
+	std::sort(folder.folders.begin(), folder.folders.end(), by_name);
+
+	for (auto &file : folder.files) {
+		ini_namespace.assign(rel_path).append(1, L'\\').append(file->name);
+		LogInfo("    Processing \"%S\"\n", file->path.c_str());
+		if (scripts.Ready(*file).read)
+			ParseIniText(std::move(file->text), &ini_namespace);
+		else
+			LogOverlay(LOG_WARNING, "  Error opening %S\n", file->path.c_str());
 	}
+
+	for (auto &inner : folder.folders) {
+		ini_namespace.assign(rel_path).append(1, L'\\').append(inner->name);
+		ParseIniFolder(scripts, scripts.Ready(*inner), ini_namespace);
+	}
+
+	resource_folders.Add(folder.path, std::move(folder.names));
+}
+
+static void ParseIniFilesRecursive(wchar_t *migoto_path, const wstring &rel_path, vector<pcre2_code*> &exclude)
+{
+	Mira::ScriptFiles scripts(wstring(migoto_path) + rel_path, [&exclude](const wchar_t *name) {
+		return matches_globbing_vector(name, exclude);
+	});
+
+	ParseIniFolder(scripts, scripts.Root(), rel_path);
 }
 
 static bool IniHasKey(const wchar_t *section, const wchar_t *key)
@@ -2296,57 +2357,6 @@ static void ParseResourceInitialData(CustomResource *custom_resource, const wcha
 		return;
 	}
 }
-
-// The files of the folders resources are loaded from, each listed the first time one is looked for in it.
-// Listing a folder takes about as long as asking after two of its files, and a mod has dozens in one or two.
-// A name that is not listed the way it was written, such as one with a ".." in it, is still asked for.
-class ResourceFolders
-{
-	std::unordered_map<wstring, std::unordered_set<wstring>> folders;
-
-	static wstring Lower(std::wstring_view name)
-	{
-		wstring lower(name);
-		lower_text(&lower);
-		return lower;
-	}
-
-	static std::unordered_set<wstring> List(const wstring &folder)
-	{
-		std::unordered_set<wstring> names;
-		WIN32_FIND_DATAW data;
-
-		HANDLE find = FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
-		if (find != INVALID_HANDLE_VALUE) {
-			do {
-				names.insert(Lower(data.cFileName));
-			} while (FindNextFileW(find, &data));
-			FindClose(find);
-		}
-		return names;
-	}
-
-public:
-	bool Exists(const wchar_t *path)
-	{
-		std::wstring_view whole(path);
-		size_t end = whole.find_last_of(L"\\/");
-
-		if (end != whole.npos) {
-			wstring folder = Lower(whole.substr(0, end));
-			auto i = folders.find(folder);
-			if (i == folders.end())
-				i = folders.emplace(folder, List(folder)).first;
-			if (i->second.contains(Lower(whole.substr(end + 1))))
-				return true;
-		}
-
-		return GetFileAttributes(path) != INVALID_FILE_ATTRIBUTES;
-	}
-
-	void Clear() { folders.clear(); }
-};
-static ResourceFolders resource_folders;
 
 static CustomResource* ParseResourceSection(const wchar_t* section_name, const wchar_t* resource_id_suffix)
 {
