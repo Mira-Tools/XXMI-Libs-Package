@@ -55,7 +55,9 @@
     "Tools can switch single Mods off and on, or one for another, without loading the scripts: nothing stands still, and no frame shows both, neither or old bones (pack in qaqr/docs/control.md, mira-packs.ini)",
     "Tools can read a few variables many times a second and change the log level without a reload (values and diagnostics in qaqr/docs/control.md)",
     "Key bindings can name controller buttons as PlayStation and Nintendo do, such as ps_cross or ns_zl (qaqr/docs/options.md)",
-    "While the free camera flies, the keys, the mouse and the gamepad are only the camera's: the character stays where it is, any key can be used for flying, the mouse turns the view itself, and no key is left stuck when the game gets its input back (take_input in mira-camera.ini, qaqr/docs/camera.md)"
+    "While the free camera flies, the keys, the mouse and the gamepad are only the camera's: the character stays where it is, any key can be used for flying, the mouse turns the view itself, and no key is left stuck when the game gets its input back (take_input in mira-camera.ini, qaqr/docs/camera.md)",
+    "While the free camera flies, the keys, the mouse and the gamepad are only the camera's: the character stays where it is, any key can be used for flying, the mouse turns the view itself, and no key is left stuck when the game gets its input back (take_input in mira-camera.ini, qaqr/docs/camera.md)",
+    "With no_fade in mira-camera.ini, characters stay whole when the camera comes close to them, always or only while the free camera flies; what a skill, a dissolve or a fixed opacity hides stays hidden, and a shader that is not understood is left as it is (qaqr/docs/camera.md)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

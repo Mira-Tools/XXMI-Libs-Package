@@ -291,6 +291,12 @@
     <ClCompile Include="Mira\DxbcFlow.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\FadeDraws11.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\FadeShader.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
     <ClCompile Include="Mira\OutlineShader.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
@@ -414,6 +420,15 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\Keys.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\FadeDraws11.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\FadeShader.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\NearFade.h">
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\CameraMath.h">

@@ -122,6 +122,8 @@ struct Module final : Pilot {
 	std::atomic<bool> carrying{};
 	std::atomic<Take> takes{};
 	std::atomic<bool> flying{};
+	std::atomic<Fade> fade{};
+	std::atomic<unsigned> fadeCleared{},fadeLeft{};
 	bool focused{};
 	Status status;
 	alignas(16) Row rows[maxRows];
@@ -147,8 +149,13 @@ struct Module final : Pilot {
 		viewBytes.store(learner.layout()?learner.layout()->rows*16:presents%4?maxBytes+1:minView,std::memory_order_relaxed);
 		carrying.store(carrier.active(),std::memory_order_relaxed);
 		flying.store(rig.on(),std::memory_order_relaxed);
+		publish_fade();
 		takes.store(rig.driving() && focused?settings.take:Take::Nothing,std::memory_order_relaxed);
 		watching.store(now,std::memory_order_relaxed);
+	}
+	void publish_fade() {
+		const auto when=settings.enabled?settings.noFade:NoFade::Off;
+		fade.store(when==NoFade::Off?Fade::Game:when==NoFade::Always || rig.on() || outside?Fade::Cleared:Fade::Watched,std::memory_order_relaxed);
 	}
 	// The overlay writes to the log as well.
 	void say(const char *text) {LogOverlay(LOG_INFO,"%s\n",text);}
@@ -261,6 +268,8 @@ struct Module final : Pilot {
 
 	void frame(bool reload,double aspect) {
 		if (reload || !loaded) load();
+		// A lens or a free camera may not be asked for besides.
+		publish_fade();
 		++presents;
 		frames.present(aspect);
 		offers=0;
@@ -524,6 +533,7 @@ static void Reload() {
 	auto &m=module();
 	std::lock_guard hold(m.lock);
 	m.load();
+	m.publish_fade();
 	// The next frame does not look when nothing is left to do.
 	if (!m.armed()) m.refresh();
 	started.store(m.armed(),std::memory_order_release);
@@ -566,6 +576,11 @@ Answer SetLens(float fov,float offset) {
 	return answer;
 }
 Take Takes() {return started.load(std::memory_order_acquire)?module().takes.load(std::memory_order_relaxed):Take::Nothing;}
+Fade FadeWanted() {return module().fade.load(std::memory_order_relaxed);}
+void ReportFade(unsigned cleared,unsigned left) {
+	module().fadeCleared.store(cleared,std::memory_order_relaxed);
+	module().fadeLeft.store(left,std::memory_order_relaxed);
+}
 bool IsOn() {return started.load(std::memory_order_acquire) && module().flying.load(std::memory_order_relaxed);}
 Status GetStatus() {
 	auto &m=module();
@@ -584,6 +599,9 @@ Status GetStatus() {
 	s.fov=m.fov;
 	s.beyond=m.beyond;
 	s.cost=m.cost();
+	s.fade=m.fade.load(std::memory_order_relaxed);
+	s.fadeCleared=m.fadeCleared.load(std::memory_order_relaxed);
+	s.fadeLeft=m.fadeLeft.load(std::memory_order_relaxed);
 	s.keyframes=unsigned(m.rig.keyframes());
 	return s;
 }

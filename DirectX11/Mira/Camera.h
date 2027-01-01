@@ -59,6 +59,14 @@ void AddMouse(float right,float down,float wheel);
 // The free camera is on, if only at rest.
 bool IsOn();
 
+// The game dissolves a character that its camera comes close to. Watched: the
+// settings want that gone at some time, so what it takes is to be prepared;
+// Cleared: now. Whoever changes the shaders says how many of them it did, and
+// how many have it and were left.
+enum class Fade : unsigned char {Game,Watched,Cleared};
+Fade FadeWanted();
+void ReportFade(unsigned cleared,unsigned left);
+
 // What the keys do, for a tool. Needs mira-camera.ini, but no key in it. Done
 // means that it happens with the next frame; the status tells what came of it.
 enum class Action {On,Off,Hold,Resume,Reset,PathAdd,PathPlay,PathClear,PathSave,PathLoad,Shot};
@@ -84,6 +92,8 @@ struct Status {
 	unsigned keyframes{};
 	unsigned long long views{},carried{},unknown{};
 	float cost{};      // microseconds for one View, on average
+	Fade fade{};
+	unsigned fadeCleared{},fadeLeft{}; // as ReportFade was told last
 	std::string missing; // while not ready: what is still to be seen, or not there
 };
 Status GetStatus();

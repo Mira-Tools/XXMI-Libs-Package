@@ -21,6 +21,7 @@
 #include "Hunting.h"
 #include "ByteCodeReader.h"
 #include "Mira/DrawFilters.h"
+#include "Mira/FadeDraws11.h"
 #include "Mira/SkeletonCopies.h"
 #include "Mira/TextureMatches.h"
 #include "com_ptr.hpp"
@@ -1371,7 +1372,7 @@ HRESULT HackerDevice::ProcessShaderNotFoundInShaderFixes(UINT64 hash,
 	// have a copy for every shader seen. If we are performing any sort of deferred shader replacement, such as pipline
 	// state analysis we always need to keep a copy of the original bytecode for later analysis. For now the shader
 	// regex engine counts as deferred, though that may change with optimisations in the future.
-	if (G->hunting || !shader_regex_groups.empty() || Mira::DrawFilters::active) {
+	if (G->hunting || !shader_regex_groups.empty() || Mira::DrawFilters::active || Mira::FadeDraws::watched) {
 		// Before the lock, which the draw calls take as well:
 		ShaderBytecode kept = ShaderBytecode::Keep(hash, pShaderBytecode, BytecodeLength, get_shader_model_from_bytecode);
 		EnterCriticalSectionPretty(&G->mCriticalSection);
@@ -1437,7 +1438,7 @@ void CleanupShaderMaps(ID3D11DeviceChild *handle)
 	if (!handle)
 		return;
 
-	if (Mira::DrawFilters::active)
+	if (Mira::DrawFilters::active || Mira::FadeDraws::watched)
 		Mira::DrawFilters::Forget(handle);
 
 	EnterCriticalSectionPretty(&G->mCriticalSection);

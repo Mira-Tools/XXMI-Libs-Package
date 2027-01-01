@@ -57,6 +57,8 @@ mouse_turn=0.1
 ; how far it may go
 max_distance=8
 max_turn=off
+; characters near the camera
+no_fade=off
 ; the lens
 fov=off
 fov_offset=off
@@ -85,6 +87,7 @@ pad_reset=r3
 * `smoothing`, 0 to 1, lets the picture trail the controls.
 * `follow=on` takes the camera along with the character, by the place another module knows or else by the way the game's camera goes.
 * `max_distance` in metres from the game's camera and `max_turn` in degrees from its direction, or `off`. The last quarter of the way slows down, so the view comes to rest at the limit. When the character walks away from a resting camera, the camera is drawn along at the limit. An overlay line says once when the view looks past what the game's camera sees.
+* `no_fade` keeps characters whole when the camera comes close, see [below](#characters-near-the-camera). It works without the free camera and without a `toggle`.
 * `fov` is the vertical field of view in degrees, 10 to 150, and `fov_offset` a number of degrees added to it or to the game's own. Both work without the free camera and without a `toggle`.
 
 Switching to another place, a loading screen or a picture without the world switches the camera off. Another program in front leaves it as it is.
@@ -107,6 +110,21 @@ Not covered:
 
 * A PlayStation or Switch controller. The game reads those with libraries of its own, and goes on hearing them. Steam Input turns them into an XInput one.
 * The mouse in a game that shows its cursor and reads no raw input: the view turns until the cursor reaches the edge of the screen.
+
+## Characters near the camera
+
+The game dissolves a character that its camera comes close to, in a pattern of pixels that are left out. That spoils a portrait.
+
+* `no_fade=off`, the default: as the game has it.
+* `no_fade=camera`: characters stay whole while the picture comes from the free camera or from another module's, such as a performance, and dissolve as before otherwise.
+* `no_fade=on`: they always stay whole.
+
+This is about the distance to the camera alone. A character that a skill hides, one that dissolves on leaving, and the parts that a game or a Mod hides for good stay hidden. Walls and plants near the camera dissolve as before.
+
+The shaders of characters are recognised by what they do, when they are first drawn with a skinned mesh: one constant chooses between two opacities, the lesser of two other constants, and one in which a distance (the depth of the pixel, or the length of a vector) becomes a share between 0 and 1. The share is replaced by the end that hides nothing; whatever else goes into that opacity stays. A shader that has such a choice but does not follow this in every point is left alone, and the log says why. How the game's shaders look is known from their Direct3D 12 form, and only the choice itself; the rest is worked out. So after the first flight look at the log:
+
+* `Near fade: 14 shaders of characters draw without it, 2 have it and are left as they are, the last one as the distance does not become a share of its own, 130 have none`. With `0 shaders` the game does it in another way than expected. If characters do not dissolve near the free camera at all, the game decides by its own camera, and there is nothing to do.
+* `Near fade: 9 shaders were made before the option was on, and are not known.` The runtime only keeps the game's shaders while it is on, so switching it on for the first time needs a restart of the game. From `camera` to `on` and back does not.
 
 ## Keyframes
 

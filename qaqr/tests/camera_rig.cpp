@@ -108,6 +108,7 @@ static void parsing() {
 	std::string error;
 	CHECK(parse_settings("\xef\xbb\xbf[camera]\r\ntoggle=f7\r\n",error));
 	CHECK(d.take==Take::Everything && settings("take_input=off\n").take==Take::Nothing && settings("take_input=keys\n").take==Take::Keys);
+	CHECK(d.noFade==NoFade::Off && settings("no_fade=camera\n").noFade==NoFade::Camera && settings("no_fade=on\n").noFade==NoFade::Always);
 	for (const char *bad:{"","[camera\n","[camera]\ntoggle","[camera]\ntoggle=f10","[camera]\ntoggle=nokey","[camera]\nfov=5","[camera]\nfov=nan",
 			"[camera]\nmax_distance=0","[camera]\nspeed=1","[camera]\nforward=a\nback=a","[camera]\nhold=f6\nhold=f7","[camera]\npad_move=right",
 			"[camera]\npad_fast=lb","[camera]\nfollow=yes","[camera]\nshot=dolly","[camera]\npath_target_fov=151","[camera]\ntake_input=mouse","x=1\n[camera]"}) {

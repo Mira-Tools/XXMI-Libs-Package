@@ -360,10 +360,10 @@ For the [free camera](camera.md), with the feature `camera`. It needs `mira-came
 `unsupported` means that there is no settings file or that it has `enabled=off`, `unavailable` that the game's camera is not understood yet, and `inactive` that the free camera is off or rests. Everything takes effect with the next frame.
 
 ```json
-{"protocol":1,"id":"c1","ok":true,"enabled":true,"ready":true,"on":true,"held":false,"playing":false,"input":true,"away":3.2,"turned":12.5,"fov":42,"beyond":false,"keyframes":0,"cost":11.4}
+{"protocol":1,"id":"c1","ok":true,"enabled":true,"ready":true,"on":true,"held":false,"playing":false,"input":true,"away":3.2,"turned":12.5,"fov":42,"beyond":false,"keyframes":0,"cost":11.4,"fade":"gone","fadeShaders":14,"fadeLeft":0}
 ```
 
-`away` and `turned` are metres and degrees from the game's camera, `fov` is in vertical degrees and `beyond` says that the view looks where the game draws nothing. While `ready` is false, `missing` names what has not been seen so far. `cost` is the time for one View in microseconds. `input` says that the keys, the mouse and the gamepad are kept from the game now; a build that can has the feature `camera_input`.
+`away` and `turned` are metres and degrees from the game's camera, `fov` is in vertical degrees and `beyond` says that the view looks where the game draws nothing. While `ready` is false, `missing` names what has not been seen so far. `cost` is the time for one View in microseconds. `fade` is `game`, or with `no_fade` in the settings `ready` or, while characters stay whole near the camera, `gone`; `fadeShaders` and `fadeLeft` count the shaders it was taken from and those that were left as they are (feature `no_fade`). `input` says that the keys, the mouse and the gamepad are kept from the game now; a build that can has the feature `camera_input`.
 
 ### motion
 

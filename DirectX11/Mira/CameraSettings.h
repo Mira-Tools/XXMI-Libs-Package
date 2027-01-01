@@ -19,6 +19,9 @@ inline constexpr std::string_view keyNames[KeyCount]={"forward","back","left","r
 // Bound only with path=on.
 inline constexpr Key pathKeys[]={PathAdd,PathPlay,PathClear,PathSave,PathLoad};
 
+// When characters stay whole though the camera comes close to them.
+enum class NoFade : unsigned char {Off,Camera,Always};
+
 struct Settings {
 	bool enabled=true;
 	// What the game does without while the free camera flies.
@@ -35,6 +38,8 @@ struct Settings {
 	bool follow{};
 	// Vertical field of view in degrees, 0 to leave it to the game, and degrees on top.
 	float fov{},fovOffset{};
+	// The game dissolves characters near its camera.
+	NoFade noFade{};
 	// How far the picture trails the controls, from 0 (not at all) to 1.
 	float smoothing{};
 	// Metres and degrees from the game's camera, 0 without a limit.

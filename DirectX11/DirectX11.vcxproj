@@ -197,6 +197,8 @@
     <ClCompile Include="Mira\Dxbc.cpp" />
     <ClCompile Include="Mira\UidShader.cpp" />
     <ClCompile Include="Mira\DxbcFlow.cpp" />
+    <ClCompile Include="Mira\FadeDraws11.cpp" />
+    <ClCompile Include="Mira\FadeShader.cpp" />
     <ClCompile Include="Mira\OutlineShader.cpp" />
     <ClCompile Include="Mira\MatchCache.cpp" />
     <ClCompile Include="Mira\ShaderCompiles.cpp" />
@@ -339,7 +341,10 @@
     <ClInclude Include="Mira\CameraFrames.h" />
     <ClInclude Include="Mira\CameraInput.h" />
     <ClInclude Include="Mira\CameraInput11.h" />
+    <ClInclude Include="Mira\FadeDraws11.h" />
+    <ClInclude Include="Mira\FadeShader.h" />
     <ClInclude Include="Mira\Keys.h" />
+    <ClInclude Include="Mira\NearFade.h" />
     <ClInclude Include="Mira\CameraMath.h" />
     <ClInclude Include="Mira\CameraPad.h" />
     <ClInclude Include="Mira\CameraRig.h" />

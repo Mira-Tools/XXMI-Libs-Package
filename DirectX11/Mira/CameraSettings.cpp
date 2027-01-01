@@ -78,7 +78,7 @@ bool chord(std::string_view value,Pad::Bindings &bindings) {
 		choice(value.substr(plus+1),Pad::names,keys[1]) && keys[0] && keys[1] && keys[0]!=keys[1];
 }
 constexpr std::string_view shots[]={"off","orbit","crane","truck"},modes[]={"normal","dolly_zoom"},places[]={"world","view"},
-	takes[]={"off","keys","on"};
+	takes[]={"off","keys","on"},noFades[]={"off","camera","on"};
 
 // off means 0.
 struct Number {std::string_view name;float low,high;bool off;float Settings::*field;float Speeds::*speed;};
@@ -154,6 +154,7 @@ std::optional<Settings> parse_settings(std::string_view text,std::string &error)
 		}
 		else if (key=="shot") ok=choice(value,shots,s.shot);
 		else if (key=="take_input") ok=choice(value,takes,s.take);
+		else if (key=="no_fade") ok=choice(value,noFades,s.noFade);
 		else if (key=="pad_chord") ok=chord(value,s.buttons);
 		else if (key=="pad_move") ok=choice(value,Pad::sticks,s.buttons.move);
 		else if (key=="pad_turn") ok=choice(value,Pad::sticks,s.buttons.turn);

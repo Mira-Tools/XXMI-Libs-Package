@@ -39,7 +39,9 @@ std::string camera_status(const Call &call)
 	reply.field("on", s.on).field("held", s.held).field("playing", s.playing).field("input", s.input)
 		.field("away", s.away).field("turned", s.turned).field("fov", s.fov)
 		.field("beyond", s.beyond).field("keyframes", s.keyframes)
-		.key("cost").number(double(s.cost), 1);
+		.key("cost").number(double(s.cost), 1)
+		.field("fade", std::string_view(s.fade == Camera::Fade::Cleared ? "gone" : s.fade == Camera::Fade::Watched ? "ready" : "game"))
+		.field("fadeShaders", s.fadeCleared).field("fadeLeft", s.fadeLeft);
 	return reply.close('}').take();
 }
 
@@ -154,6 +156,7 @@ void RegisterCommands()
 		add_command("camera", camera);
 		add_feature("camera");
 		add_feature("camera_input");
+		add_feature("no_fade");
 		add_command("motion", motion);
 		add_feature("motion");
 		add_command("settings", settings);

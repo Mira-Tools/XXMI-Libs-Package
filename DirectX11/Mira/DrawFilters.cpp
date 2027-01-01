@@ -9,6 +9,7 @@
 #include "../HackerContext.h"
 #include "../HackerDevice.h"
 #include "../input.h"
+#include "FadeDraws11.h"
 #include "LampShader.h"
 #include "OutlineShader.h"
 #include "UidShader.h"
@@ -54,7 +55,7 @@ std::atomic<ID3D11Resource*> back_buffer = nullptr; // only compared with
 
 void UpdateActive()
 {
-	active = hide_uid || outline_width != 1 || light_characters || hud_hidden;
+	active = hide_uid || outline_width != 1 || light_characters || hud_hidden || FadeDraws::active;
 }
 
 // Vertices or indices of a draw that covers the screen, at most:
@@ -303,6 +304,12 @@ void OnConfigLoaded(const DisplaySettings &settings)
 
 void OnPresent(IDXGISwapChain1 *swap_chain)
 {
+	const bool faded = FadeDraws::active;
+	FadeDraws::OnPresent();
+	if (faded != FadeDraws::active) {
+		CriticalSectionGuard(&G->mCriticalSection);
+		UpdateActive();
+	}
 	if (!active)
 		return;
 
@@ -323,6 +330,7 @@ void Forget(ID3D11DeviceChild *shader)
 	CriticalSectionGuard(&G->mCriticalSection);
 	pixel_shaders.erase(static_cast<ID3D11PixelShader*>(shader));
 	vertex_shaders.erase(static_cast<ID3D11VertexShader*>(shader));
+	FadeDraws::Forget(shader);
 }
 
 bool BeforeDraw(HackerContext *hacker, const DrawCallInfo &call, Replaced *replaced)
@@ -336,19 +344,21 @@ bool BeforeDraw(HackerContext *hacker, const DrawCallInfo &call, Replaced *repla
 		return true;
 
 	CriticalSectionGuard(&G->mCriticalSection);
-	if (!hide_uid && outline_width == 1 && !light_characters)
-		return true;
 	ID3D11Device *device = hacker->GetHackerDevice()->GetPassThroughOrigDevice1();
-	PixelShader &shader = Find(handle, device);
-	if (shader.outline && hacker->mCurrentVertexShaderHandle)
-		return ReplaceOutline(hacker, context, device, replaced);
-
 	ID3D11PixelShader *instead = nullptr;
-	if (shader.text)
-		instead = CutUid(shader, handle, device);
-	// The sun has the shader of a single lamp and covers the screen. It is not meant for characters:
-	else if (shader.lamp == LampShader::MANY || (shader.lamp == LampShader::ONE && std::max(call.IndexCount, call.VertexCount) > FULL_SCREEN))
-		instead = shader.lit.Get();
+	if (hide_uid || outline_width != 1 || light_characters) {
+		PixelShader &shader = Find(handle, device);
+		if (shader.outline && hacker->mCurrentVertexShaderHandle) {
+			if (!ReplaceOutline(hacker, context, device, replaced))
+				return false;
+		} else if (shader.text)
+			instead = CutUid(shader, handle, device);
+		// The sun has the shader of a single lamp and covers the screen. It is not meant for characters:
+		else if (shader.lamp == LampShader::MANY || (shader.lamp == LampShader::ONE && std::max(call.IndexCount, call.VertexCount) > FULL_SCREEN))
+			instead = shader.lit.Get();
+	}
+	if (!instead && FadeDraws::active)
+		instead = FadeDraws::Instead(hacker, context, device);
 	if (instead) {
 		context->PSGetShader(&replaced->pixel_shader, nullptr, nullptr);
 		context->PSSetShader(instead, nullptr, 0);

@@ -23,6 +23,7 @@
 //#include "Override.h"
 #include "ShaderRegex.h"
 #include "FrameAnalysis.h"
+#include "Mira/FadeDraws11.h"
 #include "Mira/SkeletonCopies.h"
 #include "Mira/TextureMatches.h"
 #include "profiling.h"
@@ -878,6 +879,8 @@ void HackerContext::DeferredShaderReplacement(ID3D11DeviceChild *shader, UINT64 
 		goto out_drop;
 	}
 	KeepShaderRegexResult(orig_info, linked_ids, patched_shader, tagline);
+	if (Mira::FadeDraws::watched)
+		Mira::FadeDraws::Patched(shader, patched_shader, patched_bytecode.data(), patched_bytecode.size());
 
 replace:
 	// Update replacement map so we don't have to repeat this process.

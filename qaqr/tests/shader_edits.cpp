@@ -11,6 +11,7 @@
 #include <string>
 #include "../../DirectX11/Mira/Dxbc.cpp"
 #include "../../DirectX11/Mira/DxbcFlow.cpp"
+#include "../../DirectX11/Mira/FadeShader.cpp"
 #include "../../DirectX11/Mira/LampShader.cpp"
 #include "../../DirectX11/Mira/OutlineShader.cpp"
 #include "../../DirectX11/Mira/UidShader.cpp"
@@ -567,6 +568,175 @@ static void test_lamps()
 	}
 }
 
+// ------------------------------------------------------- Fading -------------------------------------------------------
+
+// A character's pixel shader after what is known of it: m[3].x chooses between the lesser of two constants and an opacity
+// that knows the camera. What is left out against a pattern depends on m[6].x, and on a mask in the vertices.
+static std::string fade_shader(const std::string &camera, const std::string &share, const std::string &how = "[branch]", const std::string &rest = "", const std::string &target = "c")
+{
+	return R"(
+cbuffer View : register(b0) { float4 v[300]; }
+cbuffer Object : register(b2) { float4 p[20]; }
+cbuffer Material : register(b4) { float4 m[20]; }
+struct In { float4 color : COLOR0; float2 uv : TEXCOORD0; float4 position : SV_Position; };
+float share(float x) { return )" + share + R"(; }
+float4 main(In i) : SV_Target0
+{
+	float extra = 1, opacity;
+	)" + how + R"( if (m[3].x >= 0.5) {
+		)" + camera + R"(
+	} else
+		opacity = min(m[5].x, m[5].y);
+	float noise = frac(frac(dot(floor(i.position.xy) + v[150].x, float2(0.06711056, 0.00583715))) * 52.9829189);
+	float dissolved = m[6].x > 0.5 ? opacity - noise : 1;
+	clip(min(dissolved, i.color.w - 0.3333));
+	)" + rest + R"(
+	float4 c = float4(i.color.rgb * extra, 1);
+	return )" + target + R"(;
+}
+)";
+}
+
+static void test_fade()
+{
+	static const std::string SHARE = "saturate(x)", DEPTH = "share((i.position.w - m[4].x) * m[4].y)",
+		WORLD = "float3 w = mul(float4(i.position.xyz, 1), float4x4(v[44], v[45], v[46], v[47])).xyz / i.position.w; ",
+		OBJECT = "float d = length(p[5].xyz - v[67].xyz); ";
+	struct Case { const char *name; std::string camera; std::string share = SHARE; };
+	const Case known[] = {
+		{"the depth of the pixel", "opacity = " + DEPTH + ";"},
+		{"the depth, and a constant on top", "opacity = min(" + DEPTH + ", m[5].y);"},
+		{"the way to the pixel, smoothed", WORLD + "float t = share((length(w) - m[8].x) / (m[8].y - m[8].x)); opacity = t * t * (3 - 2 * t) * m[5].z;"},
+		{"the way to the character, from the other end", OBJECT + "opacity = 1 - share((m[8].y - d) * m[8].z);"},
+		{"the way to the character, bent", OBJECT + "opacity = pow(share(d / m[4].x), m[4].w) * m[5].y;", "clamp(x, 0, 1)"},
+		{"from a least opacity on", "opacity = lerp(m[4].z, 1, " + DEPTH + ");"},
+		{"only for some", "float e = 1; [branch] if (m[7].x > 0) e = " + DEPTH + "; opacity = min(e, m[5].y);"},
+	};
+
+	auto vertex_code = compile("struct V { float4 color : COLOR0; float2 uv : TEXCOORD0; float4 p : SV_Position; };"
+		"V main(uint i : SV_VertexID) { float2 at = float2(i == 1 ? 3 : -1, i == 2 ? -3 : 1); float w = i == 0 ? 20 : i == 1 ? 900 : 300;"
+		"V o; o.color = float4(0.3, 0.6, 0.9, i == 2 ? 0 : 1); o.uv = at; o.p = float4(at, 0.5, 1) * w; return o; }", "vs_5_0");
+	ComPtr<ID3D11VertexShader> vertex;
+	device->CreateVertexShader(vertex_code->GetBufferPointer(), vertex_code->GetBufferSize(), nullptr, &vertex);
+	constexpr UINT SIZE = 48;
+	// The pixels that are left, by what the constants ask for
+	struct Ask { float chooses, way, near_end, far_end, first, second; };
+	auto draw = [&](const void *code, size_t size, const Ask &ask) {
+		std::vector<float> out;
+		ComPtr<ID3D11PixelShader> pixel;
+		if (FAILED(device->CreatePixelShader(code, size, nullptr, &pixel)))
+			return out;
+		std::vector<float> view(1200), object(80), material(80);
+		for (int k = 0; k < 4; k++)
+			view[(44 + k) * 4 + k] = 1;
+		view[150 * 4] = 3;
+		object[20] = ask.way;
+		material[12] = ask.chooses;
+		const float scale = 1 / (ask.far_end - ask.near_end);
+		const float places[] = {ask.near_end, scale, 0.25f, 2};
+		std::copy(places, places + 4, &material[16]);
+		material[20] = ask.first, material[21] = ask.second, material[22] = 1;
+		material[24] = 1, material[28] = 1;
+		material[32] = ask.near_end, material[33] = ask.far_end, material[34] = scale;
+		auto b0 = buffer(view, D3D11_BIND_CONSTANT_BUFFER), b2 = buffer(object, D3D11_BIND_CONSTANT_BUFFER), b4 = buffer(material, D3D11_BIND_CONSTANT_BUFFER);
+		D3D11_TEXTURE2D_DESC desc = {SIZE, SIZE, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+		ComPtr<ID3D11Texture2D> target, staging;
+		ComPtr<ID3D11RenderTargetView> target_view;
+		device->CreateTexture2D(&desc, nullptr, &target);
+		device->CreateRenderTargetView(target.Get(), nullptr, &target_view);
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		device->CreateTexture2D(&desc, nullptr, &staging);
+		context->ClearState();
+		const D3D11_VIEWPORT viewport = {0, 0, SIZE, SIZE, 0, 1};
+		const float clear[4] = {};
+		context->ClearRenderTargetView(target_view.Get(), clear);
+		context->RSSetViewports(1, &viewport);
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		context->OMSetRenderTargets(1, target_view.GetAddressOf(), nullptr);
+		context->VSSetShader(vertex.Get(), nullptr, 0);
+		context->PSSetShader(pixel.Get(), nullptr, 0);
+		ID3D11Buffer *cbs[] = {b0.Get(), nullptr, b2.Get(), nullptr, b4.Get()};
+		context->PSSetConstantBuffers(0, 5, cbs);
+		context->Draw(3, 0);
+		context->CopyResource(staging.Get(), target.Get());
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+		for (UINT y = 0; y < SIZE; y++) {
+			const float *row = (const float*)((const uint8_t*)mapped.pData + y * mapped.RowPitch);
+			out.insert(out.end(), row, row + SIZE * 4);
+		}
+		context->Unmap(staging.Get(), 0);
+		return out;
+	};
+	auto left = [](const std::vector<float> &picture) {
+		size_t n = 0;
+		for (size_t i = 3; i < picture.size(); i += 4)
+			n += picture[i] != 0;
+		return n;
+	};
+	const Ask asks[] = {
+		{1, 120, 100, 400, 1, 1}, {1, 20, 100, 400, 1, 1},     // the camera is near, and next to it
+		{1, 120, 100, 400, 1, 0.5f}, {1, 120, 100, 400, 0.3f, 1}, // and the character is hidden by a skill
+		{0, 120, 100, 400, 1, 0.5f}, {0, 120, 100, 400, 0.3f, 1}, {0, 120, 100, 400, 1, 1}, // the other side
+	};
+	for (const char *how : {"[branch]", "[flatten]"}) {
+		for (const Case &c : known) {
+			if (how[1] == 'f' && c.camera.find("[branch]") != c.camera.npos)
+				continue;
+			const std::string name = std::string(how) + " " + c.name;
+			auto code = compile(fade_shader(c.camera, c.share, how), "ps_5_0");
+			// The same one in which that share is what it is far away
+			const bool falls = c.camera.find("1 - share") != c.camera.npos;
+			auto wanted_code = compile(fade_shader(c.camera, falls ? "0" : "1", how), "ps_5_0");
+			const Dxbc shader = load(code);
+			const FadeFinding fade = FindNearFade(shader);
+			check(fade.kind == FadeFinding::FOUND && fade.shares.size() == 1, name + " is found: " + fade.why);
+			const std::vector<uint8_t> changed = ClearNearFade(shader, fade);
+			size_t came_back = 0;
+			for (const Ask &ask : asks) {
+				const auto before = draw(code->GetBufferPointer(), code->GetBufferSize(), ask), after = draw(changed.data(), changed.size(), ask);
+				const auto wanted = draw(wanted_code->GetBufferPointer(), wanted_code->GetBufferSize(), ask);
+				if (after.empty() || after != wanted) {
+					check(false, name + " draws like one without it");
+					std::cout << disassemble(changed);
+					break;
+				}
+				if (!ask.chooses)
+					check(after == before, name + " leaves the other side alone");
+				came_back += left(after) - left(before);
+			}
+			check(came_back > SIZE * SIZE / 4, name + " hid something before: " + std::to_string(came_back));
+		}
+	}
+
+	// Not certain enough, each for its reason:
+	const std::pair<const char*, std::string> unsure[] = {
+		{"a constant alone", fade_shader("opacity = m[5].z;", SHARE)},
+		{"a distance without a share", fade_shader("opacity = (i.position.w - m[4].x) * m[4].y;", SHARE)},
+		{"the pattern in the same place", fade_shader("opacity = " + DEPTH + " - frac(i.position.x * 0.37) * 0.5;", SHARE)},
+		{"another use of the distance", fade_shader("float t = " + DEPTH + "; opacity = t; extra = t;", SHARE)},
+		{"more than a distance can hide", fade_shader("opacity = " + DEPTH + " * 0.5;", SHARE)},
+	};
+	for (const auto &[name, source] : unsure) {
+		const FadeFinding fade = FindNearFade(load(compile(source, "ps_5_0")));
+		check(fade.kind == FadeFinding::LEFT && !fade.why.empty() && fade.shares.empty(), std::string("left alone: ") + name);
+	}
+	// No such choice:
+	std::string other_half = fade_shader("opacity = " + DEPTH + ";", SHARE);
+	other_half.replace(other_half.find(">= 0.5"), 6, ">= 0.7");
+	std::string other_side = fade_shader("opacity = " + DEPTH + ";", SHARE);
+	other_side.replace(other_side.find("min(m[5].x, m[5].y)"), 19, "min(m[5].x, i.uv.x)");
+	for (const std::string &source : {text_shader(), lamp_shader(false), lamp_shader(true), other_half, other_side}) {
+		auto code = compile(source, "ps_5_0");
+		const Dxbc shader = load(code);
+		const FadeFinding fade = FindNearFade(shader);
+		const std::vector<uint8_t> same = ClearNearFade(shader, fade);
+		check(fade.kind == FadeFinding::NONE && same.size() == code->GetBufferSize() && !memcmp(same.data(), code->GetBufferPointer(), same.size()), "a shader without the choice stays as it is");
+	}
+}
+
 // ----------------------------------------------------- Containers -----------------------------------------------------
 
 static void test_containers()
@@ -601,6 +771,7 @@ static void test_containers()
 			IsTextShader(broken);
 			IsOutlinePixelShader(broken);
 			FindLamp(broken);
+			FindNearFade(broken);
 			ScaleOutline(broken, 0, &why);
 			ScaleOutline(broken, 1.5f, &why);
 		}
@@ -620,6 +791,7 @@ int main()
 	test_text();
 	test_outline();
 	test_lamps();
+	test_fade();
 	if (!failures)
 		std::cout << "PASS shader edits\n";
 	return failures != 0;
