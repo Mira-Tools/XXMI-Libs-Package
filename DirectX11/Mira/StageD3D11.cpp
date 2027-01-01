@@ -22,10 +22,14 @@ constexpr uint32_t keepUploads=3;    // frames before the GPU is done with a buf
 
 struct Upload {uint64_t id{};uint32_t frame{};ComPtr<ID3D11Buffer> buffer;};
 struct Mapped {ID3D11Resource *resource{};void *game{};float *ours{};UINT bytes{};};
-// Vertices on their way back from the graphics card.
+// Vertices on their way back from the graphics card, or the shape keys of a face.
 struct Fetch {
     uint32_t mesh{};
-    ComPtr<ID3D11Buffer> buffers[3];       // positions, skin, indices
+    uint64_t face{};                       // the last buffer comes once a dancer shows `result`
+    const void *result{};
+    stage::FaceSource keys;
+    size_t skip[2]{};                      // where the views of the shader begin
+    ComPtr<ID3D11Buffer> buffers[3];       // positions, skin, indices, or the vertices of the keys, their moves, positions
     D3D11_MAPPED_SUBRESOURCE data[3]{};
     bool mapped[3]{};
     stage::Source source;
@@ -186,7 +190,13 @@ void poll(ID3D11DeviceContext1 *context) {
         context->Unmap(l.buffer.Get(),0);
         cast.place(l.actor,world);
     }
-    for (auto &f:h.fetches) if (!f->handed && ++f->age>1) {
+    struct Guard {
+        std::shared_ptr<std::atomic<bool>> done;
+        explicit Guard(std::shared_ptr<std::atomic<bool>> d):done(std::move(d)) {}
+        Guard(Guard &&)=default;
+        ~Guard() {if (done) *done=true;}
+    };
+    for (auto &f:h.fetches) if (!f->handed && ++f->age>1 && f->buffers[2]) {
         bool all=true;
         for (int i=0;i<3;++i) if (!f->mapped[i]) {
             f->mapped[i]=SUCCEEDED(context->Map(f->buffers[i].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&f->data[i]));
@@ -195,18 +205,88 @@ void poll(ID3D11DeviceContext1 *context) {
         if (!all) continue;
         // The worker reads the mapped memory. It is given back when it is done.
         f->handed=true;
+        if (f->face) {
+            auto s=f->keys;
+            s.vertices=static_cast<const uint8_t *>(f->data[0].pData)+f->skip[0];
+            s.moves=static_cast<const uint8_t *>(f->data[1].pData)+f->skip[1];
+            s.positions=static_cast<const uint8_t *>(f->data[2].pData);
+            h.faces.study(*h.director,f->face,[s,guard=std::make_shared<Guard>(Guard{f->done})] {return stage::decode(s);});
+            continue;
+        }
         auto s=f->source;
         s.positions=static_cast<const uint8_t *>(f->data[0].pData);
         s.skin=static_cast<const uint8_t *>(f->data[1].pData);
         s.indices=static_cast<const uint8_t *>(f->data[2].pData);
-        struct Guard {std::shared_ptr<std::atomic<bool>> done;~Guard() {*done=true;}};
         cast.geometry(f->mesh,[s,guard=std::make_shared<Guard>(Guard{f->done})] {return stage::decode(s);});
     }
     std::erase_if(h.fetches,[&](const auto &f) {
         if (f->handed?!f->done->load():f->age<300) return false;
         for (int i=0;i<3;++i) if (f->mapped[i]) context->Unmap(f->buffers[i].Get(),0);
+        if (f->face && !f->handed) h.faces.forget(f->face);
         return true;
     });
+}
+
+// What the keys of a face do lies in two buffers of the shader that adds them up. The vertices they move are those of
+// the character who shows the result, which a later draw tells.
+void look_at_face(ID3D11DeviceContext1 *context,uint64_t face,const stage::FaceBlock &block,const void *result) {
+    auto &h=host();
+    auto f=std::make_unique<Fetch>();
+    f->face=face;
+    f->result=result;
+    f->keys.block=block;
+    ComPtr<ID3D11ShaderResourceView> views[2];
+    context->CSGetShaderResources(0,2,views[0].GetAddressOf());
+    ComPtr<ID3D11Device> device;
+    context->GetDevice(&device);
+    for (int i=0;i<2;++i) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC view;
+        ComPtr<ID3D11Resource> resource;
+        if (!views[i]) return h.faces.forget(face);
+        views[i]->GetDesc(&view);
+        views[i]->GetResource(&resource);
+        const auto format=view.Format;
+        uint32_t size=0;
+        if (!i) size=format==DXGI_FORMAT_R32_UINT || format==DXGI_FORMAT_R32_SINT?4:format==DXGI_FORMAT_R16_UINT?2:0;
+        else size=format==DXGI_FORMAT_R16_FLOAT?2:format==DXGI_FORMAT_R32_FLOAT?4:0;
+        ComPtr<ID3D11Buffer> from;
+        D3D11_BUFFER_DESC desc;
+        if (!size || view.ViewDimension!=D3D11_SRV_DIMENSION_BUFFER || FAILED(resource.As(&from))) return h.faces.forget(face);
+        from->GetDesc(&desc);
+        const size_t skip=f->skip[i]=size_t(view.Buffer.FirstElement)*size;
+        if (desc.ByteWidth>64u<<20 || skip>=desc.ByteWidth || !(f->buffers[i]=staging(device.Get(),desc.ByteWidth))) return h.faces.forget(face);
+        context->CopyResource(f->buffers[i].Get(),from.Get());
+        (i?f->keys.moveSize:f->keys.vertexSize)=size;
+        (i?f->keys.moveBytes:f->keys.vertexBytes)=desc.ByteWidth-skip;
+    }
+    h.fetches.push_back(std::move(f));
+}
+// The positions of the character that reads this buffer as vertices.
+void look_at_wearer(ID3D11DeviceContext1 *context,uint32_t actor,const void *result,const StageVertices &l) {
+    auto &h=host();
+    for (auto &f:h.fetches) {
+        if (!f->face || f->buffers[2] || f->result!=result) continue;
+        const auto rig=h.director->cast().shape(actor);
+        ComPtr<ID3D11Buffer> from;
+        UINT stride{},offset{};
+        context->IAGetVertexBuffers(l.positionSlot,1,&from,&stride,&offset);
+        const int head=rig?rig->find(mira::rig::role::head):-1;
+        if (!from || head<0) continue;
+        D3D11_BUFFER_DESC desc;
+        from->GetDesc(&desc);
+        ComPtr<ID3D11Device> device;
+        context->GetDevice(&device);
+        if (desc.ByteWidth>256u<<20 || !(f->buffers[2]=staging(device.Get(),desc.ByteWidth))) continue;
+        context->CopyResource(f->buffers[2].Get(),from.Get());
+        auto &k=f->keys;
+        k.positionBytes=desc.ByteWidth;
+        k.positionStride=stride;
+        k.positionOffset=offset+l.positionOffset;
+        k.right=rig->side();
+        k.front=rig->front();
+        k.head=rig->bones[size_t(head)].joint;
+        f->age=0;
+    }
 }
 
 // A buffer like the game's own ones, with one of our tables. Made through the wrapped device, so that scripts which
@@ -281,6 +361,7 @@ static std::vector<std::filesystem::path> stage_files() {
     const auto root=h.director->performances();
     out.push_back(root);
     out.push_back(root/"faces.ini");
+    out.push_back(h.folder/"mira-faces.ini");
     std::error_code error;
     for (fs::directory_iterator it(root,error),end;!error && it!=end && out.size()<2*mira::motion::maxSets;it.increment(error))
         if (it->is_directory(error)) {
@@ -427,6 +508,7 @@ void StageDraw(ID3D11DeviceContext1 *context,UINT count,UINT first,INT base,cons
         context->IAGetVertexBuffers(0,8,bound,strides,offsets);
         for (auto *b:bound) if (b) {
             h.faces.drawn(*h.director,a.actor,b);
+            look_at_wearer(context,a.actor,b,layout(id,elements,elementCount));
             b->Release();
         }
     }
@@ -463,7 +545,9 @@ void StageDispatch(ID3D11DeviceContext1 *context,uint64_t shader) {
     if (!view || it==h.blocks.end()) return;
     view->GetResource(&result);
     auto block=it->second;
-    if (!h.faces.dispatch(*h.director,block,result.Get())) return;
+    const bool changed=h.faces.dispatch(*h.director,block,result.Get());
+    if (const auto face=h.faces.wanted()) look_at_face(context,face,block,result.Get());
+    if (!changed) return;
     D3D11_BUFFER_DESC form,have;
     constants->GetDesc(&form);
     size_t at=h.expressions.size();

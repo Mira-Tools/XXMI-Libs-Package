@@ -1,8 +1,9 @@
 // The Direct3D 11 layer on WARP: a small game skins characters in a vertex shader, and what the shader puts out is
 // compared with the dance worked out on the CPU. Draws nothing on screen.
-// with: Mira/StageD3D11.cpp Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/rig/swing.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
+// with: Mira/StageD3D11.cpp Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/rig/swing.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp Mira/stage/expressions.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
+#include "synthetic_face.h"
 #include "../../DirectX11/Mira/StageD3D11.h"
 #include "../../DirectX11/Mira/stage/faces.h"
 #include <d3dcompiler.h>
@@ -45,7 +46,9 @@ struct Body {
     float phase;
     ComPtr<ID3D11Buffer> positions,skin,indices;
     std::vector<ComPtr<ID3D11Buffer>> tables,before;
-    ComPtr<ID3D11Buffer> object;
+    ComPtr<ID3D11Buffer> object,keys;    // keys: what the shader for shape keys put out, read as vertices
+    Made face;
+    std::vector<stage::Guess> guesses;
     std::vector<std::vector<Affine>> game,old;
     std::vector<std::vector<Vec3>> now,previous; // per section, per index, from the graphics card
 };
@@ -107,7 +110,14 @@ int main() {
         auto b=std::make_unique<Body>();
         b->who=c;b->phase=phase;
         const auto &m=c->mesh;
-        b->positions=buffer(m.positions.data(),m.positions.size()*12,D3D11_BIND_VERTEX_BUFFER);
+        // A face that the shape keys move lies behind the other vertices.
+        const Frame here{c->joints[size_t(c->find("Head"))].at,c->right,c->front};
+        b->face=clear_face(&here);
+        b->guesses=stage::guess_expressions(b->face.shape);
+        auto positions=m.positions;
+        positions.insert(positions.end(),b->face.shape.positions.begin(),b->face.shape.positions.end());
+        for (auto &v:b->face.shape.vertices) v+=uint32_t(m.positions.size());
+        b->positions=buffer(positions.data(),positions.size()*12,D3D11_BIND_VERTEX_BUFFER);
         std::vector<uint8_t> skin;
         for (size_t v=0;v<m.positions.size();++v) {for (const auto x:m.bones[v]) skin.push_back(uint8_t(x));for (const auto x:m.weights[v]) skin.push_back(x);}
         b->skin=buffer(skin.data(),skin.size(),D3D11_BIND_VERTEX_BUFFER);
@@ -180,6 +190,7 @@ int main() {
             const UINT stride=12,skinStride=16,zero=0;
             context->IASetVertexBuffers(0,1,b->positions.GetAddressOf(),&stride,&zero);
             context->IASetVertexBuffers(4,1,b->skin.GetAddressOf(),&skinStride,&zero);
+            context->IASetVertexBuffers(6,1,b->keys.GetAddressOf(),&skinStride,&zero);
             context->IASetIndexBuffer(b->indices.Get(),DXGI_FORMAT_R16_UINT,0);
             constants(2,b->object.Get());
             b->now.resize(b->who->ranges.size());
@@ -340,6 +351,63 @@ int main() {
         CHECK(ask({"face",key,"2","0.9"}).empty() && std::abs(weights(loader)-.9f)<1e-5f);
         CHECK(ask({"face","off"}).empty() && std::abs(weights(loader)-.75f)<1e-5f && ask({"face","1","2"})=="error malformed" && ask({"face","1","200","1"})=="error range");
         CHECK(ask({"status"}).find("\"phase\":\"playing\"")!=std::string::npos);
+
+        // A face that no file describes: its keys are read back from the shader's buffers and guessed.
+        const auto &made=bodies[lead]->face;
+        const auto &guesses=bodies[lead]->guesses;
+        const auto open=std::find_if(guesses.begin(),guesses.end(),[](const auto &g) {return g.expression=="あ";});
+        CHECK(open!=guesses.end() && open->confidence>stage::sureEnough);
+        constexpr uint32_t before=100; // entries of another batch
+        std::vector<uint32_t> ids(before);
+        std::vector<uint16_t> moves(before*6);
+        const auto half=[](float v) {
+            const auto bits=std::bit_cast<uint32_t>(v);
+            const int exponent=int(bits>>23&255)-112;
+            return uint16_t((bits>>16&0x8000)|(exponent<=0?0:uint32_t(exponent)<<10|(bits>>13&1023)));
+        };
+        for (size_t i=0;i<made.shape.vertices.size();++i) {
+            ids.push_back(made.shape.vertices[i]);
+            const auto &d=made.shape.moves[i];
+            for (const float v:{d.x,d.y,d.z,0.f,0.f,0.f}) moves.push_back(half(v));
+        }
+        const auto idBuffer=buffer(ids.data(),ids.size()*4,D3D11_BIND_SHADER_RESOURCE),moveBuffer=buffer(moves.data(),moves.size()*2,D3D11_BIND_SHADER_RESOURCE);
+        ComPtr<ID3D11ShaderResourceView> views[2];
+        const D3D11_SHADER_RESOURCE_VIEW_DESC idForm{DXGI_FORMAT_R32_UINT,D3D11_SRV_DIMENSION_BUFFER,{.Buffer={{0},{UINT(ids.size())}}}},
+            moveForm{DXGI_FORMAT_R16_FLOAT,D3D11_SRV_DIMENSION_BUFFER,{.Buffer={{0},{UINT(moves.size())}}}};
+        MUST(device->CreateShaderResourceView(idBuffer.Get(),&idForm,&views[0]));
+        MUST(device->CreateShaderResourceView(moveBuffer.Get(),&moveForm,&views[1]));
+        context->CSSetShaderResources(0,2,views[0].GetAddressOf());
+        face={};
+        std::copy(made.shape.places.begin(),made.shape.places.end(),face.places);
+        const float first=float(before);
+        std::memcpy(&face.rest[5],&first,4);
+        face.weights[2]=.3f;face.weights[5]=.6f;
+        bodies[lead]->keys=moved;
+        float shown=0;
+        const auto value=[&] {
+            fill(block.Get(),&face,sizeof face);
+            context->CSSetConstantBuffers(0,1,block.GetAddressOf());
+            context->CSSetUnorderedAccessViews(0,1,view.GetAddressOf(),nullptr);
+            Mira::StageDispatch(context.Get(),loader);
+            ComPtr<ID3D11Buffer> bound;
+            context->CSGetConstantBuffers(0,1,&bound);
+            context->CopyResource(copy.Get(),bound.Get());
+            Mira::StageDispatched(context.Get());
+            ID3D11UnorderedAccessView *none=nullptr;
+            context->CSSetUnorderedAccessViews(0,1,&none,nullptr);
+            D3D11_MAPPED_SUBRESOURCE m;
+            MUST(context->Map(copy.Get(),0,D3D11_MAP_READ,0,&m));
+            shown=static_cast<const stage::FaceBlock *>(m.pData)->weights[open->keys[0].key];
+            context->Unmap(copy.Get(),0);
+            return shown;
+        };
+        int waited=0;
+        for (;waited<400 && std::abs(value()-.75f)>1e-3f;++waited) {play(false);Sleep(2);}
+        std::cout<<"a face is understood "<<waited<<" frames after it was first seen, its \"a\" stands at "<<shown<<"\n";
+        CHECK(waited && std::abs(shown-.75f)<1e-3f && ask({"faces"}).find("\"by\":\"guess\"")!=std::string::npos);
+        bodies[lead]->keys.Reset();
+        ID3D11ShaderResourceView *none[2]{};
+        context->CSSetShaderResources(0,2,none);
     }
 
     // After the end the game's own buffers are back, though the game does not bind them again.

@@ -28,6 +28,7 @@ struct Settings {
     std::array<std::string,KeyCount> names;
     std::string folder="MMD";              // beside the runtime
     bool loop{},camera=true,music=true,faces=true;
+    bool guessFaces=true;                  // of faces that no file describes
     bool squad{};                          // a solo is danced by everyone
     bool stopOnMove=true;
     bool legs=true;                        // legs lift the skirt

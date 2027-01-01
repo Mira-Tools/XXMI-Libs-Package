@@ -52,6 +52,7 @@ bool set_option(Settings &s,std::string_view name,std::string_view value) {
     if (name=="camera") return flag(value,s.camera);
     if (name=="music") return flag(value,s.music);
     if (name=="faces") return flag(value,s.faces);
+    if (name=="guess_faces") return flag(value,s.guessFaces);
     if (name=="squad") return flag(value,s.squad);
     if (name=="legs") return flag(value,s.legs);
     if (name=="stop_on_move") return flag(value,s.stopOnMove);
@@ -84,7 +85,7 @@ std::string describe(const Settings &s) {
         char t[32];
         add(name,{t,size_t(snprintf(t,sizeof t,"%.6g",v))});
     };
-    flag("loop",s.loop);flag("camera",s.camera);flag("music",s.music);flag("faces",s.faces);flag("squad",s.squad);
+    flag("loop",s.loop);flag("camera",s.camera);flag("music",s.music);flag("faces",s.faces);flag("guess_faces",s.guessFaces);flag("squad",s.squad);
     flag("legs",s.legs);flag("stop_on_move",s.stopOnMove);
     number("volume",s.volume);number("game_volume",s.gameVolume);number("speed",s.speed);number("audio_offset",s.audioOffset);
     number("stride",s.stride);number("spacing",s.spacing);number("blend",s.blend);number("fade",s.fade);

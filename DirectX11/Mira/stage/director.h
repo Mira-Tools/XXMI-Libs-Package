@@ -73,6 +73,10 @@ public:
     // How far the dance has taken over from the game, 0 to 1.
     float presence() const;
     bool playing() const {return show!=nullptr;}
+    // Whether the motion has any expressions.
+    bool sings() const {return show && singing;}
+    // Does a job where it delays no frame. Ends before this object does.
+    void background(std::function<void()> job) {worker.post(std::move(job));}
     // Null without one. The time is the one of the last tick.
     const motion::Performance *performing(double &time) const {time=clock.time;return show.get();}
     // The part a character dances, or nothing.
@@ -150,6 +154,7 @@ private:
     motion::Clock clock;
     std::unique_ptr<Soundtrack> music;
     bool musicAsked{},held{},paused{},ending{},jumped{},deaf{};
+    bool singing{};
     bool sounding{};                            // the soundtrack is there to be heard
     double musicWait{},running{},searching{},watched{};
     float weight{},fade{};

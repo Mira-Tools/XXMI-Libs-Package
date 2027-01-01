@@ -1,7 +1,8 @@
 // A made-up game draws characters the way Unreal does, and the stage makes some of them dance. No graphics API.
-// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/rig/swing.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
+// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/rig/swing.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp Mira/stage/expressions.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
+#include "synthetic_face.h"
 #include "../../DirectX11/Mira/stage/faces.h"
 #include <iostream>
 #include <stdexcept>
@@ -742,6 +743,125 @@ int main() {
     shown=block;
     stage::express(map,face,shown,sung,.5f);
     CHECK(std::abs(shown.weights[3]-.65f)<1e-6f && std::abs(shown.weights[7]-.125f)<1e-6f);
+
+    // What was guessed about a face, what a tool decides about it, and the file that has the last word.
+    {
+        const auto made=clear_face();
+        stage::FaceBlock other{};
+        std::copy(made.shape.places.begin(),made.shape.places.end(),other.places);
+        const uint64_t id=stage::face_key(other);
+        char key[32];
+        snprintf(key,sizeof key,"%016llx",static_cast<unsigned long long>(id));
+        const auto guesses=stage::guess_expressions(made.shape);
+        const auto guess=[&](const char *name) {return *std::find_if(guesses.begin(),guesses.end(),[&](const auto &g) {return g.expression==name;});};
+        const int open=guess("あ").keys[0].key,shut=guess("まばたき").keys[0].key,smile=guess("笑い").keys[0].key,brow=guess("怒り").keys[0].key;
+        CHECK(id && guess("あ").confidence>stage::sureEnough && shut!=smile);
+        // Here the motion has expressions.
+        auto song=dance;
+        song.morphs["ああ"].keys={{0,.6f}};
+        song.morphs["瞬き"].keys={{0,1.f}};
+        song.morphs["笑い"].keys={{0,.5f}};
+        song.morphs["怒り"].keys={{0,.25f}};
+        save_vmd(folder/"MMD"/"6 Song"/"motion.vmd",song);
+        director.option("faces","on");
+        ask("on");
+        director.reload();
+        CHECK(game.until([&] {return director.library(generation).size()==6;},300));
+        begin("6 Song");
+        CHECK(director.sings());
+        stage::Faces faces;
+        const auto say=[&](const std::string &line) {
+            const auto words=split(line);
+            const auto r=faces.command(words);
+            return r.error?std::string("error ")+r.error:r.fields;
+        };
+        const auto shown=[&] {
+            auto b=other;
+            b.weights[open]=.1f;
+            faces.dispatch(director,b,"the result");
+            return std::array{b.weights[open],b.weights[shut],b.weights[smile],b.weights[brow]};
+        };
+        const auto is=[](const std::array<float,4> &a,std::array<float,4> b) {for (int i=0;i<4;++i) if (std::abs(a[size_t(i)]-b[size_t(i)])>1e-4f) return false;return true;};
+        faces.load(folder/"MMD",[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});
+        CHECK(faces.frame(director) && is(shown(),{.1f,0,0,0}) && faces.wanted()==0); // whose face it is shows a draw
+        uint32_t dancer{};
+        for (const auto &c:director.cast().actors()) if (c.dancing) dancer=c.id;
+        faces.drawn(director,dancer,"the result");
+        CHECK(is(shown(),{.1f,0,0,0}) && faces.wanted()==id);
+        CHECK(is(shown(),{.1f,0,0,0}) && faces.wanted()==0); // asked for once
+        faces.forget(id);
+        shown();
+        CHECK(faces.wanted()==id); // and again when it came to nothing
+        faces.study(director,id,[&] {return made.shape;});
+        CHECK(game.until([&] {faces.frame(director);shown();return say("faces").find("\"guesses\"")!=std::string::npos;},300));
+        faces.frame(director);
+        // Names that mean the same find their key, and two ways to close the eyes share them.
+        CHECK(is(shown(),{.6f,1/1.5f,.5f/1.5f,.25f}));
+        CHECK(say("faces").find("{\"expression\":\"あ\",\"confidence\":")!=std::string::npos && say("faces").find("\"used\":true,\"by\":\"guess\",\"keys\":{\""+std::to_string(open)+"\":1}}")!=std::string::npos);
+        // A tool takes one out and confirms another.
+        const std::string face_name(key);
+        CHECK(say("face reject "+face_name+" 笑い").empty() && say("face accept "+face_name+" あ").empty() && say("face accept "+face_name+" 歌")=="error not_found" &&
+              say("face accept 12 あ")=="error not_found" && say("face reject "+face_name)=="error malformed" && say("face accept xyz あ")=="error malformed");
+        faces.frame(director);
+        CHECK(is(shown(),{.6f,1,0,.25f}) && say("faces").find("\"by\":\"rejected\"")!=std::string::npos && say("faces").find("\"by\":\"accepted\"")!=std::string::npos);
+        const auto written=[&] {std::ifstream in(folder/"mira-faces.ini",std::ios::binary);return std::string(std::istreambuf_iterator<char>(in),{});};
+        CHECK(written().find("[face "+face_name+"]\nあ = "+std::to_string(open)+"\n笑い = off\n")!=std::string::npos);
+        // The next session has the decisions, and guesses the rest again.
+        stage::Faces later_faces;
+        later_faces.load(folder/"MMD",[](const std::string &) {});
+        {
+            CHECK(later_faces.frame(director));
+            auto b=other;
+            later_faces.dispatch(director,b,"the result");
+            later_faces.drawn(director,dancer,"the result");
+            b=other;
+            CHECK(later_faces.dispatch(director,b,"the result") && std::abs(b.weights[open]-.6f)<1e-4f && b.weights[shut]==0);
+        }
+        // By hand counts for more than both, also by another name for the same.
+        std::ofstream(folder/"MMD"/"faces.ini")<<"[face "<<face_name<<"]\nああ = 99 0.5\nまばたき = off\n";
+        faces.load(folder/"MMD",[](const std::string &) {});
+        faces.frame(director);
+        {
+            const auto now=shown();
+            CHECK(std::abs(now[0]-.1f)<1e-4f && now[1]==0 && now[2]==0 && std::abs(now[3]-.25f)<1e-4f);
+            auto b=other;
+            faces.dispatch(director,b,"the result");
+            CHECK(std::abs(b.weights[99]-.3f)<1e-4f && say("faces").find("\"by\":\"file\"")!=std::string::npos);
+        }
+        CHECK(say("face forget "+face_name).empty() && written().find("[face")==std::string::npos);
+        // Without guesses, and for a motion that says nothing, only the file counts.
+        director.option("guess_faces","off");
+        game.run(3);
+        CHECK(shown()[3]==0);
+        director.option("guess_faces","on");
+        begin("1 Solo");
+        CHECK(!director.sings() && shown()[3]==0);
+        director.stop();
+        game.run(30);
+        std::filesystem::remove(folder/"MMD"/"faces.ini");
+        // What is not understood is said once.
+        faces.load(folder/"MMD",[](const std::string &s) {lines.push_back(s);});
+        faces.study(director,77,[]() -> stage::FaceShape {throw std::runtime_error("odd buffers");});
+        CHECK(game.until([&] {faces.frame(director);return lines.back()=="Stage: face 000000000000004d is not understood, odd buffers";},300));
+
+        // The form the shader reads them in.
+        std::vector<uint16_t> ids{7,7,0,2,1},halves;
+        for (int i=0;i<30;++i) halves.push_back(uint16_t(i==12?0x3c00:i==13?0xc000:i==14?0x3800:0)); // 1, -2 and a half
+        std::vector<Vec3> spots{{9,9,9},{1,2,3},{4,5,6}};
+        stage::FaceSource raw;
+        raw.vertices=reinterpret_cast<const uint8_t *>(ids.data());raw.vertexBytes=10;raw.vertexSize=2;
+        raw.moves=reinterpret_cast<const uint8_t *>(halves.data());raw.moveBytes=60;
+        raw.positions=reinterpret_cast<const uint8_t *>(spots.data());raw.positionBytes=36;raw.positionStride=12;
+        for (int i=1;i<128;++i) raw.block.places[i]=3;
+        const float start=2;
+        std::memcpy(&raw.block.rest[5],&start,4);
+        const auto read=stage::decode(raw);
+        CHECK(read.vertices==std::vector<uint32_t>({0,2,1}) && read.moves[0].x==1 && read.moves[0].y==-2 && read.moves[0].z==.5f && read.positions.size()==3 && read.positions[2].z==6);
+        raw.moveBytes=40;
+        bool threw{};
+        try {stage::decode(raw);} catch (const std::runtime_error &) {threw=true;}
+        CHECK(threw);
+    }
 
     // Settings.
     const auto key=[](std::string_view s) {return s=="F7"?118:s=="F8"?119:0;};

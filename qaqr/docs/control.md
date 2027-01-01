@@ -148,7 +148,7 @@ Applies changes to the files below while the game goes on. The scripts are not l
 | `game` | [`mira-game.ini`](objects.md#settings), in Wuthering Waves only |
 | `match` | [`mira-match.ini`](match.md) |
 | `media` | [`mira-media.ini`](media.md#settings) |
-| `stage` | [`mira-stage.ini`](motion.md#settings), and the folder of the performances with their `set.ini` and `faces.ini` |
+| `stage` | [`mira-stage.ini`](motion.md#settings), and the folder of the performances with their `set.ini` and `faces.ini`, and `mira-faces.ini` |
 | `video` | [`mira-video.ini`](video-memory.md) |
 
 ```json
@@ -252,7 +252,9 @@ For the [free camera](camera.md), with the feature `camera`. It needs `mira-came
 
 ### motion
 
-Plays [MikuMikuDance motions](motion.md#commands), with the feature `motion`.
+Plays [MikuMikuDance motions](motion.md#commands), with the feature `motion`. Besides playing, `motion option` changes
+a setting for the session and `motion options` lists them all, which a runtime without speed, stride and the like answers
+with `malformed`. `motion faces` and `motion face accept`, `reject` and `forget` deal with the expressions of faces.
 
 ### game
 

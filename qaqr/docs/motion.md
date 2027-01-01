@@ -73,7 +73,7 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `stop_on_move` | `on` | The dance ends when the character is moved by more than 30 cm. |
 | `cloth` | `swing` | How hair, skirts and the like move, see below. `swing`, `live`, `stable` or `frozen`. |
 | `legs` | `on` | Legs lift the skirt in front of them, and with `swing` keep it off. |
-| `faces` | `on` | Expressions, see below. |
+| `faces`, `guess_faces` | `on` | Expressions, and whether to find out what the keys of a face do, see below. |
 | `fade` | `0.4` | Seconds to blend in and out. |
 | `camera_distance`, `camera_height`, `camera_fov` | `1`, `0`, `0` | A factor, metres and degrees on top of the camera. |
 | `place_...`, `place`, `place1` to `place8`, `drag` | none | See the next two sections. |
@@ -257,7 +257,29 @@ the reason and the numbers the solver worked with, one bone a line.
 ## Expressions
 
 The game moves faces with shape keys, up to 127 a batch, added up by a compute shader (`9bf4420c82102011`). Which key
-does what differs from face to face and is written nowhere, so nothing is guessed: `MMD\faces.ini` has to say it.
+does what differs from face to face and is written nowhere. So it is guessed from what each key does to the vertices: a
+lid that comes down, a line that closes upwards or downwards, a mouth that opens, widens or narrows, the ends of a brow.
+This happens once per face and session, a moment after a dance with expressions begins, and needs nothing from you.
+
+| Found | For the names of a motion |
+|---|---|
+| Closed eyes, both or one | `まばたき`, `なごみ`, `はぅ`, `ウィンク２`, `ウィンク２右` |
+| Closed eyes that smile | `笑い`, `ウィンク`, `ウィンク右` |
+| Wide and narrow eyes | `びっくり`, `じと目` |
+| Vowels | `あ`, `い`, `う`, `え`, `お`. A face with nothing but an open mouth says all of them with it, more or less open. |
+| Corners of the mouth | `にやり`, `にっこり`, `口角下げ`, `む` |
+| Brows | `怒り`, `真面目`, `困る`, `悲しい`, `上`, `下` |
+
+- Every guess has a confidence. Below 55% it is told, but not used. The log has one line per face:
+  `Stage: face 0123456789abcdef shows まばたき 100%, あ 96%; not sure of じと目 41%`.
+- Two ways to close an eye, or two vowels, at the same time share the key's full weight instead of adding up.
+- Keys that no expression needs stay the game's, and so does the whole face when the motion has no expressions.
+- Scripts that replace shape keys see the changed weights. A Mod that keeps the numbers of the game's keys follows. One
+  with keys of its own needs a line in `faces.ini` for them, because its vertices are not looked at.
+- The game must run the shader for the face, which it does while any key is in use.
+- `guess_faces=off` in `mira-stage.ini` ends the guessing and leaves only what `faces.ini` says.
+
+`MMD\faces.ini` has the last word. What it names is not guessed, and `off` leaves an expression out:
 
 ```ini
 ; [face <key>], as `faces` lists it
@@ -265,12 +287,22 @@ does what differs from face to face and is written nowhere, so nothing is guesse
 あ = 12
 ; two keys, the second one weaker
 まばたき = 3, 4 0.8
+じと目 = off
 ```
 
-Send `motion faces` to list the faces on screen with the keys the game uses at that moment, and
-`motion face <key> <number> <weight>` to try a number. `motion face off` ends the trials. Named keys take the motion's
-value, silent ones rest, and keys that are not named stay the game's. Scripts that replace shape keys see the changed
-weights. The game must run the shader for the face, which it does while any key is in use.
+Send `motion faces` to list the faces on screen with the keys the game uses at that moment and the guesses, and
+`motion face <key> <number> <weight>` to try a number. `motion face off` ends the trials. With
+`motion face accept <key> <expression>` and `reject` a guess is confirmed, however sure it was, or taken out. These
+decisions are kept in `mira-faces.ini` beside the runtime, and `motion face forget <key> [<expression>]` drops them.
+
+```json
+"faces":[{"face":"0123456789abcdef","keys":74,"weights":{"12":0.300},
+  "guesses":[{"expression":"まばたき","confidence":0.97,"used":true,"by":"guess","keys":{"3":1,"4":1}},
+             {"expression":"じと目","confidence":0.41,"used":false,"by":"guess","keys":{"9":1}}],"problem":null}]
+```
+
+`by` is `guess`, `accepted`, `rejected` or `file`. Two keys are the left and the right side. `guesses` is missing until
+the face was looked at, and `problem` tells why that failed.
 
 ## Scripts
 
@@ -292,6 +324,7 @@ returns the fields of the reply or the name of an error. It is safe from any thr
 | `options` | All of those as they are now: `"options":{"loop":false,"camera":true,...,"volume":0.6,"speed":1,...,"cloth":"live"}`. |
 | `cast`, `lead <actor>`, `lead next`, `lead auto` | Who is on screen and what is known about them, and who takes the first part. |
 | `faces`, `face <key> <number> <weight>`, `face off` | See above. |
+| `face accept\|reject <key> <expression>`, `face forget <key> [<expression>]` | What was guessed about a face, see above. `not_found` when nothing was guessed for it. |
 | `place <dancer> <right> <up> <forward> <turn>`, `place <dancer> reset` | Puts the stage, which is 0, or a dancer elsewhere, as the settings of that name do. |
 | `on`, `off` | Switches the module without a file. |
 
@@ -348,4 +381,6 @@ thread that draws:
 - **Frames.** `tick(seconds, focused)` before each present, and `reload()` with the scripts.
 - **Faces.** One `stage::Faces`: `load` with the scripts, `frame` once a frame, and while it watches, the 1056 bytes of
   cs-cb0 and the buffer behind cs-u0 through `dispatch` at a dispatch of `shapeKeyShader`, and the vertex buffers of
-  the draws of a dancer through `drawn`.
+  the draws of a dancer through `drawn`. When `wanted` names the face after a dispatch, its keys are to be guessed:
+  hand `study` a function that reads cs-t0 (vertex numbers), cs-t1 (six numbers an entry, the first three of them a move)
+  and the positions of the dancer that reads the result as vertices. `decode` turns them into what it returns.

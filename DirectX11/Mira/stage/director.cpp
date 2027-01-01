@@ -300,6 +300,10 @@ bool Director::begin() {
     waiting.reset();
     waitingPlaces.reset();
     poses.resize(show->dancers.size());
+    singing=std::any_of(show->dancers.begin(),show->dancers.end(),[](const auto &d) {
+        const auto &tracks=d.expression().morphs;
+        return std::any_of(tracks.begin(),tracks.end(),[](const auto &t) {return std::any_of(t.second.keys.begin(),t.second.keys.end(),[](const auto &k) {return std::abs(k.weight)>1e-3f;});});
+    });
     clock.start(show->length,active.loop || show->set.loop);
     musicAsked=held=paused=ending=deaf=sounding=false;
     musicWait=running=searching=0;
