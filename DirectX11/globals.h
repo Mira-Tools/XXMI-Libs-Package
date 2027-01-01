@@ -323,6 +323,9 @@ struct TextureOverride {
 	CommandList command_list;
 	CommandList post_command_list;
 
+	// Set by Mira/SkeletonCopies for a section that draws part of a Mod with a merged skeleton:
+	void *skeleton_component = nullptr;
+
 	TextureOverride() :
 		format(-1),
 		width(-1),

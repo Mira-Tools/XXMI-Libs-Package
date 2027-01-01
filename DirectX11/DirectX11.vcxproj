@@ -184,6 +184,10 @@
     <ClCompile Include="Mira\MatchCommand.cpp" />
     <ClCompile Include="Mira\MatchMesh.cpp" />
     <ClCompile Include="Mira\MatchRules.cpp" />
+    <ClCompile Include="Mira\Display.cpp" />
+    <ClCompile Include="Mira\DisplaySettings.cpp" />
+    <ClCompile Include="Mira\SkeletonCopies.cpp" />
+    <ClCompile Include="Mira\SkeletonMatch.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d11\d3d11_resource_call_vtable.inl" />
@@ -291,6 +295,11 @@
     <ClInclude Include="Mira\MatchCommand.h" />
     <ClInclude Include="Mira\MatchMesh.h" />
     <ClInclude Include="Mira\MatchRules.h" />
+    <ClInclude Include="Mira\Display.h" />
+    <ClInclude Include="Mira\DisplaySettings.h" />
+    <ClInclude Include="Mira\EngineHooks.h" />
+    <ClInclude Include="Mira\SkeletonCopies.h" />
+    <ClInclude Include="Mira\SkeletonMatch.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="DirectX11.rc" />

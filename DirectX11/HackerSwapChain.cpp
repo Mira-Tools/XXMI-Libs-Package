@@ -14,6 +14,7 @@
 #include "profiling.h"
 #include "Mira/Scripts.h"
 #include "Mira/Match.h"
+#include "Mira/Display.h"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera.h"
 #include "dll_log.hpp"
@@ -247,6 +248,7 @@ void HackerSwapChain::RunFrameActions()
 	// affect something at the start of the frame.
 	RunCommandList(mHackerDevice, mHackerContext, &G->present_command_list, NULL, false);
 	PublishActivityChannel();
+	Mira::Display::OnPresent(mHackerDevice, mHackerContext, _orig);
 
 	if (G->analyse_frame) {
 		// We don't allow hold to be changed mid-frame due to potential

@@ -20,6 +20,7 @@
 #include "CommandList.h"
 #include "Hunting.h"
 #include "ByteCodeReader.h"
+#include "Mira/SkeletonCopies.h"
 #include "com_ptr.hpp"
 #include "com_utils.hpp"
 #include "ReShadeRuntime.hpp"
@@ -2165,6 +2166,10 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateBuffer(const D3D11_BUFFER_DESC *pD
 			//	memcpy(&handle_info->descBuf, pDesc, sizeof(D3D11_BUFFER_DESC));
 
 		LeaveCriticalSection(&G->mResourcesLock);
+
+		if (Mira::SkeletonCopies::capturing && pInitialData)
+			Mira::SkeletonCopies::OnWrite(*ppBuffer, pInitialData->pSysMem);
+
 		EnterCriticalSectionPretty(&G->mCriticalSection);
 			// For stat collection and hash contamination tracking:
 			if (G->hunting && pDesc) {

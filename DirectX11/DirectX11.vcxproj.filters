@@ -252,6 +252,18 @@
     <ClCompile Include="Mira\MatchRules.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\Display.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\DisplaySettings.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\SkeletonCopies.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\SkeletonMatch.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ResourceLoading.h" />
@@ -544,6 +556,21 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\MatchRules.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Display.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\DisplaySettings.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\EngineHooks.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\SkeletonCopies.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\SkeletonMatch.h">
       <Filter>Mira</Filter>
     </ClInclude>
   </ItemGroup>

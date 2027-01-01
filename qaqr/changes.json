@@ -15,7 +15,8 @@
     "A DirectComposition swap chain (no window, such as EFF's Ins panel) is handed back unwrapped with no display overrides, so DirectComposition can take it, and only the swap chain of the game's window sets res_width and res_height",
     "Count which [TextureOverride] sections match, and let mesh sections go by the new hash of their mesh after a game update when segments, bones and shape keys agree and nothing else fits (mira-match.ini, mira-remap.txt)",
     "With mira-camera.ini, a free camera, camera paths and shots, another module's camera and the field of view on the picture alone: Unreal's View constants are recognised by their mathematics and rewritten together with their motion vectors and the shadow projections derived from them (qaqr/docs/camera.md)",
-    "A named pipe lets Mira reload, hide and operate the scripts while the game is in the background, script animation can be paused, sped up and driven by waveforms and curves, and settings files of their own hide Mods with a key, silence script keys and bind keys to animation (qaqr/docs/control.md, animation.md, options.md)"
+    "A named pipe lets Mira reload, hide and operate the scripts while the game is in the background, script animation can be paused, sped up and driven by waveforms and curves, and settings files of their own hide Mods with a key, silence script keys and bind keys to animation (qaqr/docs/control.md, animation.md, options.md)",
+    "Two copies of one character on screen each merge and draw with a skeleton of their own (mira-display.ini, [skeleton] copies, on by default); nothing runs until a component is drawn twice in a frame with other objects and bones"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

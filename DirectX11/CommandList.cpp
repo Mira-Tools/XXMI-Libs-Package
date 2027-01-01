@@ -23,6 +23,7 @@
 #include "cursor.h"
 #include "Mira/Scripts.h"
 #include "Mira/Match.h"
+#include "Mira/EngineHooks.h"
 
 #include <D3DCompiler.h>
 
@@ -1501,6 +1502,23 @@ bool ParseCommandListGeneralCommands(const wchar_t *section,
 static std::string slot_log_name(const ResourceCopyTarget &target, unsigned slot);
 static CustomResource* pool_element(CustomResourcePool *pool, int pool_first, unsigned index, bool is_assignment);
 
+// The pre list of a section. One that draws with a merged skeleton does so on the resources of the character's copy
+// it draws, which are exchanged with the ini's for its duration, so nothing resolved from those may cross over.
+static void run_texture_override(TextureOverride *override, CommandListState *state)
+{
+	void *entered = override->skeleton_component && Mira::engine_hooks.enter_component ? Mira::engine_hooks.enter_component(override, state) : NULL;
+
+	if (!entered) {
+		_RunCommandList(&override->command_list, state);
+		return;
+	}
+
+	invalidate_resolved_resources(state);
+	_RunCommandList(&override->command_list, state);
+	Mira::engine_hooks.leave_component(entered);
+	invalidate_resolved_resources(state);
+}
+
 void CheckTextureOverrideCommand::run(CommandListState *state)
 {
 	ResourceCopyTarget *saved_this = NULL;
@@ -1549,7 +1567,7 @@ void CheckTextureOverrideCommand::run(CommandListState *state)
 			saved_post = state->post;
 			state->post = false;
 			for (i = 0; i < matches.size(); i++)
-				_RunCommandList(&matches[i]->command_list, state);
+				run_texture_override(matches[i], state);
 			state->post = true;
 			for (i = 0; i < matches.size(); i++)
 				_RunCommandList(&matches[i]->post_command_list, state);
@@ -1559,7 +1577,7 @@ void CheckTextureOverrideCommand::run(CommandListState *state)
 				if (state->post)
 					_RunCommandList(&matches[i]->post_command_list, state);
 				else
-					_RunCommandList(&matches[i]->command_list, state);
+					run_texture_override(matches[i], state);
 			}
 		}
 	}

@@ -21,6 +21,7 @@
 #include "cursor.h"
 #include "Mira/Scripts.h"
 #include "Mira/Match.h"
+#include "Mira/EngineHooks.h"
 #include <chrono>
 
 #include "vector"
@@ -5196,6 +5197,9 @@ void LoadConfigFile()
 	PropagateDeferredBindFlags();
 
 	Mira::Scripts::Loaded();
+
+	if (Mira::engine_hooks.config_loaded)
+		Mira::engine_hooks.config_loaded();
 
 	LogInfo("\n");
 

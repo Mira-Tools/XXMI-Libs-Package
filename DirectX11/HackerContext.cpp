@@ -23,6 +23,7 @@
 //#include "Override.h"
 #include "ShaderRegex.h"
 #include "FrameAnalysis.h"
+#include "Mira/SkeletonCopies.h"
 #include "profiling.h"
 #include "ReShadeRuntime.hpp"
 #include "Mira/Camera11.h"
@@ -1762,6 +1763,9 @@ STDMETHODIMP HackerContext::Map(THIS_
 	TrackAndDivertMap(hr, pResource, Subresource, MapType, MapFlags, pMappedResource);
 	Mira::Camera11::AfterMap(pResource, Subresource, MapType, hr, pMappedResource);
 
+	if (Mira::SkeletonCopies::capturing && SUCCEEDED(hr) && pResource && pMappedResource)
+		Mira::SkeletonCopies::OnMap(_orig, pResource, Subresource, MapType, pMappedResource);
+
 	return hr;
 }
 
@@ -1771,7 +1775,11 @@ STDMETHODIMP_(void) HackerContext::Unmap(THIS_
 	/* [annotation] */
 	__in  UINT Subresource)
 {
+	// In the reverse order of Map(), as each hands the game memory of its own in place of the one before:
+	if (Mira::SkeletonCopies::capturing)
+		Mira::SkeletonCopies::OnUnmap(_orig, pResource, Subresource);
 	Mira::Camera11::BeforeUnmap(pResource, Subresource);
+
 	TrackAndDivertUnmap(pResource, Subresource);
 	_orig->Unmap(pResource, Subresource);
 }
@@ -2338,6 +2346,9 @@ STDMETHODIMP_(void) HackerContext::UpdateSubresource(THIS_
 		ClearResourceRegionHashCache(pDstResource);
 
 	pSrcData = Mira::Camera11::Update(pDstResource, DstSubresource, pDstBox, pSrcData);
+	if (Mira::SkeletonCopies::capturing && pDstResource && !pDstBox)
+		Mira::SkeletonCopies::OnWrite(pDstResource, pSrcData);
+
 	 _orig->UpdateSubresource(pDstResource, DstSubresource, pDstBox, pSrcData, SrcRowPitch,
 		SrcDepthPitch);
 
