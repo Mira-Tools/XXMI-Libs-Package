@@ -2295,7 +2295,7 @@ static CustomResource* ParseResourceSection(const wchar_t* section_name, const w
 			(ResourceMiscFlagNames, setting, NULL);
 	}
 
-	if (custom_resource->override_type == CustomResourceType::AUDIO) {
+	if (custom_resource->override_type == CustomResourceType::AUDIO || custom_resource->override_type == CustomResourceType::VIDEO) {
 		Mira::ParseMediaResource(section_name, custom_resource);
 		return custom_resource;
 	}

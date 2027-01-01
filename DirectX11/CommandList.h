@@ -481,6 +481,7 @@ enum class CustomResourceType {
 	TEXTURE3D,
 	CUBE,
 	AUDIO,
+	VIDEO,
 };
 static EnumName_t<const wchar_t *, CustomResourceType> CustomResourceTypeNames[] = {
 	// Use the same names as HLSL here since they are what shaderhackers
@@ -504,6 +505,7 @@ static EnumName_t<const wchar_t *, CustomResourceType> CustomResourceTypeNames[]
 	{L"RWTexture3D", CustomResourceType::TEXTURE3D},
 	// Not HLSL, see Mira/MediaScript.h:
 	{L"Audio", CustomResourceType::AUDIO},
+	{L"Video", CustomResourceType::VIDEO},
 
 	{NULL, CustomResourceType::INVALID} // End of list marker
 };
@@ -678,7 +680,7 @@ public:
 	void *initial_data;
 	size_t initial_data_size;
 
-	// What a section of type Audio plays:
+	// What a section of type Audio or Video plays:
 	std::shared_ptr<Mira::ScriptMedia> media;
 
 	CustomResource();

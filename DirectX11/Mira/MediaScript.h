@@ -1,6 +1,7 @@
 #pragma once
-// What scripts see of sounds: resource sections with type = Audio, the sound_ commands, and
-// the sound keys of sections that play something over time. The syntax is in qaqr/docs/media.md.
+// What scripts see of sounds and videos: resource sections with type = Audio and type = Video, the
+// sound_ commands, and the sound keys of sections that play something over time. The syntax is in
+// qaqr/docs/media.md.
 #include "../CommandList.h"
 #include <atomic>
 #include <memory>
@@ -8,16 +9,19 @@
 
 namespace Mira {
 class Sound;
+struct ScriptVideo;
 
-// What a [Resource...] section of type Audio plays. Elements of a pool each get their own.
-class ScriptMedia {
+// What a [Resource...] section of type Audio or Video plays. The elements of a pool have a sound
+// each, but they all show the same video.
+class ScriptMedia : public std::enable_shared_from_this<ScriptMedia> {
 public:
 	const std::wstring name;
 	std::unique_ptr<Sound> sound;
+	std::unique_ptr<ScriptVideo> video;
 
 	explicit ScriptMedia(std::wstring name);
 	~ScriptMedia();
-	std::shared_ptr<ScriptMedia> Clone(const std::wstring &name) const;
+	std::shared_ptr<ScriptMedia> Clone(const std::wstring &name);
 };
 
 extern std::atomic<bool> media_in_use; // see Audio.h
@@ -25,6 +29,8 @@ void MediaFrame(); // once per presented frame while media_in_use
 
 // Called with the keys every type of resource shares already read.
 void ParseMediaResource(const wchar_t *section, CustomResource *resource);
+// Puts the picture of this frame in the resource, right before it is bound or copied from.
+void UpdateMediaResource(CommandListState *state, CustomResource *resource);
 // Null, with a warning on the overlay, when the line is wrong.
 CommandListCommand *ParseSoundCommand(const wchar_t *section, const wchar_t *key, const std::wstring &value,
 	const std::wstring *ini_namespace, CommandListScope *scope);

@@ -473,6 +473,11 @@ static void Quietly(const Folder &folder)
 // What a config reload does, over and over.
 static void Reloads(const Folder &folder)
 {
+	UseAudioDevice(false);
+	WriteWav(folder / L"five.wav", 1, 16, 1, 48000, 5, Sine(440));
+	WriteWav(folder / L"short.wav", 1, 16, 1, 48000, .3, Sine(440));
+	WriteWav(folder / L"long.wav", 1, 16, 1, 8000, 125, Sine(500));
+	CHECK(WriteEncoded(folder / L"a.m4a", MFAudioFormat_AAC, 2, 44100, 2, Sine(1000)));
 	const auto round = [&](bool changed) {
 		std::vector<std::unique_ptr<Sound>> sounds;
 		for (const wchar_t *name : {L"five.wav", L"short.wav", L"a.m4a", L"long.wav"}) {
@@ -485,7 +490,8 @@ static void Reloads(const Folder &folder)
 		if (changed)
 			WriteWav(folder / L"short.wav", 1, 16, 1, 48000, .4, Sine(440));
 	};
-	round(false);
+	for (int i = 0; i < 4; ++i)
+		round(false);
 	AudioFrame(true);
 	CHECK(Idle());
 	Sleep(300);
@@ -498,7 +504,8 @@ static void Reloads(const Folder &folder)
 	CHECK(Idle());
 	Sleep(300);
 	printf("  30 reloads: %u handles before, %u after; %u threads before, %u after\n", handles, Handles(), threads, Threads());
-	CHECK(Handles() <= handles + 4 && Threads() <= threads + 2);
+	// Windows' own work threads come and go with a few handles each; one for every reload would be thirty.
+	CHECK(Handles() <= handles + 15 && Threads() <= threads + 2);
 	CHECK(!CountAudio().files && !CountAudio().streams && !CountAudio().retired);
 
 	// The samples of unchanged files are not decoded again.

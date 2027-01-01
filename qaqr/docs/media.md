@@ -1,4 +1,6 @@
-# Sounds
+# Sounds and videos
+
+## Sounds
 
 A resource section with `type = Audio` is a sound. Nothing is decoded, no library is loaded and no thread exists until the first one plays.
 
@@ -34,7 +36,7 @@ WAV, MP3, M4A, AAC, FLAC and WMA work, and so does the sound of an MP4. OGG does
 
 These are the values the commands fall back to. A section is one voice: playing it again starts it over. Two sections with the same file have a voice each and share the samples. Elements of a `[Pool…]` with `type = Audio` have a voice each as well. Eight voices sound at a time. A ninth takes the place of the one that has been playing longest, with loops going after the rest and streamed sounds last of all.
 
-## Commands
+### Commands
 
 They go into any command list. Everything behind the resource is an expression, and what is left out comes from the section.
 
@@ -57,9 +59,46 @@ sound_position = $where, ResourceVoice
 
 Sections that play something over time by themselves take the keys `sound`, `sound_gain`, `sound_loop` and `sound_offset`, which do the same. Each such section has its own voice.
 
-## When it is silent
+### When it is silent
 
 Everything stops when the config is reloaded; sounds started from `[Constants]` start again. While the mods are hidden (`show_original`) the voices go on unheard. Unchanged files are not decoded again after a reload.
+
+The sounds go to the default output device next to the game's own, not through its sound engine: the game's volume sliders do not reach them, the volume mixer of Windows does. They move along when Windows switches to another device.
+
+## Videos
+
+A resource section with `type = Video` is an ordinary Texture2D that shows the picture of this moment. It can be bound to any texture slot, copied, and used in a custom shader.
+
+```ini
+[ResourceScreen]
+type = Video
+filename = screen.mp4
+loop = 1
+
+[TextureOverrideScreen]
+hash = 01234567
+this = ResourceScreen
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `filename` | MP4, MOV, M4V, MKV, WMV, AVI and whatever else Windows plays. H.264 works everywhere; HEVC, VP9 and AV1 need Windows' extension for them | |
+| `loop` | Start over at the end. Otherwise the last picture stays | 0 |
+| `speed` | An expression, read in every frame. 0 pauses, below that counts as 0 | 1 |
+| `time` | An expression with the second to show, instead of a clock of its own. `speed` is not used then | |
+| `color_space` | `sRGB` for slots where the game has sRGB textures, which is where colours go, or `Linear` | `sRGB` |
+| `width`, `height` | Scale the pictures. One of them alone keeps the proportions | size of the video, at most `max_size` |
+| `mips` | 0 makes all the smaller levels as well, which helps with screens seen from afar | 1 |
+
+With `loop`, a `time` past the end counts on from the beginning, and one that wraps by itself, like the phase of an animation, comes round without a pause. Moving on in time is cheap. Jumping far or going backwards makes the decoder look for the place, and the old picture stays until it has it.
+
+The video makes no sound. Give the same file to a resource with `type = Audio` and start both together.
+
+What it costs follows from use. Nothing is opened until something binds the resource, and nothing is decoded that is not going to be shown. Without a `time` the clock stops when the resource is not bound. After three seconds without use the decoder, the file and all textures are let go; the next use opens them again, and the texture is empty for the few frames that takes. The device the card decoded with stays for another half minute, because making it is the slow part. A copy by reference (`ResourceB = ref ResourceScreen`) keeps the texture but is no use of the video: bind the resource itself.
+
+The video engine of the card decodes where it can, on a device of its own, and hands two finished pictures at a time to the game's device, which copies the one that is due. With the texture itself that makes three textures of the final size, and the decoder keeps about ten pictures of its own: some 80 MB in all for 1080p. A frame of the game pays a few hundredths of a millisecond. If the card does not know the format, or with `hardware = 0`, the processor decodes on up to four threads, and there is only the one texture, 8 MB for 1080p. Videos that play at the same time share the device. `width` and `height` are the way to save memory for a video that only fills a small surface.
+
+## Settings
 
 `mira-media.ini` next to `d3dx.ini` is optional and read with every reload:
 
@@ -68,17 +107,25 @@ Everything stops when the config is reloaded; sounds started from `[Constants]` 
 enabled = 1
 volume = 1
 mute_in_background = 0
-```
 
-The sounds go to the default output device next to the game's own, not through its sound engine: the game's volume sliders do not reach them, the volume mixer of Windows does. They move along when Windows switches to another device.
+[Video]
+enabled = 1
+hardware = 1
+; longer sides are scaled down to this, 0 for no limit
+max_size = 1920
+```
 
 ## What the log says
 
 * `Cannot play …` on the overlay: the file is missing or Windows has no decoder for it. The section stays silent until the next reload.
+* `Cannot show …`: the same for a video. "decoding this format" with 0xc00d5212 or 0xc00d36b4 means that Windows lacks the codec.
+* `Mira video: [resource…] 1920x1080, 30 pictures per second, decoded by the card`: it is open. `processor` instead of `card` is the slower way.
 * `Mira audio: no output, …`: there is no output device. The voices run on unheard and come back with the device.
 
 ## For developers
 
 `Mira/Audio.h` is the interface for other parts of the runtime, `Mira::Music` in `Mira/AudioMusic.h` the one for soundtracks, and `Mira::SoundTrack` in `Mira/MediaScript.h` the one for sections with a time of their own. All of them are voices of the same mixer. `Sound::Now()` and `Music::report()` tell the second the listener hears, the delay of the output device included, and it moves on smoothly between two blocks of the mixer, so a clock can lean on it. The audio thread (`AudioOutput`, `AudioMixer`) takes no lock and allocates nothing while it plays. It ends after two seconds of silence, the decoding thread (`Audio.cpp`) after ten without work. None of this touches a graphics interface. `qaqr/tests/audio.cpp` covers it and sends nothing but silence to the real device.
 
-A port that brings its own frame loop has to call `Mira::MediaFrame()` once per frame while `Mira::media_in_use` is true.
+`Mira/MediaVideo.h` is the decoder, with a thread for each open video. It hands pictures to a `VideoSurface`, which is all a graphics interface has to provide: `Upload()` takes rows of BGRA, or NV12 where `WantsNv12()` says so, together with what is needed to convert it. `D3D11Surface` in `Mira/MediaSurface.h` is the one the runtime uses, and `create_video_surface` is where another one goes. Of a device that cannot share textures it asks only `CreateTexture2D`, `CreateShaderResourceView` and `UpdateSubresource` of the whole texture, so it also works on the wrapped device of WWMI-DX12, with the processor decoding. `MediaDevice.cpp` belongs to the DX11 runtime alone; leaving it out turns decoding on the card off. `qaqr/tests/video.cpp` covers all of it, with the card where there is one.
+
+A port that brings its own frame loop has to call `Mira::MediaFrame()` once per frame while `Mira::media_in_use` is true, and to count `G->frame_no` and `G->gSystemTickCount` as the runtime does.

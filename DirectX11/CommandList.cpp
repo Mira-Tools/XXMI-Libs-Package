@@ -7190,7 +7190,7 @@ void CustomResource::Substantiate(ID3D11Device *mOrigDevice1,
 		return;
 	substantiated = true;
 
-	// A sound, which has nothing to bind:
+	// A sound has nothing to bind, and a video changes with every frame:
 	if (media)
 		return;
 
@@ -11339,6 +11339,9 @@ ID3D11Resource *ResourceCopyTarget::GetResource(CommandListState *state, Resourc
 
 			if (!custom_resource)
 				return nullptr;
+
+			if (custom_resource->media)
+				Mira::UpdateMediaResource(state, custom_resource);
 
 			custom_resource->expire(mOrigDevice1, mOrigContext1);
 

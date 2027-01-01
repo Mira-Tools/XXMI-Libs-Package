@@ -211,6 +211,10 @@
     <ClCompile Include="Mira\AudioOutput.cpp" />
     <ClCompile Include="Mira\MediaFoundation.cpp" />
     <ClCompile Include="Mira\MediaScript.cpp" />
+    <ClCompile Include="Mira\MediaDevice.cpp" />
+    <ClCompile Include="Mira\MediaGpu.cpp" />
+    <ClCompile Include="Mira\MediaSurface.cpp" />
+    <ClCompile Include="Mira\MediaVideo.cpp" />
     <ClInclude Include="Mira\Stage.h;Mira\StageD3D11.h;Mira\StageHost.h;Mira\motion\*.h;Mira\rig\*.h;Mira\stage\*.h" />
   </ItemGroup>
   <ItemGroup>
@@ -342,6 +346,10 @@
     <ClInclude Include="Mira\AudioOutput.h" />
     <ClInclude Include="Mira\MediaFoundation.h" />
     <ClInclude Include="Mira\MediaScript.h" />
+    <ClInclude Include="Mira\AudioMusic.h" />
+    <ClInclude Include="Mira\MediaGpu.h" />
+    <ClInclude Include="Mira\MediaSurface.h" />
+    <ClInclude Include="Mira\MediaVideo.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="DirectX11.rc" />

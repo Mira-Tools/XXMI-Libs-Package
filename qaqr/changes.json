@@ -20,7 +20,9 @@
     "A texture the game streams in smaller than the one a Mod names runs its sections once the game's own data proves it, with the match files of wwmi-dx12 ([textures] mips, on by default); matching by the picture is optional ([textures] look)",
     "Optional picture filters, recognised by what a shader does: the player's number, coordinates and time cut from the interface, the whole interface hidden by a key, character outlines laid on the mesh, lamps that light characters",
     "min(), max() and clamp() in ini expressions, with functions of several values allowed in the arguments of draw commands",
-    "Characters dance to MikuMikuDance motions: a skeleton is worked out from the bone tables the game binds, and the draws read the tables of the dance instead (Mira/motion, Mira/rig, Mira/stage; off without mira-stage.ini)"
+    "Characters dance to MikuMikuDance motions: a skeleton is worked out from the bone tables the game binds, and the draws read the tables of the dance instead (Mira/motion, Mira/rig, Mira/stage; off without mira-stage.ini)",
+    "[Resource] sections with type = Audio and the sound_ commands: up to eight voices mixed on a thread of their own next to the game's sound, decoded by Media Foundation, which is only loaded once something plays (qaqr/docs/media.md)",
+    "[Resource] sections with type = Video: a Texture2D that shows a video, decoded by the card or the processor only while something binds it (qaqr/docs/media.md)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [
