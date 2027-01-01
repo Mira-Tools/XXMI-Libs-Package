@@ -59,7 +59,10 @@ Eye to_unreal(const WorldPose &pose,const Eye &game) {
 }
 
 unsigned Rig::switched(const Buttons &b,unsigned asked) {
-	auto events=mode.step(b.switches);
+	// Nobody presses anything then, and what is held on returning has to be let
+	// go of first.
+	if (b.away) mode.previous=~0u;
+	auto events=mode.step(b.away?~0u:b.switches);
 	// One answer a frame: a key that says the same must not undo it.
 	if (!events && asked) events=mode.press(asked);
 	if (events&TurnedOn) starting=true;

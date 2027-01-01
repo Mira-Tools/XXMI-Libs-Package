@@ -223,9 +223,8 @@ struct Module final : Pilot {
 		DWORD owner{};
 		const auto window=GetForegroundWindow();
 		if (!window || !GetWindowThreadProcessId(window,&owner) || owner!=GetCurrentProcessId()) {
-			// Whatever is held on returning has to be let go of first.
 			pad.first=true;
-			b.switches=ToggleKey|PadToggle|HoldKey;
+			b.away=true;
 			return b;
 		}
 		auto down=[&](Key k) {return settings.keys[k] && GetAsyncKeyState(settings.keys[k])<0;};

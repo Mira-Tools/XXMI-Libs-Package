@@ -148,6 +148,18 @@ static void flying() {
 	t.step(hold);
 	t.step();
 	CHECK(t.rig.driving());
+	// Another program comes to the front. What is held on returning means nothing.
+	Buttons gone,toggle;
+	gone.away=true;
+	toggle.switches=ToggleKey;
+	for (int i=0;i<3;++i) t.step(gone);
+	CHECK(t.rig.driving());
+	t.step(toggle);
+	CHECK(t.rig.driving());
+	Stage idle("toggle=f7\n");
+	idle.step(gone);
+	idle.step();
+	CHECK(!idle.rig.on());
 	Buttons reset;
 	reset.reset=true;
 	t.step(reset);
