@@ -15,6 +15,7 @@ public:
     virtual void seek(double to)=0;    // also after the end, which plays it again
     virtual void stop()=0;
     virtual void volume(float value)=0;
+    virtual void speed(float) {}       // 1 as recorded, for this file and the next ones
     // A folder for what it has to remember, before anything else.
     virtual void home(const std::filesystem::path &) {}
     // How much of the game's own sound is left from now on, 1 for all of it. Every frame of a performance.

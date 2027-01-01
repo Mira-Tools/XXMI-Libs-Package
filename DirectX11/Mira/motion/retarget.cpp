@@ -158,12 +158,19 @@ void Retarget::settle(size_t first) {
     }
 }
 
+// Where the scaled motion puts a foot. Only the way it goes from its rest is longer with a longer stride, so the legs
+// stand no wider than before and a foot that stays keeps its place.
+Vec3 Retarget::ankle(const Leg &leg,const Pose &source,const Transform &stage,float stride) const {
+    auto way=to_game(source.position[size_t(leg.source)]-sourceRest[size_t(leg.source)])*ratio;
+    way.x*=stride;
+    way.z*=stride;
+    return stage.position+rotate(stage.rotation,leg.rest+way);
+}
+
 // The proportions of the thigh and calf differ between the two bodies. Bend
 // the leg so the foot lands where the scaled motion puts it.
-void Retarget::plant(const Leg &leg,const Pose &source,const Transform &stage) {
+void Retarget::plant(const Leg &leg,Vec3 goal,const Transform &stage) {
     const auto hip=position[size_t(leg.thigh)],knee=position[size_t(leg.calf)],foot=position[size_t(leg.foot)];
-    const auto goal=stage.position+rotate(stage.rotation,
-        leg.rest+to_game(source.position[size_t(leg.source)]-sourceRest[size_t(leg.source)])*ratio);
     const auto line=goal-hip;
     const float reach=length(line);
     if (reach<1e-4f) return;
@@ -185,7 +192,7 @@ void Retarget::plant(const Leg &leg,const Pose &source,const Transform &stage) {
     calf=normalize(from_to(foot-knee,limb->end-limb->middle)*calf);
 }
 
-void Retarget::solve(const Pose &source,const Transform &stage) {
+void Retarget::solve(const Pose &source,const Transform &stage,float stride) {
     for (const auto &d:drives) {
         auto turn=source.rotation[size_t(d.source)];
         if (d.second>=0) turn=slerp(turn,source.rotation[size_t(d.second)],.5f);
@@ -196,10 +203,32 @@ void Retarget::solve(const Pose &source,const Transform &stage) {
     const auto middle=(source.position[size_t(hips[0])]+source.position[size_t(hips[1])])*.5f;
     const auto &bind=bones[size_t(pelvis)];
     const auto root=size_t(pelvis);
-    position[root]=stage.position+rotate(stage.rotation,gameHip+to_game(middle-sourceHip)*ratio)-
+    auto way=to_game(middle-sourceHip)*ratio;
+    const auto usual=way;
+    way.x*=stride;
+    way.z*=stride;
+    position[root]=stage.position+rotate(stage.rotation,gameHip+way)-
         rotate(rotation[root]*inverse(bind.rotation),gameHip-bind.position);
     settle(0);
-    for (const auto &leg:legs) plant(leg,source,stage);
+    if (stride>1) {
+        // Legs that no longer reach the ends of a longer step bring the hips down, as they do when one walks so.
+        float drop=0;
+        const auto less=rotate(stage.rotation,usual-way);
+        for (const auto &leg:legs) {
+            const float reach=.999f*(leg.upper+leg.lower);
+            const auto missing=[&](Vec3 hip,Vec3 foot) {
+                const auto line=hip-foot;
+                const float across=line.x*line.x+line.z*line.z,high=reach*reach-across;
+                return line.y-std::sqrt(std::max(high,0.f));
+            };
+            const auto hip=position[size_t(leg.thigh)];
+            const float before=std::max(missing(hip+less,ankle(leg,source,stage,1)),0.f);
+            drop=std::max(drop,missing(hip,ankle(leg,source,stage,stride))-before);
+        }
+        position[root].y-=std::min(drop,.15f*(legs[0].upper+legs[0].lower));
+        settle(0);
+    }
+    for (const auto &leg:legs) plant(leg,ankle(leg,source,stage,stride),stage);
     settle(0);
     for (const auto &t:twists) {
         const auto &limb=rotation[size_t(t.limb)];

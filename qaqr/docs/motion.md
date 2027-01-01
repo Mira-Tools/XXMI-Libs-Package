@@ -64,6 +64,11 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `camera` | `on` | The camera of a performance leads, where a camera module takes it. |
 | `music`, `volume` | `on`, `0.6` | The soundtrack plays through Windows, apart from the game's volume. |
 | `game_volume` | `0.25` | What is left of the game's own sound while the soundtrack is heard, from 0 to 1. `1` leaves it alone. See below. |
+| `speed` | `1` | How fast it is danced, from 0.25 to 2. The music keeps up, which changes its pitch. |
+| `audio_offset` | `0` | Milliseconds from -2000 to 2000, on top of the `audio_offset` of a `set.ini`. Raise it when the sound reaches you late, as through Bluetooth headphones. The dance then waits for it. |
+| `stride` | `1` | How far the steps go, from 0, which keeps the dancers on their spot, to 2. See below. |
+| `spacing` | `1` | How far the dancers of one work are apart, from 0.25 to 4 times what the motions say. |
+| `blend` | `0.25` | Seconds to turn from one pose to the next where a performance starts over, jumps, or gives way to another one. `0` jumps. |
 | `squad` | `off` | A motion for one is danced by up to four characters on screen, each in its own place. |
 | `stop_on_move` | `on` | The dance ends when the character is moved by more than 30 cm. |
 | `cloth` | `live` | `live` keeps the game's simulation, `stable` calms it to a quarter around its slow average, `frozen` stiffens it. |
@@ -74,6 +79,14 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `place_...`, `place`, `place1` to `place8`, `drag` | none | See the next two sections. |
 
 Two parts of one work are placed around the first dancer. With `squad` everyone keeps their place.
+
+- Steps are as long as the legs of the character make them. `stride` is a factor on top. Only the way a foot goes from
+  where it rests is scaled, so a foot that stands in the motion stands on the floor with any value, and the legs are no
+  further apart. Beyond 1 the hips come down a little where a leg would not reach its next step. From about 1.8 on, wide
+  steps no longer get there and the foot slides the last centimetres.
+- `spacing` moves the places of the dancers away from the middle between them, not their steps. While they change places
+  their feet slide a little with it. It has no effect with `squad`, where everyone dances where they stand.
+- `blend` bends the body only. The camera cuts, as camera work is made to.
 
 ### The game's own sound
 
@@ -258,6 +271,7 @@ returns the fields of the reply or the name of an error. It is safe from any thr
 | `play <library> <index>` | Starts one. `library` comes from the reply that listed it, and `stale` says that the list has changed since. |
 | `stop`, `pause`, `resume`, `seek <seconds>`, `loop on`, `loop off` | |
 | `option <name> <value>` | One of the settings above until they are read again, except keys, `folder` and `enabled`. |
+| `options` | All of those as they are now: `"options":{"loop":false,"camera":true,...,"volume":0.6,"speed":1,...,"cloth":"live"}`. |
 | `cast`, `lead <actor>`, `lead next`, `lead auto` | Who is on screen and what is known about them, and who takes the first part. |
 | `faces`, `face <key> <number> <weight>`, `face off` | See above. |
 | `place <dancer> <right> <up> <forward> <turn>`, `place <dancer> reset` | Puts the stage, which is 0, or a dancer elsewhere, as the settings of that name do. |

@@ -220,6 +220,53 @@ int main() {
     for (int i=0;i<5;++i) approach(walking,shifted,.1f);
     CHECK(walking.position.x==shifted.position.x && walking.rotation.w==shifted.rotation.w);
 
+    // A walk with longer and shorter steps. What stands in the motion stands on the floor, and the legs get there.
+    {
+        Vmd walk;
+        const auto key_at=[&](const char *bone,uint32_t frame,Vec3 p) {walk.bones[bone].keys.push_back({frame,p,{0,0,0,1},{}});};
+        for (uint32_t step=0;step<4;++step) { // the right one first, each past the other
+            const float from=step<2?0:-8*float(step-1),to=-8*float(step+1);
+            const char *const moves=step%2?"左足ＩＫ":"右足ＩＫ";
+            key_at(moves,step*20,{0,0,from});
+            key_at(moves,step*20+10,{0,1.5f,(from+to)/2});
+            key_at(moves,step*20+20,{0,0,to});
+        }
+        for (uint32_t step=0;step<=4;++step) key_at("センター",step*20,{0,-2.2f,step?-8*float(step)+4:0});
+        const Solver solver(source,walk);
+        const int left=body.find("Bip001_L_Foot"),right=body.find("Bip001_R_Foot"),hips=body.find("Bip001_Pelvis");
+        for (const float stride:{1.f,0.f,.6f,1.3f,1.7f,2.f}) {
+            Vec3 stood[2],first{},last{};
+            float slip=0,miss=0,low=1;
+            for (int f=0;f<=800;++f) {
+                solver.evaluate(f/10.,p);
+                map.solve(p,{},stride);
+                const Vec3 feet[2]={map.positions()[size_t(left)],map.positions()[size_t(right)]};
+                const int standing=f/200%2;
+                if (f%200==0) stood[standing]=feet[standing];
+                if (f<800) slip=std::max(slip,std::sqrt(dot(feet[standing]-stood[standing],feet[standing]-stood[standing])));
+                for (const int k:{0,1}) {
+                    const int ankle=source.find(k?"右足首":"左足首");
+                    auto way=to_game(p.position[size_t(ankle)]-source.bones[size_t(ankle)].rest)*map.scale();
+                    const auto goal=body.bones[size_t(k?right:left)].position+Vec3{way.x*stride,way.y,way.z*stride};
+                    miss=std::max(miss,std::sqrt(dot(feet[k]-goal,feet[k]-goal)));
+                }
+                const auto hip=map.positions()[size_t(hips)];
+                low=std::min(low,hip.y);
+                if (!f) first=hip;
+                last=hip;
+            }
+            const float far=last.z-first.z;
+            std::cout<<"stride "<<stride<<": walks "<<far<<" m, a standing foot slips by "<<slip*100<<" cm, feet off by "<<miss*100<<" cm, hips down to "<<low<<" m\n";
+            CHECK(slip<(stride>1.9f?.06f:.004f) && miss<(stride>1.9f?.06f:.004f) && near(far,28*map.scale()*stride,.01f) && low>.55f);
+        }
+        // Nothing else changes for a body on the spot.
+        play({});
+        const std::vector<Vec3> before(map.positions().begin(),map.positions().end());
+        Solver(source,Vmd{}).evaluate(0,p);
+        map.solve(p,{},1.6f);
+        for (size_t i=0;i<before.size();++i) CHECK(near(map.positions()[i],before[i],1e-4f));
+    }
+
     // Missing bones are refused before anything is written.
     auto broken=body.bones;
     broken[size_t(body.find("Bip001_L_Calf"))].name="Other";

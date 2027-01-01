@@ -34,6 +34,10 @@ struct Settings {
     rig::Cloth cloth=rig::Cloth::Live;
     float volume=.6f,fade=.4f;
     float gameVolume=.25f;                 // what is left of the game's sound while the music plays
+    float speed=1;                         // of the motion and its music
+    float audioOffset=0;                   // milliseconds, as Set::audioOffset and on top of it
+    float stride=1,spacing=1;              // how far the steps go, and how far the dancers of one work are apart
+    float blend=.25f;                      // seconds from one pose to another where a performance jumps
     float cameraDistance=1,cameraHeight=0,cameraFov=0; // factor, metres, degrees
     Places places{};
     bool operator==(const Settings &) const=default;
@@ -44,6 +48,8 @@ Settings parse_settings(std::string_view text,int (*key)(std::string_view));
 Settings read_settings(const std::filesystem::path &folder,const Settings &previous,int (*key)(std::string_view)) noexcept;
 // One option by its name in the file, for a tool that changes it while the game runs.
 bool set_option(Settings &s,std::string_view name,std::string_view value);
+// The options as they are, by the names that set_option knows, as the fields of a JSON object.
+std::string describe(const Settings &s);
 // The text of the file with other places. Everything else stays as it is.
 std::string with_places(std::string_view text,const Places &places);
 // Writes them into the file, which is made if needed. False when it cannot be, or does not read as settings.

@@ -85,7 +85,7 @@ std::filesystem::path Director::performances() const {
 void Director::reload() {
     auto next=read_settings(folder,active,keyOf);
     if (!next.valid) log("Stage: mira-stage.ini is not understood, the previous settings stay");
-    active=next;
+    const auto was=std::exchange(active,next);
     if (next.present) {
         std::lock_guard lock(guard);
         // What was not saved yet counts for more than the file.
@@ -96,7 +96,23 @@ void Director::reload() {
     if (next.present) switchedOn=next.enabled;
     if (!on()) {if (show) finish("switched off");}
     else scan();
-    music->volume(active.volume);
+    adopt(was);
+}
+// What counts at once while a performance plays.
+void Director::adopt(const Settings &was) {
+    {
+        std::lock_guard lock(guard);
+        told=active;
+    }
+    music->volume(active.volume*(show?show->set.volume:1));
+    music->speed(active.speed);
+    if (!show) return;
+    if (active.loop!=was.loop) clock.loop=active.loop || show->set.loop;
+    if (active.audioOffset!=was.audioOffset) cue();
+    if (!active.music && was.music) {
+        music->stop();
+        musicAsked=false;
+    }
 }
 // Reads the folder in the background. The indices keep their meaning until the new list replaces the old one.
 void Director::scan() {
@@ -134,14 +150,16 @@ void Director::publish() {
     if (list) seen=std::move(everyone);
 }
 
-void Director::finish(const char *why) {
+void Director::finish(const char *why,bool next) {
     if (!show) return;
     show.reset();
+    formation.reset();
     music->stop();
-    music->release();
+    if (!next) music->release();
     clock={};
     for (const auto &d:dancers) people.release(d.actor);
     dancers.clear();
+    gone.clear();
     grips.clear();
     grab={};
     people.watch(0);
@@ -194,6 +212,12 @@ bool Director::take(uint32_t actor,size_t part,std::string &why) {
     const auto &body=people.dancer(actor)->bones();
     d.arms=motion::Arms(body);
     d.twists=motion::Twists(body);
+    d.entered=active.fade>0?0.f:1.f;
+    const auto shape=people.shape(actor);
+    if (const auto it=std::find_if(gone.begin(),gone.end(),[&](const Gone &g) {return shape && rig::alike(*g.shape,*shape);});it!=gone.end()) {
+        d.entered=it->entered;
+        gone.erase(it);
+    }
     dancers.push_back(std::move(d));
     recount=true;
     return true;
@@ -227,9 +251,9 @@ void Director::recast() {
         if (leading && !rig::alike(*leading,*shape)) placed=false;
         leading=shape;
         leadDetail=lead->detail;
-        shown.across=shown.up=shown.along=shape->bones[size_t(shape->find(rig::role::head))].joint.z/headUnits;
+        pace=shown.up=shown.along=shape->bones[size_t(shape->find(rig::role::head))].joint.z/headUnits;
         // The stage has the measure of the steps, the picture that of the height.
-        if (const auto *d=people.dancer(lead->id)) shown.across=d->unit();
+        if (const auto *d=people.dancer(lead->id)) pace=d->unit();
         stand(*lead);
     }
     if (alone) return;
@@ -249,10 +273,19 @@ void Director::recast() {
 }
 bool Director::begin() {
     const auto next=waiting;
-    if (show) finish("replaced");
+    // Who dances on goes from the last pose to the first one.
+    struct Last {uint32_t actor;float entered;std::vector<motion::Transform> pose;};
+    std::vector<Last> last;
+    const float before=show?weight:0;
+    if (show) {
+        if (active.blend>0) for (const auto &d:dancers) if (auto *who=people.dancer(d.actor)) last.push_back({d.actor,d.entered,who->pose()});
+        finish("replaced",true);
+    }
     show=next;
+    formation=waitingPlaces;
     placed=false;
     shown=floor={};
+    pace=shown.across;
     center={};
     leading.reset();
     leadDetail=0;
@@ -261,9 +294,11 @@ bool Director::begin() {
     recast();
     if (dancers.empty() && !show->dancers.empty()) {
         show.reset();
+        music->release();
         return false;
     }
     waiting.reset();
+    waitingPlaces.reset();
     poses.resize(show->dancers.size());
     clock.start(show->length,active.loop || show->set.loop);
     musicAsked=held=paused=ending=deaf=sounding=false;
@@ -271,6 +306,12 @@ bool Director::begin() {
     weight=0;
     fade=active.fade;
     jumped=true;
+    for (auto &d:dancers) for (auto &l:last) if (l.actor==d.actor) {
+        weight=before;
+        d.entered=l.entered;
+        people.dancer(d.actor)->ease(std::move(l.pose),active.blend);
+    }
+    music->speed(active.speed);
     log("Stage: playing "+show->set.id+" with "+std::to_string(dancers.size())+" dancers"+(show->note.empty()?"":", "+show->note));
     std::lock_guard lock(guard);
     state.current=waitingIndex;
@@ -281,7 +322,7 @@ bool Director::begin() {
 // Takes the soundtrack to where the clock was put.
 void Director::cue() {
     if (!musicAsked) return;
-    const double at=clock.time+show->set.audioOffset;
+    const double at=clock.time+offset();
     musicWait=0;
     if (at>=0) return music->seek(at);
     music->stop();
@@ -294,7 +335,7 @@ double Director::listen(double &seconds) {
     const bool was=std::exchange(sounding,false);
     if (!active.music || set.music.empty() || ending) return silent;
     if (!musicAsked) {
-        const double at=clock.time+set.audioOffset;
+        const double at=clock.time+offset();
         if (at<0) return silent;
         music->play(set.music,at,active.volume*set.volume);
         musicAsked=true;
@@ -303,7 +344,7 @@ double Director::listen(double &seconds) {
     const auto r=music->now();
     // A jump or a start over opens the file again, which must not let the game back in for a moment.
     sounding=r.heard || (was && r.error.empty() && !r.over);
-    if (r.heard) return r.time-set.audioOffset;
+    if (r.heard) return r.time-offset();
     if (!r.error.empty() && !deaf) {
         deaf=true;
         log("Stage: no music, "+r.error);
@@ -320,15 +361,26 @@ void Director::hush() {
     if (const auto text=music->complaint();!text.empty()) log("Stage: "+text);
 }
 
+// The clock is somewhere else now. Everybody goes there instead of being there, but the camera cuts.
+void Director::ease() {
+    if (!(active.blend>0)) {
+        jumped=true;
+        return;
+    }
+    for (const auto &d:dancers) if (auto *who=people.dancer(d.actor)) who->ease(who->pose(),active.blend);
+}
+
 void Director::advance(double seconds) {
     seconds=std::clamp(seconds,0.,.25);
     running+=seconds;
     std::erase_if(dancers,[&](const Dancer &d) {
         if (people.dancer(d.actor) && people.seen(d.actor,3)) return false;
+        if (auto shape=people.shape(d.actor)) gone.push_back({std::move(shape),d.entered,running});
         people.release(d.actor);
         recount=true;
         return true;
     });
+    std::erase_if(gone,[&](const Gone &g) {return g.when+losePatience<running;});
     if (show->dancers.empty()) {
         if (!placed) recast();
     } else {
@@ -346,18 +398,20 @@ void Director::advance(double seconds) {
     if (ending) weight=fade>0?weight-step/fade:0;
     else if (weight<1) weight=fade>0?std::min(1.f,weight+step/fade):1;
     if (ending && weight<=0) return finish(ended.c_str());
+    for (auto &d:dancers) if (d.entered<1) d.entered=active.fade>0?std::min(1.f,d.entered+step/active.fade):1;
     if (!paused && !ending) {
         double dt=seconds;
         const double heard=listen(dt);
-        if (clock.advance(dt,heard)) {
+        if (clock.advance(dt,heard,active.speed)) {
             cue();
-            jumped=true;
+            ease();
         }
         if (clock.finished) end("finished",active.fade);
     }
     hush();
     const double at=clock.time*motion::frameRate;
     shown.playing=show->camera && active.camera && !ending;
+    shown.across=pace*(dancers.empty()?1:active.stride);
     shown.time=clock.time;
     shown.length=clock.length;
     shown.lift=active.cameraHeight*100;
@@ -365,7 +419,8 @@ void Director::advance(double seconds) {
     if (show->camera) shown.sample=motion::sample(*show->camera,at);
     for (size_t i=0;i<poses.size();++i) show->dancers[i].solver->evaluate(at,poses[i]);
     arrange(step);
-    for (auto &d:dancers) if (auto *who=people.dancer(d.actor)) who->step(poses[d.part],d.stage,smooth(weight),active.cloth,active.legs,step,jumped);
+    for (auto &d:dancers) if (auto *who=people.dancer(d.actor))
+        who->step(poses[d.part],d.stage,smooth(std::min(weight,d.entered)),active.cloth,active.legs,step,jumped,active.stride);
     // Everybody stands before the first hand reaches for somebody.
     hold();
     give_way(paused?0:step);
@@ -403,6 +458,8 @@ void Director::arrange(float seconds) {
         else d.now=to;
         d.settled=true;
         d.stage={d.own.position+rotate(d.own.rotation,d.now.position),math::normalize(d.own.rotation*d.now.rotation)};
+        if (formation && !formation->empty() && active.spacing!=1)
+            d.stage.position=d.stage.position+rotate(d.stage.rotation,motion::to_game(formation->at(d.part,clock.time))*((active.spacing-1)*active.stride*who->unit()*.01f));
     }
 }
 
@@ -578,11 +635,10 @@ void Director::obey() {
         lines.swap(notes);
     }
     for (const auto &line:lines) log(line);
-    for (const auto &[name,value]:now.options) {
-        set_option(active,name,value);
-        if (name=="volume") music->volume(active.volume*(show?show->set.volume:1));
-        if (name=="loop" && show) clock.loop=active.loop;
-        if (name=="music" && !active.music) {music->stop();musicAsked=false;}
+    if (!now.options.empty()) {
+        const auto was=active;
+        for (const auto &[name,value]:now.options) set_option(active,name,value);
+        adopt(was);
     }
     if (now.lead) {
         if (*now.lead==~0u) {
@@ -601,14 +657,23 @@ void Director::obey() {
             placed=false;
         }
     }
-    if (now.start) {waiting=std::move(now.start);waitingIndex=now.index;waited=0;}
+    if (now.start) {
+        waiting=std::move(now.start);
+        waitingPlaces=std::move(now.places);
+        waitingIndex=now.index;
+        waited=0;
+    }
     if (now.stop) {waiting.reset();end("stopped",active.fade);}
     if (now.pause) paused=*now.pause;
-    if (now.loop) {active.loop=*now.loop;clock.loop=*now.loop;}
+    if (now.loop) {
+        active.loop=clock.loop=*now.loop;
+        std::lock_guard lock(guard);
+        told.loop=*now.loop;
+    }
     if (now.seek && show) {
         clock.seek(*now.seek);
         cue();
-        jumped=true;
+        ease();
     }
 }
 void Director::shortcuts(bool focused,double seconds) {
@@ -699,8 +764,12 @@ bool Director::play(uint32_t index) {
     switchedOn=true;
     worker.post([this,mine,index,set=std::move(set)] {
         std::shared_ptr<const motion::Performance> loaded;
+        std::shared_ptr<const motion::Formation> places;
         std::string why;
-        try {loaded=motion::load_performance(set);} catch (const std::exception &e) {why=e.what();}
+        try {
+            loaded=motion::load_performance(set);
+            if (loaded->dancers.size()>1) places=std::make_shared<const motion::Formation>(*loaded);
+        } catch (const std::exception &e) {why=e.what();}
         std::lock_guard lock(guard);
         if (ticket!=mine) return;
         if (!loaded) {
@@ -710,6 +779,7 @@ bool Director::play(uint32_t index) {
             return;
         }
         order.start=std::move(loaded);
+        order.places=std::move(places);
         order.index=int32_t(index);
     });
     return true;
@@ -827,6 +897,10 @@ Reply Director::command(std::span<const std::string> words) {
         if (words.size()<3 || !parse(words[1],who) || !(words.size()==3?words[2]=="reset":words.size()==6 && parse(words[2],to.x) &&
             parse(words[3],to.y) && parse(words[4],to.z) && parse(words[5],to.turn))) return wrong("malformed");
         return place(who,to)?Reply{}:wrong("range");
+    }
+    if (is("options",0)) {
+        std::lock_guard lock(guard);
+        return {"\"options\":{"+describe(told)+"}"};
     }
     if (is("option",2)) return option(words[1],words[2])?Reply{}:wrong("range");
     if (is("on",0)) {

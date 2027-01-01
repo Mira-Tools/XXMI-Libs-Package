@@ -19,12 +19,13 @@ struct Clock {
     }
     // Returns true when a looping performance starts over. `music` is the
     // motion time the listener hears now, or NaN without music.
-    bool advance(double elapsed,double music) {
+    // `speed` is that of the motion and the music.
+    bool advance(double elapsed,double music,double speed=1) {
         if (!playing || finished) return false;
         // A long stall skips ahead only when the music did so too.
         elapsed=std::clamp(elapsed,0.,.25);
         const double before=time;
-        time+=elapsed;
+        time+=elapsed*speed;
         if (std::isfinite(music)) {
             const double gap=music-time;
             // The device reports its position in small jumps. Follow at the

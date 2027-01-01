@@ -98,5 +98,17 @@ int main() {
     c.start(2,true);
     c.seek(1.9);
     CHECK(c.advance(.2,silent) && std::abs(c.time-.1)<1e-9 && c.playing);
+    // At another speed the motion covers another stretch in the same time, and starts over where it should.
+    for (const double speed:{.5,2.}) {
+        c.start(100,false);
+        for (int i=0;i<60;++i) c.advance(1/60.,silent,speed);
+        CHECK(std::abs(c.time-speed)<1e-9);
+        c.start(2,true);
+        int starts=0;
+        for (int i=0;i<600;++i) starts+=c.advance(1/60.,silent,speed);
+        const double left=10*speed-2*starts;
+        CHECK(starts==int(10*speed/2+1e-6) || starts==int(10*speed/2-1e-6));
+        CHECK(std::abs(c.time-left)<1e-6 || std::abs(c.time-left-2)<1e-6 || std::abs(c.time-left+2)<1e-6);
+    }
     std::cout<<"motion library checks passed\n";
 }

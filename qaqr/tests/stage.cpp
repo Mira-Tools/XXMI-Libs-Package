@@ -1,5 +1,5 @@
 // A made-up game draws characters the way Unreal does, and the stage makes some of them dance. No graphics API.
-// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
+// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/formation.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
 #include "../../DirectX11/Mira/stage/faces.h"
@@ -43,8 +43,9 @@ struct Actor {
 // A player that takes a while to open a file and runs a little fast, as real devices do.
 struct Tape final:stage::Soundtrack {
     std::filesystem::path file;
-    double at{};
+    double at{},rate=1;
     int opening{},plays{},seeks{};
+    void speed(float value) override {rate=value;}
     bool running{},held{},over{};
     float game=1;              // what is left of the game's sound
     std::string fault;
@@ -58,7 +59,7 @@ struct Tape final:stage::Soundtrack {
     Now now() override {return {running && !opening && !over && fault.empty(),over,at,fault};}
     void pass(double seconds) {
         if (opening) --opening;
-        else if (running && !held) at+=seconds*1.01;
+        else if (running && !held) at+=seconds*1.01*rate;
     }
 };
 static std::vector<std::string> split(const std::string &line) {
@@ -287,6 +288,39 @@ int main() {
     distant.shown=true;
     game.run(5);
     CHECK(game.whole(distant) && !game.dancing(other));
+    // The other mesh goes on with the dance as it is, without a fade from the game's pose.
+    director.option("fade","3");
+    const auto hand=[](const Actor &p,bool shown) {
+        const int j=p.who->find("L_Hand");
+        for (size_t s=0;s<p.who->tables.size();++s) {
+            const auto &t=p.who->tables[s];
+            if (const auto it=std::find(t.begin(),t.end(),j);it!=t.end()) {
+                const size_t slot=size_t(it-t.begin());
+                return rig::transform(shown?rig::load(p.now[s].data()+slot*12):p.game[s][slot],p.who->joints[size_t(j)].at);
+            }
+        }
+        return Vec3{};
+    };
+    director.stop();
+    game.run(200);
+    other.shown=false;
+    game.run(95);
+    director.play("1 Solo");
+    CHECK(game.until([&] {return director.status().phase==stage::Status::Playing;},600));
+    director.pause(true);
+    director.seek(3);
+    game.run(300);
+    const auto danced=hand(distant,true);
+    CHECK(math::distance(danced,hand(distant,false))>10);
+    distant.shown=false;a.shown=true;
+    game.run(6);
+    CHECK(game.whole(a) && math::distance(hand(a,true),danced)<2);
+    a.shown=false;distant.shown=true;
+    game.run(6);
+    CHECK(game.whole(distant) && math::distance(hand(distant,true),danced)<.5f);
+    director.pause(false);
+    director.option("fade","0.1");
+    other.shown=true;
     distant.shown=false;
     game.run(100);
     CHECK(game.whole(other));
@@ -451,6 +485,135 @@ int main() {
     CHECK(off<2.5f && within>10 && touch<2.5f);
     director.stop();
     game.run(30);
+
+    // How a performance is played. The motion and its music keep together at every speed and over every start.
+    const auto set=[&](const char *name,double value) {CHECK(director.option(name,std::to_string(value)));};
+    CHECK(ask("option speed 9")=="error range" && ask("option stride -1")=="error range" && ask("option audio_offset 5000")=="error range" && ask("option blend x")=="error range");
+    director.option("loop","on");
+    director.option("squad","off");
+    begin("2 Duet");
+    const double length=director.status().length;
+    CHECK(std::abs(length-8)<1e-9);
+    for (const double speed:{2.,.5,1.}) {
+        set("speed",speed);
+        game.run(20);
+        CHECK(tape->rate==speed);
+        double was=director.status().time,gone=0,worst=0;
+        int starts=0;
+        for (int i=0;i<900;++i) {
+            game.run(1);
+            const double now=director.status().time;
+            starts+=now<was;
+            gone+=now<was?now+length-was:now-was;
+            was=now;
+            // The music has an offset of half a second, so the first moments of every round are silent.
+            if (tape->running && !tape->opening) worst=std::max(worst,std::abs(now-.5-tape->at));
+        }
+        std::cout<<"speed "<<speed<<": "<<gone<<" s in 15 s, "<<starts<<" starts over, the music off by up to "<<worst*1000<<" ms\n";
+        CHECK(worst<.06 && starts && std::abs(gone-15*speed)<.25+.3*starts*speed);
+    }
+    // Headphones that lag: the music is taken ahead, and the motion goes on without a step.
+    director.seek(3);
+    game.run(60);
+    const double before_lag=director.status().time;
+    set("audio_offset",180);
+    game.run(2);
+    CHECK(director.status().time-before_lag<.05 && director.status().time>=before_lag);
+    game.run(60);
+    CHECK(std::abs(director.status().time-.5+.18-tape->at)<.05);
+    CHECK(ask("options").find("\"speed\":1,\"audio_offset\":180,\"stride\":1,\"spacing\":1,\"blend\":0.25,")!=std::string::npos && ask("options").find("\"cloth\":\"live\"")!=std::string::npos);
+    set("audio_offset",0);
+
+    // Where a performance starts over, jumps or gives way to another one the bodies turn there, and no joint faster
+    // than half a turn within the time for it. The camera is there at once.
+    const auto joints=[&] {
+        std::map<std::pair<uint32_t,size_t>,Quat> out;
+        for (const auto &c:director.cast().actors()) if (auto *d=director.cast().dancer(c.id))
+            for (size_t i=0;i<d->pose().size();++i) out[{c.id,i}]=d->pose()[i].rotation;
+        return out;
+    };
+    std::map<std::pair<uint32_t,size_t>,Quat> was;
+    const auto fastest=[&](int frames) { // degrees per second
+        float most=0;
+        for (int i=0;i<frames;++i) {
+            game.run(1);
+            const auto now=joints();
+            for (const auto &[k,q]:now) if (const auto it=was.find(k);it!=was.end()) most=std::max(most,2*std::acos(std::clamp(std::abs(dot(it->second,q)),0.f,1.f))*60*180/math::pi);
+            was=now;
+        }
+        return most;
+    };
+    begin("1 Solo");
+    director.seek(2);
+    game.run(40);
+    was=joints();
+    const float dance_alone=fastest(120);
+    float seam[2]{},change[2]{};
+    for (const int blended:{0,1}) {
+        set("blend",blended?.25:0);
+        director.seek(7.8);
+        game.run(30);
+        CHECK(director.status().time<1 || director.status().time>7.9);
+        director.seek(7.5);
+        game.run(25);
+        was=joints();
+        seam[blended]=fastest(30);
+        CHECK(director.status().time<1);
+        director.seek(4);
+        game.run(30);
+        was=joints();
+        CHECK(director.play("4 Touch"));
+        for (int i=0;i<60;++i) {
+            change[blended]=std::max(change[blended],fastest(1));
+            CHECK(!blended || game.dancing(a) || game.dancing(copy)); // nobody falls back into the game's pose
+        }
+        CHECK(director.status().dancers==2);
+        begin("1 Solo");
+    }
+    const float limit=dance_alone+1.5f*180/.25f;
+    std::cout<<"joints turn by up to "<<dance_alone<<" degrees a second in the dance, by "<<seam[1]<<" where it starts over and "<<seam[0]<<" without a blend, by "
+        <<change[1]<<" into another work and "<<change[0]<<" without\n";
+    CHECK(seam[1]<limit && seam[1]<seam[0]*.5f && change[1]<limit);
+    director.stop();
+    game.run(30);
+
+    // Two in a line, 10 units apart. More distance moves them, not the middle between them, nor what they do.
+    for (const int side:{-1,1}) {
+        auto line=dance_motion(3);
+        for (auto &k:line.bones["全ての親"].keys) k={k.frame,{float(5*side),0,0},{0,0,0,1},{}};
+        save_vmd(folder/"MMD"/"5 Line"/(side<0?"a.vmd":"b.vmd"),line);
+    }
+    director.reload();
+    CHECK(game.until([&] {return director.library(generation).size()==5;},200));
+    set("blend",0);
+    begin("5 Line");
+    director.pause(true);
+    director.seek(3);
+    game.run(5);
+    const auto placed=[&] {return std::pair{at(a,"Pelvis"),at(copy,"Pelvis")};};
+    const auto [a1,b1]=placed();
+    set("spacing",1.5);
+    game.run(5);
+    const auto [a2,b2]=placed();
+    const auto first_way=a2-a1,second_way=b2-b1;
+    std::cout<<"half as much distance again moves the two by "<<std::abs(dot(first_way,right))<<" and "<<std::abs(dot(second_way,right))<<" cm\n";
+    CHECK(close(first_way+second_way,{0,0,0},.1f) && std::abs(first_way.z)<.01f && std::abs(dot(first_way,front))<.1f);
+    CHECK(std::abs(std::abs(dot(first_way,right))-2.5f*director.cast().dancer(director.cast().actors()[0].id)->unit())<.3f);
+    const auto unmoved=director.view();
+    set("spacing",1);
+    set("stride",1.5);
+    game.run(5);
+    // Longer steps take the stage of the camera along.
+    CHECK(std::abs(director.view().across-unmoved.across*1.5f)<1e-3f && director.view().up==unmoved.up);
+    const auto [a3,b3]=placed();
+    CHECK(math::distance(b3,a3)>math::distance(b1,a1)+1);
+    set("stride",1);
+    set("blend",.25);
+    director.option("loop","off");
+    director.pause(false);
+    director.stop();
+    game.run(30);
+    CHECK(game.mismatches==0 && game.foreign==0);
 
     // The mouse takes a hand. Two dance the same, so the difference is what it does.
     director.option("squad","on");

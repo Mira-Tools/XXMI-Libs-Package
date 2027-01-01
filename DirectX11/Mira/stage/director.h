@@ -4,6 +4,7 @@
 #include "reply.h"
 #include "soundtrack.h"
 #include "../motion/clock.h"
+#include "../motion/formation.h"
 #include "../motion/performance.h"
 #include "../motion/puppet.h"
 #include "../motion/stage.h"
@@ -102,6 +103,7 @@ public:
 private:
     struct Order {
         std::shared_ptr<const motion::Performance> start;
+        std::shared_ptr<const motion::Formation> places;
         int32_t index=-1;
         bool stop{};
         std::optional<bool> pause,loop;
@@ -118,10 +120,13 @@ private:
         motion::Transform own{};
         motion::Place base{},now{};
         bool formed{},settled{};
+        float entered{};            // who joins late fades in alone
         motion::Arms arms;
         motion::Twists twists;
         std::unique_ptr<motion::Puppet> puppet; // once the mouse took hold of it
     };
+    // Who was on stage a moment ago. The same character at another distance is another mesh, and goes on as it was.
+    struct Gone {std::shared_ptr<const rig::Rig> shape;float entered{};double when{};};
     // A contact of the performance and the bone it leads to.
     struct Grip {const motion::Contact *contact{};int bone=-1;};
     // The part of a dancer that the mouse holds, and where it took it.
@@ -136,10 +141,12 @@ private:
     // Drawing thread only.
     Settings active;
     std::shared_ptr<const motion::Performance> show,waiting;
+    std::shared_ptr<const motion::Formation> formation,waitingPlaces;
     int32_t waitingIndex=-1;
     double waited{};
     std::vector<motion::Pose> poses;
     std::vector<Dancer> dancers;
+    std::vector<Gone> gone;
     motion::Clock clock;
     std::unique_ptr<Soundtrack> music;
     bool musicAsked{},held{},paused{},ending{},jumped{},deaf{};
@@ -153,6 +160,7 @@ private:
     unsigned keys{};
     bool placed{};
     Vec3 startedAt{};
+    float pace=8;                               // centimetres of the stage per MMD unit before the stride
     View shown;
     View floor;                                 // the place and the axes of the stage before anybody moved it
     motion::Place center;                       // the moved stage in the space of the lead, in metres
@@ -173,6 +181,7 @@ private:
     View viewed;
     std::vector<Cast::Actor> seen;
     std::vector<std::string> notes;
+    Settings told;                              // `active`, as tools may read it
     Places places{};                            // keys and tools change it, the file keeps it
     bool placesSaved=true;
     std::chrono::steady_clock::time_point placesChanged{};
@@ -187,7 +196,10 @@ private:
     void recast();
     bool take(uint32_t actor,size_t part,std::string &why);
     void end(const char *why,float seconds);
-    void finish(const char *why);
+    void finish(const char *why,bool next=false); // `next`: another performance takes over at once
+    void adopt(const Settings &was);
+    void ease();
+    double offset() const {return show->set.audioOffset+active.audioOffset*.001;} // of the music against the motion
     void advance(double seconds);
     void arrange(float seconds);
     void take_contacts();

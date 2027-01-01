@@ -57,7 +57,8 @@ class Retarget {
     int pelvis=-1,hips[2]{-1,-1};
     Vec3 gameHip{},sourceHip{};
     float ratio{};
-    void plant(const Leg &leg,const Pose &source,const Transform &stage);
+    Vec3 ankle(const Leg &leg,const Pose &source,const Transform &stage,float stride) const;
+    void plant(const Leg &leg,Vec3 goal,const Transform &stage);
     // Scratch of the last frame, in root space.
     std::vector<Vec3> position;
     std::vector<Quat> rotation;
@@ -77,6 +78,7 @@ public:
     // and so several characters can share one formation.
     void apply(const Pose &source,std::vector<Placement> &out,const Transform &stage={});
     // The same without the list: only where each bone is and how it is turned.
-    void solve(const Pose &source,const Transform &stage={});
+    // `stride` is how far the steps go, 1 as the legs are long. Feet that stand in the motion stand with any.
+    void solve(const Pose &source,const Transform &stage={},float stride=1);
 };
 }

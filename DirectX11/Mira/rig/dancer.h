@@ -25,8 +25,12 @@ public:
 
     // Once a frame, before any table. `stage` moves the performance in the character's own space, in metres with
     // Y up and Z ahead. `weight` fades from the game's pose to the dance. `fresh` drops what is left of the last
-    // frame, so a jump does not smear.
-    void step(const motion::Pose &source,const motion::Transform &stage,float weight,Cloth cloth,bool legs,float seconds,bool fresh=false);
+    // frame, so a jump does not smear. `stride` is how far its steps go, 1 as its legs are long.
+    void step(const motion::Pose &source,const motion::Transform &stage,float weight,Cloth cloth,bool legs,float seconds,bool fresh=false,float stride=1);
+    // The body as it was shown last, each bone against the one it hangs from.
+    const std::vector<motion::Transform> &pose() {return figure().local;}
+    // Gets from a pose to those of the next steps within this time, instead of jumping there.
+    void ease(std::vector<motion::Transform> from,float seconds);
     // The bones of the body as the motion library knows them, by its names, and how they stand since the last step: in
     // metres with Y up and Z ahead, from the character's own place. What is turned there before the first table of the
     // frame shows, and what hangs on the body comes along.
@@ -57,6 +61,8 @@ private:
     motion::Retarget map;
     motion::Figure own;         // empty until somebody asks for it
     bool posed{};               // in this frame
+    std::vector<motion::Transform> eased; // the pose it comes from
+    float easing{},easeTime{};  // seconds it is on the way, out of these
     std::vector<int> game;      // per rig bone, its index in the retargeting, -1 when that does not know it
     size_t body{};              // the bones up to here have targets of their own
     Quat basis{0,0,0,1};        // from component space to the axes of the motion library

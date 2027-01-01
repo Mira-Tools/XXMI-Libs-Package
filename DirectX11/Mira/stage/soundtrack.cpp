@@ -19,6 +19,7 @@ public:
     void seek(double to) override {music.seek(to);}
     void stop() override {music.stop();}
     void volume(float value) override {music.volume(value);}
+    void speed(float value) override {music.speed(value);}
     Now now() override {
         auto r=music.report();
         return {r.running,r.finished,r.position,std::move(r.error)};

@@ -58,6 +58,11 @@ bool set_option(Settings &s,std::string_view name,std::string_view value) {
     if (name=="volume") return number(value,0,1,s.volume);
     if (name=="game_volume") return number(value,0,1,s.gameVolume);
     if (name=="fade") return number(value,0,5,s.fade);
+    if (name=="speed") return number(value,.25f,2,s.speed);
+    if (name=="audio_offset") return number(value,-2000,2000,s.audioOffset);
+    if (name=="stride") return number(value,0,2,s.stride);
+    if (name=="spacing") return number(value,.25f,4,s.spacing);
+    if (name=="blend") return number(value,0,2,s.blend);
     if (name=="camera_distance") return number(value,.25f,4,s.cameraDistance);
     if (name=="camera_height") return number(value,-2,2,s.cameraHeight);
     if (name=="camera_fov") return number(value,-60,60,s.cameraFov);
@@ -69,6 +74,22 @@ bool set_option(Settings &s,std::string_view name,std::string_view value) {
         return true;
     }
     return false;
+}
+std::string describe(const Settings &s) {
+    std::string out;
+    const auto add=[&](const char *name,const std::string &value) {out+=(out.empty()?"\"":",\"")+std::string(name)+"\":"+value;};
+    const auto flag=[&](const char *name,bool on) {add(name,on?"true":"false");};
+    const auto number=[&](const char *name,float v) {
+        char t[32];
+        add(name,{t,size_t(snprintf(t,sizeof t,"%.6g",v))});
+    };
+    flag("loop",s.loop);flag("camera",s.camera);flag("music",s.music);flag("faces",s.faces);flag("squad",s.squad);
+    flag("legs",s.legs);flag("stop_on_move",s.stopOnMove);
+    number("volume",s.volume);number("game_volume",s.gameVolume);number("speed",s.speed);number("audio_offset",s.audioOffset);
+    number("stride",s.stride);number("spacing",s.spacing);number("blend",s.blend);number("fade",s.fade);
+    number("camera_distance",s.cameraDistance);number("camera_height",s.cameraHeight);number("camera_fov",s.cameraFov);
+    add("cloth",s.cloth==rig::Cloth::Live?"\"live\"":s.cloth==rig::Cloth::Stable?"\"stable\"":"\"frozen\"");
+    return out;
 }
 Settings parse_settings(std::string_view text,int (*key)(std::string_view)) {
     Settings invalid;

@@ -101,13 +101,34 @@ Dancer::Dancer(std::shared_ptr<const Rig> r,const motion::Skeleton &source):rig(
 Vec3 Dancer::to_game(Vec3 v) const {return rotate(inverse(basis),v)*100;}
 Quat Dancer::to_game(Quat q) const {return math::normalize(inverse(basis)*q*basis);}
 
-void Dancer::step(const motion::Pose &source,const motion::Transform &stage,float weight,Cloth mode,bool push,float seconds,bool fresh) {
+void Dancer::ease(std::vector<motion::Transform> from,float seconds) {
+    if (from.size()!=bind.size() || !(seconds>0)) return;
+    eased=std::move(from);
+    easeTime=seconds;
+    easing=0;
+}
+void Dancer::step(const motion::Pose &source,const motion::Transform &stage,float weight,Cloth mode,bool push,float seconds,bool fresh,float stride) {
     std::swap(made,madeBefore);
     std::swap(carry,carryBefore);
     moving=solved && !fresh;
     solved=posed=false;
     ++frame;
-    map.solve(source,stage);
+    map.solve(source,stage,stride);
+    if (easeTime>0) {
+        easing+=seconds;
+        const float t=smooth(easing/easeTime);
+        if (t>=1) {
+            easeTime=0;
+            eased.clear();
+        } else {
+            auto &body=figure();
+            for (size_t i=0;i<eased.size();++i) {
+                auto &to=body.local[i];
+                to={eased[i].position+(to.position-eased[i].position)*t,math::slerp(eased[i].rotation,to.rotation,t)};
+            }
+            body.settle();
+        }
+    }
     mix=std::clamp(weight,0.f,1.f);
     cloth=mode;
     pushing=push && skirts;
