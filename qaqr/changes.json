@@ -13,7 +13,8 @@
     "The ShaderRegex cache hash covers whole lines (lengths were in characters, not bytes), so editing the end of a pattern or replacement no longer keeps a stale cached patch",
     "Faster config parsing with identical results: scan the UTF-8 text decoded by the upstream reader line by line, ASCII case folding without per-character locale lookups, and the command list optimiser collapsing else-if chains in one pass",
     "A DirectComposition swap chain (no window, such as EFF's Ins panel) is handed back unwrapped with no display overrides, so DirectComposition can take it, and only the swap chain of the game's window sets res_width and res_height",
-    "Count which [TextureOverride] sections match, and let mesh sections go by the new hash of their mesh after a game update when segments, bones and shape keys agree and nothing else fits (mira-match.ini, mira-remap.txt)"
+    "Count which [TextureOverride] sections match, and let mesh sections go by the new hash of their mesh after a game update when segments, bones and shape keys agree and nothing else fits (mira-match.ini, mira-remap.txt)",
+    "With mira-camera.ini, a free camera, camera paths and shots, another module's camera and the field of view on the picture alone: Unreal's View constants are recognised by their mathematics and rewritten together with their motion vectors and the shadow projections derived from them (qaqr/docs/camera.md)"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [

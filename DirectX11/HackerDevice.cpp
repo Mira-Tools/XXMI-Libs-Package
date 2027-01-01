@@ -23,6 +23,7 @@
 #include "com_ptr.hpp"
 #include "com_utils.hpp"
 #include "ReShadeRuntime.hpp"
+#include "Mira/Camera11.h"
 
 HackerDevice::HackerDevice(IDXGIAdapter* adapter, IDXGIDevice1* original_dxgi_device, ID3D11Device1* original) :
 	DXGIDevice(adapter, original_dxgi_device),
@@ -2143,6 +2144,7 @@ HRESULT STDMETHODCALLTYPE HackerDevice::CreateBuffer(const D3D11_BUFFER_DESC *pD
 	// Override custom settings?
 	pNewDesc = process_texture_override(hash, pDesc, &newDesc);
 
+	pInitialData = Mira::Camera11::Create(pDesc, pInitialData);
 	LockResourceCreationMode();
 	HRESULT hr = _orig->CreateBuffer(pNewDesc, pInitialData, ppBuffer);
 	UnlockResourceCreationMode();

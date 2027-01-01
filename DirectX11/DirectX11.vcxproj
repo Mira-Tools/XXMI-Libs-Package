@@ -167,6 +167,12 @@
     <ClCompile Include="Override.cpp" />
     <ClCompile Include="profiling.cpp" />
     <ClCompile Include="SlotCache.cpp" />
+    <ClCompile Include="Mira\Camera.cpp" />
+    <ClCompile Include="Mira\Camera11.cpp" />
+    <ClCompile Include="Mira\CameraFrames.cpp" />
+    <ClCompile Include="Mira\CameraRig.cpp" />
+    <ClCompile Include="Mira\CameraSettings.cpp" />
+    <ClCompile Include="Mira\CameraView.cpp" />
     <ClCompile Include="BindHazards.cpp" />
     <ClCompile Include="ResourceHash.cpp" />
     <ClCompile Include="ResourceLoading.cpp" />
@@ -263,6 +269,14 @@
     <ClInclude Include="Override.h" />
     <ClInclude Include="profiling.h" />
     <ClInclude Include="SlotCache.h" />
+    <ClInclude Include="Mira\Camera.h" />
+    <ClInclude Include="Mira\Camera11.h" />
+    <ClInclude Include="Mira\CameraFrames.h" />
+    <ClInclude Include="Mira\CameraMath.h" />
+    <ClInclude Include="Mira\CameraPad.h" />
+    <ClInclude Include="Mira\CameraRig.h" />
+    <ClInclude Include="Mira\CameraSettings.h" />
+    <ClInclude Include="Mira\CameraView.h" />
     <ClInclude Include="BindHazards.h" />
     <ClInclude Include="ResourceHash.h" />
     <ClInclude Include="ResourceLoading.h" />

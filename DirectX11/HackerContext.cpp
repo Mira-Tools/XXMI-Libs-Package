@@ -25,6 +25,7 @@
 #include "FrameAnalysis.h"
 #include "profiling.h"
 #include "ReShadeRuntime.hpp"
+#include "Mira/Camera11.h"
 #include "com_ptr.hpp"
 #include "com_utils.hpp"
 
@@ -1759,6 +1760,7 @@ STDMETHODIMP HackerContext::Map(THIS_
 	hr = _orig->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
 
 	TrackAndDivertMap(hr, pResource, Subresource, MapType, MapFlags, pMappedResource);
+	Mira::Camera11::AfterMap(pResource, Subresource, MapType, hr, pMappedResource);
 
 	return hr;
 }
@@ -1769,6 +1771,7 @@ STDMETHODIMP_(void) HackerContext::Unmap(THIS_
 	/* [annotation] */
 	__in  UINT Subresource)
 {
+	Mira::Camera11::BeforeUnmap(pResource, Subresource);
 	TrackAndDivertUnmap(pResource, Subresource);
 	_orig->Unmap(pResource, Subresource);
 }
@@ -2334,6 +2337,7 @@ STDMETHODIMP_(void) HackerContext::UpdateSubresource(THIS_
 	if (G->cache_resource_data != DataCacheBindFlags::INVALID)
 		ClearResourceRegionHashCache(pDstResource);
 
+	pSrcData = Mira::Camera11::Update(pDstResource, DstSubresource, pDstBox, pSrcData);
 	 _orig->UpdateSubresource(pDstResource, DstSubresource, pDstBox, pSrcData, SrcRowPitch,
 		SrcDepthPitch);
 
@@ -3687,6 +3691,7 @@ void STDMETHODCALLTYPE HackerContext::UpdateSubresource1(
 	if (G->cache_resource_data != DataCacheBindFlags::INVALID)
 		ClearResourceRegionHashCache(pDstResource);
 
+	pSrcData = Mira::Camera11::Update(pDstResource, DstSubresource, pDstBox, pSrcData);
 	_orig->UpdateSubresource1(pDstResource, DstSubresource, pDstBox, pSrcData, SrcRowPitch, SrcDepthPitch, CopyFlags);
 
 	// TODO: Track resource hash updates

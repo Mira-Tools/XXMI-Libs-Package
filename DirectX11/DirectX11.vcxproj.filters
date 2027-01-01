@@ -68,6 +68,24 @@
     <ClCompile Include="CommandList.cpp">
       <Filter>INI Runtime</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\Camera.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\Camera11.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\CameraFrames.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\CameraRig.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\CameraSettings.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\CameraView.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
     <ClCompile Include="SlotCache.cpp">
       <Filter>INI Runtime</Filter>
     </ClCompile>
@@ -301,6 +319,30 @@
     </ClInclude>
     <ClInclude Include="CommandList.h">
       <Filter>INI Runtime</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Camera.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Camera11.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\CameraFrames.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\CameraMath.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\CameraPad.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\CameraRig.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\CameraSettings.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\CameraView.h">
+      <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="SlotCache.h">
       <Filter>INI Runtime</Filter>

@@ -1,0 +1,66 @@
+#pragma once
+#include "CameraMath.h"
+#include <atomic>
+#include <cstddef>
+
+// The camera of the picture, moved without the game: its View constants are
+// written again on their way to the graphics card. See qaqr/docs/camera.md.
+namespace Mira::Camera {
+// Everything below is idle, and the hooks have nothing to do, while this is
+// false: always so without mira-camera.ini and without a Source.
+extern std::atomic<bool> watching;
+inline bool Watching() {return watching.load(std::memory_order_relaxed);}
+// Whether constants of this many bytes may be worth a Patch now.
+bool Wants(size_t bytes);
+
+// Once per Present, on the thread that presents, before a reload is done.
+// The size is that of the window's picture, 0 when unknown.
+void Frame(bool reload,unsigned width,unsigned height);
+
+enum class Kind {None,View,Carried,Ours,Unknown};
+// Constants on their way to the graphics card, after the game filled them and
+// before anything reads them. On Direct3D 12 that is before the command list
+// that uses them reaches ExecuteCommandLists. Changes them in place where they
+// hold the main camera; every other byte stays. Memory that is slow to read
+// back is read once, forwards. Threads may call this side by side.
+//   View     written for the shown camera
+//   Carried  other constants with a matrix worked out from the camera
+//   Ours     written before and handed in again
+//   Unknown  a camera, but not the main one, or not understood yet
+Kind Patch(void *constants,size_t bytes);
+
+// A camera that another module plays, such as a MikuMikuDance motion.
+// Called once per frame of the main view, on the thread that hands over the
+// constants; must not call back into this module.
+struct Source {
+	// The pose to show, in metres (CameraMath.h). False leaves the view alone.
+	virtual bool Sample(const WorldPose &game,WorldPose &out)=0;
+	// Where the main character stands, when known. The free camera follows it
+	// and the shots go around it.
+	virtual bool Subject(Place &feet) {(void)feet;return false;}
+protected:
+	~Source()=default;
+};
+// Null takes it away; once this returns, the old one is not called again.
+// The free camera goes before the source while it is on.
+void SetSource(Source *source);
+
+// Movement that another module took from the game: counts of the mouse,
+// right and towards the user positive, and wheel notches away from the user.
+void AddMouse(float right,float down,float wheel);
+// The free camera flies and would like the keys, the mouse and the gamepad
+// for itself. This module cannot take them from the game.
+bool WantsInput();
+
+struct Status {
+	bool ready{};      // the View constants are understood
+	bool on{},held{},playing{},outside{};
+	float away{},turned{},fov{}; // metres and degrees from the game's camera; vertical degrees
+	// The view looks where the game's camera does not, so things are missing there.
+	bool beyond{};
+	unsigned keyframes{};
+	unsigned long long views{},carried{},unknown{};
+	float cost{};      // microseconds for one View, on average
+};
+Status GetStatus();
+}
