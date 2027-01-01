@@ -1,6 +1,6 @@
 // Effects, the interface, voices, close-ups and the ground of the game layer on a made-up engine, with things of a fight among them that must stay.
 // with: Mira/unreal/Bridge.cpp Mira/unreal/Engine.cpp Mira/unreal/Memory.cpp Mira/ControlProtocol.cpp Mira/game/Look.cpp Mira/game/Held.cpp Mira/game/Find.cpp
-// with: Mira/game/Effects.cpp
+// with: Mira/game/Effects.cpp Mira/game/Hud.cpp
 
 #include "fake_scene.h"
 #include "../../DirectX11/Mira/game/Words.h"
@@ -101,8 +101,157 @@ void EffectsShown()
 	Check(!hidden(many), "stopped_without_calls");
 }
 
+// Widgets as UMG has them.
+struct Umg {
+	FakeScene &e;
+	uint8_t *widget, *user, *panel, *slot, *tree;
+	std::vector<uint8_t *> top;
+	explicit Umg(FakeScene &e) : e(e)
+	{
+		widget = e.Class("Widget", nullptr, "/Script/UMG");
+		e.Property(widget, "RenderOpacity", "FloatProperty", 0x40, 4);
+		e.Function(widget, "GetRenderOpacity", {{"", "FloatProperty", 4, FakeParam::Return}}, [](FakeCall &c) { c.Set("", FakeEngine::Get<float>(c.object, 0x40)); });
+		e.Function(widget, "SetRenderOpacity", {{"InOpacity", "FloatProperty", 4}}, [](FakeCall &c) { FakeEngine::Put(c.object, 0x40, c.Get<float>("InOpacity")); });
+		user = e.Class("UserWidget", widget, "/Script/UMG");
+		tree = e.Class("WidgetTree", nullptr, "/Script/UMG");
+		panel = e.Class("CanvasPanel", widget, "/Script/UMG");
+		slot = e.Class("CanvasPanelSlot", nullptr, "/Script/UMG");
+		e.Property(user, "WidgetTree", "ObjectProperty", 0x80, 8, tree);
+		e.Property(tree, "RootWidget", "ObjectProperty", 0x40, 8, widget);
+		e.Property(panel, "Slots", "ArrayProperty", 0x80, 16, e.Field("Slots", "ObjectProperty", 0, 8, slot));
+		e.Property(slot, "Content", "ObjectProperty", 0x40, 8, widget);
+		uint8_t *const library = e.Class("WidgetBlueprintLibrary", nullptr, "/Script/UMG");
+		e.Function(library, "GetAllWidgetsOfClass", {{"WorldContextObject", "ObjectProperty", 8}, {"FoundWidgets", "ArrayProperty", 16, FakeParam::Out}, {"WidgetClass", "ClassProperty", 8}, {"TopLevelOnly", "BoolProperty", 1}},
+			[this](FakeCall &c) {
+				Check(c.Get<bool>("TopLevelOnly") && c.Get<uint8_t *>("WidgetClass") == user, "only_the_top_is_asked_for");
+				Mira::Unreal::UeTArray<uint8_t *> out{top.data(), int32_t(top.size()), int32_t(top.size())};
+				c.Set("FoundWidgets", out);
+			});
+	}
+	uint8_t *Plain(const std::string &name, uint8_t *cls)
+	{
+		uint8_t *const one = e.Object(name, cls);
+		e.Put(one, 0x40, 1.f);
+		return one;
+	}
+	// A widget of a class of its own whose tree begins with a panel.
+	uint8_t *User(const std::string &cls, const std::string &name, const std::vector<uint8_t *> &children = {})
+	{
+		uint8_t *const one = Plain(name, e.Class(cls, user, "/Game/UI/" + cls)), *const branch = e.Object("WidgetTree", tree), *const root = Plain("CanvasPanel_0", panel);
+		e.Put(one, 0x80, branch);
+		e.Put(branch, 0x40, root);
+		uint8_t *const list = e.Blob(children.size() * 8 + 8);
+		for (size_t i = 0; i < children.size(); ++i) {
+			uint8_t *const at = e.Object("Slot", slot);
+			e.Put(at, 0x40, children[i]);
+			e.Put(list, uint32_t(i * 8), at);
+		}
+		e.Put(root, 0x80, list);
+		e.Put(root, 0x88, int32_t(children.size()));
+		e.Put(root, 0x8c, int32_t(children.size()));
+		return one;
+	}
+	float Opacity(const uint8_t *one) const { return e.Get<float>(one, 0x40); }
+};
 
+void Interface()
+{
+	FakeScene e;
+	Fight fight(e);
+	Umg umg(e);
+	uint8_t *const map = umg.User("WBP_MiniMap_C", "MiniMap", {umg.Plain("EnemyIcon", umg.widget)}), *const chat = umg.User("WBP_ChatEntry_C", "Chat"),
+		*const task = umg.Plain("TaskTrackPanel", umg.panel), *const health = umg.Plain("PlayerHpBar", umg.widget), *const team = umg.User("WBP_TeamList_C", "Team", {umg.Plain("HpBar", umg.widget)}),
+		*const tip = umg.Plain("SkillTip", umg.widget), *const quests = umg.Plain("QuestAndSkills", umg.panel);
+	uint8_t *const hud = umg.User("WBP_BattleMain_C", "WBP_BattleMain_C_21", {map, chat, task, health, team, tip, quests}), *const damage = umg.User("WBP_DamageText_C", "WBP_DamageText_C_3"),
+		*const boss = umg.User("WBP_BossHp_C", "WBP_BossHp_C_4"), *const loading = umg.User("WBP_Loading_C", "WBP_Loading_C_5"), *const clock = umg.User("WBP_Clock_C", "WBP_Clock_C_6");
+	umg.top = {hud, damage, boss, loading, clock};
+	auto ui = MakeHud();
+	e.Run(*ui, 15000);
+	Check(ui->IntervalMs() == 0, "nothing_without_settings");
+	e.Apply(*ui, {{"minimap", "off"}, {"quests", "40"}, {"team", "off"}, {"hints", "off"}, {"damage", "off"}});
+	e.Run(*ui, 1500);
+	Check(umg.Opacity(map) == 0 && Near(umg.Opacity(task), .4) && umg.Opacity(team) == 0 && umg.Opacity(damage) == 0, "groups_by_their_names");
+	Check(umg.Opacity(chat) == 1 && umg.Opacity(hud) == 1 && umg.Opacity(health) == 1 && umg.Opacity(boss) == 1 && umg.Opacity(tip) == 1 && umg.Opacity(quests) == 1, "nothing_of_a_fight");
 
+	// The pointer shows: a menu. Everything is there until it goes.
+	e.controller[0x700] = 1;
+	e.Run(*ui, 200);
+	Check(umg.Opacity(map) == 1 && umg.Opacity(task) == 1 && umg.Opacity(damage) == 1, "a_menu_makes_way");
+	e.controller[0x700] = 0;
+	e.Run(*ui, 200);
+	Check(umg.Opacity(map) == 0, "and_back");
+
+	// The game makes its map anew.
+	uint8_t *const other = umg.User("WBP_MiniMap_C", "MiniMap_2"), *const second = umg.User("WBP_Second_C", "WBP_Second_C_1", {other});
+	umg.top.push_back(second);
+	e.Run(*ui, 1000);
+	Check(umg.Opacity(other) == 0, "a_new_one");
+
+	const std::string list = e.Ask(*ui, {"widgets"});
+	Check(Has(list, R"({"id":"wbp_battlemain_c|wbp_minimap_c","name":"MiniMap","class":"WBP_MiniMap_C","depth":2,"group":"minimap","combat":false,"rule":null,"hidden":true})") &&
+		Has(list, R"("id":"wbp_battlemain_c|playerhpbar","name":"PlayerHpBar","class":"Widget","depth":2,"group":null,"combat":true)") && Has(list, R"("id":"wbp_battlemain_c|questandskills")") &&
+		Has(list, R"("id":"wbp_clock_c")") && Has(list, R"("next":null)"), "the_list", list);
+
+	// The player knows better.
+	Check(e.Apply(*ui, {{"minimap", "off"}, {"widget:wbp_clock_c", "off"}, {"widget:WBP_BattleMain_C|WBP_ChatEntry_C", "25"}, {"widget:wbp_battlemain_c|wbp_minimap_c", "show"},
+		{"widget:wbp_battlemain_c|playerhpbar", "off"}, {"widget:wbp_bosshp_c", "off"}}).empty(), "rules_are_read");
+	e.Run(*ui, 800);
+	Check(umg.Opacity(clock) == 0 && Near(umg.Opacity(chat), .25) && umg.Opacity(map) == 1 && umg.Opacity(other) == 0, "rules");
+	Check(umg.Opacity(health) == 1 && umg.Opacity(boss) == 1, "no_rule_for_a_fight");
+	Check(umg.Opacity(task) == 1 && umg.Opacity(team) == 1 && umg.Opacity(damage) == 1, "what_is_not_set_any_more_is_back");
+	Check(!e.Apply(*ui, {{"widget:x", "perhaps"}}).empty() && Has(e.Ask(*ui, {}), R"("wbp_clock_c":0)"), "a_mistake_keeps_the_rules");
+
+	// All of it, but for what would leave the player helpless.
+	e.Apply(*ui, {{"all", "off"}});
+	e.Run(*ui, 3500);
+	Check(umg.Opacity(hud) == 0 && umg.Opacity(boss) == 0 && umg.Opacity(loading) == 1, "everything");
+	uint8_t *const menu = umg.User("WBP_Bag_C", "WBP_Bag_C_8"), *const buffs = umg.User("WBP_BuffBar_C", "WBP_BuffBar_C_9");
+	umg.top.push_back(menu);
+	umg.top.push_back(buffs);
+	e.Run(*ui, 5000);
+	Check(umg.Opacity(menu) == 1 && umg.Opacity(buffs) == 0 && umg.Opacity(hud) == 0, "a_menu_without_a_pointer_is_seen");
+	e.controller[0x700] = 1;
+	e.Run(*ui, 1500);
+	Check(umg.Opacity(menu) == 1 && umg.Opacity(hud) == 1 && Has(e.Ask(*ui, {}), R"("menu":true)"), "and_with_one_everything");
+	e.controller[0x700] = 0;
+	e.Destroy(boss);
+	e.Run(*ui, 300);
+	// One that the game fades itself keeps its own value.
+	e.Apply(*ui, {});
+	e.Run(*ui, 300);
+	Check(umg.Opacity(hud) == 1 && umg.Opacity(clock) == 1, "all_back", std::to_string(umg.Opacity(hud)) + " " + std::to_string(umg.Opacity(clock)));
+	e.Run(*ui, 20000);
+	Check(ui->IntervalMs() == 0, "and_nobody_lists_any_more");
+}
+
+// Items on a canvas in the world, as LGUI has them.
+void WorldInterface()
+{
+	FakeScene e;
+	Fight fight(e);
+	uint8_t *const item = e.Class("UIItem", e.scene_component_class, "/Script/LGUI"), *const canvas = e.Class("LGUICanvas", e.component_class, "/Script/LGUI");
+	e.Property(item, "displayName", "StrProperty", 0x300, 16);
+	e.Property(item, "Alpha", "FloatProperty", 0x310, 4);
+	e.Function(item, "GetAlpha", {{"", "FloatProperty", 4, FakeParam::Return}}, [](FakeCall &c) { c.Set("", FakeEngine::Get<float>(c.object, 0x310)); });
+	e.Function(item, "SetAlpha", {{"newAlpha", "FloatProperty", 4}}, [](FakeCall &c) { FakeEngine::Put(c.object, 0x310, c.Get<float>("newAlpha")); });
+	const auto make = [&](const wchar_t *name, uint8_t *parent) {
+		uint8_t *const actor = e.Object("UIActor", e.actor_class, e.level), *const root = e.Component("Item", item, actor);
+		e.Put(root, 0x300, e.String(name));
+		e.Put(root, 0x310, 1.f);
+		if (parent)
+			e.Attach(root, parent);
+		return root;
+	};
+	uint8_t *const view = make(L"MainView", nullptr), *const map = make(L"MiniMapRoot", view), *const bar = make(L"StaminaBar", view);
+	e.Object("Canvas", canvas, e.GetBridge().OuterOf(view));
+	auto ui = MakeHud();
+	e.Apply(*ui, {{"minimap", "30"}});
+	e.Run(*ui, 2000);
+	Check(Near(e.Get<float>(map, 0x310), .3) && e.Get<float>(view, 0x310) == 1 && e.Get<float>(bar, 0x310) == 1, "items_by_their_names");
+	Check(Has(e.Ask(*ui, {"widgets"}), R"({"id":"mainview|minimaproot","name":"MiniMapRoot")"), "in_the_list");
+	ui->Stop(e.Engine(), true);
+	Check(e.Get<float>(map, 0x310) == 1, "stopped");
+}
 
 
 
@@ -113,5 +262,7 @@ int main()
 {
 	Names();
 	EffectsShown();
+	Interface();
+	WorldInterface();
 	return Finish("game_things");
 }

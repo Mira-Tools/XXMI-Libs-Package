@@ -8,5 +8,6 @@ namespace Mira::Game {
 std::unique_ptr<Look> MakePicture(); // motion blur, bloom and the like
 std::unique_ptr<Look> MakeWeather(); // light, fog, rain
 std::unique_ptr<Look> MakeEffects(); // how many of them are shown
+std::unique_ptr<Look> MakeHud();     // the interface in pieces
 
 }

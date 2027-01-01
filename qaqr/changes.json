@@ -38,7 +38,8 @@
     "With objects = on in mira-game.ini, features can work with the objects of Wuthering Waves itself: names, classes and functions are recognised in memory by their shape alone, checked against Unreal 4.26 before anything is changed, and game find and game class on the control pipe list what the game has (qaqr/docs/objects.md)",
     "Motion blur, radial blur, vignette, colour fringes, lens flares, bloom, depth of field, film grain and fog of the game itself, each switched off or made weaker, by a picture setting of our own that leaves the game's alone (mira-game.ini, [picture]; off by default)",
     "Another weather or time of day to look at: clear, dusk, night, overcast and mist, blended in over the game's own, with sun, sky, fog, colours, rain, snow and wet ground to set one by one; nothing but the look changes (mira-game.ini, [weather])",
-    "Fewer or none of the effects on the player's character and in the scenery, while everything that could tell of an attack, an area or an enemy stays (mira-game.ini, [effects])"
+    "Fewer or none of the effects on the player's character and in the scenery, while everything that could tell of an attack, an area or an enemy stays (mira-game.ini, [effects])",
+    "The interface hidden or faded piece by piece: map, quests, chat, team, hints, damage numbers or any single control, with menus always shown (mira-game.ini, [hud])"
   ],
   "validation": "Built from source; no game is launched or injected",
   "compatibleRuntimeHashes": [
