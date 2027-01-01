@@ -165,7 +165,7 @@ std::string utf8(std::wstring_view text)
 
 std::wstring lower(std::wstring text)
 {
-	std::transform(text.begin(), text.end(), text.begin(), fast_towlower);
+	lower_text(&text);
 	return text;
 }
 
@@ -264,7 +264,7 @@ std::vector<std::string> chords(const wchar_t *section, const wchar_t *key)
 	IniSectionVector *lines = NULL;
 	GetIniSection(&lines, section);
 	for (const auto &line : *lines)
-		if (!fast_wcsicmp(line.first.c_str(), key))
+		if (equal_insensitive(line.first, key))
 			out.push_back(plain_chord(utf8(line.second)));
 	return out;
 }
@@ -629,7 +629,7 @@ void add_section(const AnimationSection &section)
 	GetIniSection(&vector, section.id.c_str());
 	bool audible = false;
 	for (const auto &line : *vector) {
-		auto key = lower(line.first);
+		auto key = lower(std::wstring(line.first));
 		if (!section.curve && key.starts_with(L"sound"))
 			audible = true; // for SoundTrack, which reads them itself
 		else

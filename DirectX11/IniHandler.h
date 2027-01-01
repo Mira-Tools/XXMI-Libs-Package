@@ -16,28 +16,29 @@ void InitializeActivityChannel();
 void PublishActivityChannel();
 bool SavePersistentSettings(bool force = false, bool incremental = false);
 
+// A line is not a copy but three pieces of the text of the script, which is kept
+// for as long as the sections are. Whatever follows a piece there is whitespace,
+// an equals sign or the end of the text, so a number in it may be read up to
+// what is not part of it, but it does not end with a null character.
 struct IniLine {
 	// Same syntax as std::pair, whitespace stripped around each:
-	wstring first;
-	wstring second;
+	std::wstring_view first;
+	std::wstring_view second;
 
 	// For when we don't want whitespace around the equals sign stripped,
 	// or when there is no equals sign (whitespace at the start and end of
 	// the whole line is still stripped):
-	wstring raw_line;
+	std::wstring_view raw_line;
 
 	// Namespaced sections can determine the namespace from the section as
 	// a whole, but global sections like [Present] can have lines from many
 	// different namespaces, so each line stores the namespace it came from
 	// to resolve references within the namespace:
-	wstring ini_namespace;
+	const wstring *ini_namespace;
 
-	IniLine(wstring &&key, wstring &&val, const wstring &line, const wstring &ini_namespace) :
-		first(std::move(key)),
-		second(std::move(val)),
-		raw_line(line),
-		ini_namespace(ini_namespace)
-	{}
+	// Recursively loaded config files are permitted to override values
+	// from the main d3dx.ini. Otherwise the first line with a key counts:
+	bool overrides;
 };
 
 // Whereas settings within a section are in the same order they were in the ini

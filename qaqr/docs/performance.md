@@ -32,7 +32,9 @@ A `Map` of a buffer is passed on as it is unless `cache_resource_data` or `track
 ## Loading and reloading
 
 - The lower case of characters past ASCII comes from a table filled in from the C runtime as they are met. It is only used between `enter_config_locale()` and `leave_config_locale()`.
-- The last section found is remembered, as it is asked for every key it could have. Code that removes sections from `ini_sections` has to clear `last_section_found`.
+- The lines of the sections are pieces of the text of their file (`ini_texts`), not copies, and share the name of its namespace (`ini_names`). They keep the case they were written in. A piece does not end with a null character. Whoever needs a line for longer than the load makes a copy.
+- A key is looked for among the lines of its section, after one bit per key has told whether it can be there at all.
+- The last section found is remembered, as it is asked for every key it could have, and so is that the next one is asked for after it. Code that removes sections from `ini_sections` has to reset `last_section_found`.
 - Whether a `[Resource]` file exists is answered from one listing of its folder.
 - What the HLSL of a `[CustomShader]` was compiled to is given again while the source, its name, the macros, entry, target and flags, and every file it includes are the same (`Mira/ShaderCompiles`). Includes are read again through the include handler each time. With `recursive_include = -1` the compiler opens them itself, so a source with includes is then always compiled. What three loads in a row had no use for is let go of.
 

@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <wchar.h>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <map>
 
@@ -65,6 +66,16 @@ inline int fast_wcsnicmp(const wchar_t *a, const wchar_t *b, size_t count)
 
 	return f - l;
 }
+
+// The same for whole texts, several characters at a time. Nearly all there is to
+// parse is ASCII, and the names of sections start with the path of their file:
+void lower_text(const wchar_t *from, size_t count, wchar_t *to);
+inline void lower_text(std::wstring *text)
+{
+	lower_text(text->data(), text->size(), text->data());
+}
+int compare_insensitive(const std::wstring &a, const std::wstring &b);
+bool equal_insensitive(std::wstring_view a, std::wstring_view b);
 
 
 // Sets the threshold for warning about IniParams size. The larger IniParams is

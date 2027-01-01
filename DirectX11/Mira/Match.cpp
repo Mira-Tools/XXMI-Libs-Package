@@ -186,7 +186,8 @@ private:
 	static bool value(const IniLine &line, const std::wstring &ini_namespace, uint32_t *out)
 	{
 		float number;
-		std::wstring text = lower(line.second);
+		std::wstring text(line.second);
+		lower_text(&text);
 		if (text.starts_with(L'$')) {
 			auto variable = command_list_globals.find(text.find(L'\\') != text.npos ? text : get_namespaced_var_name_lower(text, &ini_namespace));
 			if (variable == command_list_globals.end())
@@ -220,13 +221,13 @@ private:
 		bool mesh = false;
 		std::vector<uint32_t> stated;
 		for (const IniLine &line : *place.lines) {
-			const std::wstring &key = line.first;
+			const std::wstring_view key = line.first;
 			if (same(key, L"hash"))
-				hash = wcstoul(line.second.c_str(), nullptr, 16);
+				hash = wcstoul(line.second.data(), nullptr, 16);
 			else if (same(key, L"match_first_index"))
-				mesh = true, first = wcstoul(line.second.c_str(), nullptr, 10);
+				mesh = true, first = wcstoul(line.second.data(), nullptr, 10);
 			else if (same(key, L"match_index_count"))
-				mesh = true, count = wcstoul(line.second.c_str(), nullptr, 10);
+				mesh = true, count = wcstoul(line.second.data(), nullptr, 10);
 			else if (same(key, L"$\\wwmiv1\\vg_count") && value(line, *place.ini_namespace, &bones) && bones)
 				stated.push_back(bones);
 		}
@@ -247,7 +248,7 @@ private:
 		for (const IniLine &line : *place.lines) {
 			if (!starts(line.first, prefix))
 				continue;
-			const std::wstring key = lower(line.first.substr(prefix.size()));
+			const std::wstring key = lower(std::wstring(line.first.substr(prefix.size())));
 			const std::wstring_view name = key;
 			if (name == L"checksum")
 				value(line, *place.ini_namespace, &single.checksum);

@@ -36,23 +36,24 @@ void Override::ParseIniSection(LPCWSTR section)
 
 	GetIniSection(&section_vec, section);
 	for (entry = section_vec->begin(); entry < section_vec->end(); entry++) {
-		if (ParseIniParamName(entry->first.c_str(), &param_idx, &param_component)) {
-			val = GetIniFloat(section, entry->first.c_str(), FLT_MAX, NULL);
+		const wstring key(entry->first);
+		if (ParseIniParamName(key.c_str(), &param_idx, &param_component)) {
+			val = GetIniFloat(section, key.c_str(), FLT_MAX, NULL);
 			if (val != FLT_MAX) {
 				// Reserve space in IniParams for this variable:
 				G->iniParamsReserved = std::max(G->iniParamsReserved, param_idx + 1);
 
 				mOverrideParams[OverrideParam(param_idx, param_component)] = val;
 			}
-		} else if (entry->first.c_str()[0] == L'$') {
-			CommandArgumentReader args(L"preset", entry->first, section, &entry->ini_namespace, nullptr);
+		} else if (key[0] == L'$') {
+			CommandArgumentReader args(L"preset", key, section, entry->ini_namespace, nullptr);
 			if (!args.GetVariable(var, false))
 			{
 				args.Fail();
 				continue;
 			}
 
-			val = GetIniFloat(section, entry->first.c_str(), FLT_MAX, NULL);
+			val = GetIniFloat(section, key.c_str(), FLT_MAX, NULL);
 			if (val != FLT_MAX) {
 				mOverrideVars[var] = val;
 			}
@@ -257,20 +258,21 @@ void KeyOverrideCycle::ParseIniSection(LPCWSTR section)
 
 	GetIniSection(&section_vec, section);
 	for (entry = section_vec->begin(); entry < section_vec->end(); entry++) {
-		if (ParseIniParamName(entry->first.c_str(), &param_idx, &param_component)) {
+		const wstring key(entry->first);
+		if (ParseIniParamName(key.c_str(), &param_idx, &param_component)) {
 			// Reserve space in IniParams for this variable:
 			G->iniParamsReserved = std::max(G->iniParamsReserved, param_idx + 1);
 
-			GetIniString(section, entry->first.c_str(), 0, &param_bufs[OverrideParam(param_idx, param_component)].buf);
-		} else if (entry->first.c_str()[0] == L'$') {
-			CommandArgumentReader args(L"key", entry->first, section, &entry->ini_namespace, nullptr);
+			GetIniString(section, key.c_str(), 0, &param_bufs[OverrideParam(param_idx, param_component)].buf);
+		} else if (key[0] == L'$') {
+			CommandArgumentReader args(L"key", key, section, entry->ini_namespace, nullptr);
 			if (!args.GetVariable(var, false))
 			{
 				args.Fail();
 				continue;
 			}
 
-			GetIniString(section, entry->first.c_str(), 0, &var_bufs[var].buf);
+			GetIniString(section, key.c_str(), 0, &var_bufs[var].buf);
 		}
 	}
 

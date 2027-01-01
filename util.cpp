@@ -7,6 +7,7 @@
 #include <shellscalingapi.h>
 #include <atomic>
 #include <chrono>
+#include <emmintrin.h>
 
 // FIXME: Move any dependencies from these headers into common:
 #if MIGOTO_DX == 9
@@ -833,6 +834,72 @@ wchar_t lower_past_ascii(wchar_t c)
 		block = fill_lower_block(c >> 8);
 
 	return block == unchanged_block ? c : block[c & 0xff];
+}
+
+static __m128i load_text(const wchar_t *text)
+{
+	return _mm_loadu_si128(reinterpret_cast<const __m128i*>(text));
+}
+
+static bool is_ascii(__m128i text)
+{
+	return _mm_movemask_epi8(_mm_cmpeq_epi16(_mm_and_si128(text, _mm_set1_epi16((short)0xff80)), _mm_setzero_si128())) == 0xffff;
+}
+
+static __m128i lower_ascii(__m128i text)
+{
+	__m128i upper = _mm_and_si128(_mm_cmpgt_epi16(text, _mm_set1_epi16(L'A' - 1)), _mm_cmplt_epi16(text, _mm_set1_epi16(L'Z' + 1)));
+	return _mm_add_epi16(text, _mm_and_si128(upper, _mm_set1_epi16(L'a' - L'A')));
+}
+
+void lower_text(const wchar_t *from, size_t count, wchar_t *to)
+{
+	for (; count >= 8; from += 8, to += 8, count -= 8) {
+		__m128i text = load_text(from);
+		if (is_ascii(text)) {
+			_mm_storeu_si128(reinterpret_cast<__m128i*>(to), lower_ascii(text));
+		} else {
+			for (int i = 0; i < 8; i++)
+				to[i] = fast_towlower(from[i]);
+		}
+	}
+	for (; count; count--)
+		*to++ = fast_towlower(*from++);
+}
+
+// How many characters in front are the same whatever their case, as far as that shows eight at a time:
+static size_t common_start(const wchar_t *a, const wchar_t *b, size_t count)
+{
+	size_t i = 0;
+
+	for (; i + 8 <= count; i += 8) {
+		__m128i x = load_text(a + i), y = load_text(b + i);
+		if (_mm_movemask_epi8(_mm_cmpeq_epi16(x, y)) == 0xffff)
+			continue;
+		if (!is_ascii(_mm_or_si128(x, y)) || _mm_movemask_epi8(_mm_cmpeq_epi16(lower_ascii(x), lower_ascii(y))) != 0xffff)
+			break;
+	}
+	return i;
+}
+
+// What fast_wcsicmp() of the two says. That ends at a null character, which no text of an ini file has:
+int compare_insensitive(const std::wstring &a, const std::wstring &b)
+{
+	size_t same = common_start(a.data(), b.data(), std::min(a.size(), b.size()));
+
+	return fast_wcsicmp(a.c_str() + same, b.c_str() + same);
+}
+
+bool equal_insensitive(std::wstring_view a, std::wstring_view b)
+{
+	if (a.size() != b.size())
+		return false;
+
+	for (size_t i = common_start(a.data(), b.data(), a.size()); i < a.size(); i++) {
+		if (fast_towlower(a[i]) != fast_towlower(b[i]))
+			return false;
+	}
+	return true;
 }
 
 void enter_config_locale()
