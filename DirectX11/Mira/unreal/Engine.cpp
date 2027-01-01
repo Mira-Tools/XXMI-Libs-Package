@@ -7,7 +7,7 @@
 namespace Mira::Unreal {
 namespace {
 
-constexpr uint64_t LoadAgainMs = 30000, LookForLoadMs = 50, LongestLoadMs = 8000;
+constexpr uint64_t LoadAgainMs = 30000, LookForLoadMs = 50, LongestLoadMs = 8000, LongestQuietLoadMs = 60000;
 constexpr size_t MostReferences = 1024, MostArray = 65536;
 
 // "SkeletalMesh'/Game/Role/Body.Body'", "/Game/Role/Body" and "\Game\Role\Body" all name "/Game/Role/Body.Body".
@@ -34,11 +34,11 @@ int64_t WholeNumber(double value) { return value >= 9.2e18 ? INT64_MAX : value <
 
 // ---- UeCall
 
-UeCall::UeCall(Bridge &bridge, void *object, std::string_view function) : bridge_(bridge), object_(object)
+UeCall::UeCall(Bridge &bridge, void *object, std::string_view function, std::string_view declared_in) : bridge_(bridge), object_(object)
 {
 	if (!object || !bridge.IsReady() || !bridge.IsAlive(object))
 		return;
-	function_ = bridge.FindFunction(bridge.ClassOf(object), function);
+	function_ = bridge.FindFunction(declared_in.empty() ? bridge.ClassOf(object) : bridge.FindClass(declared_in), function);
 	// What goes to the server is not ours to send. One that faulted twice is as good as missing.
 	if (function_ && (function_->flags & FUNC_Net || function_->faults >= 2))
 		function_ = nullptr;
@@ -325,7 +325,7 @@ void *UeEngine::Load(std::string_view path, bool is_class)
 	return found;
 }
 
-void *UeEngine::LoadLater(const std::string &path, bool *failed)
+void *UeEngine::LoadLater(const std::string &path, bool *failed, bool blocks)
 {
 	if (failed)
 		*failed = false;
@@ -362,9 +362,9 @@ void *UeEngine::LoadLater(const std::string &path, bool *failed)
 			.Raw("LatentInfo", &latent, sizeof(latent)).Run();
 		load.asked_ms = now;
 	} else {
-		waits = !found && now - load.asked_ms < LongestLoadMs;
+		waits = !found && now - load.asked_ms < (blocks ? LongestLoadMs : LongestQuietLoadMs);
 	}
-	if (!found && !waits)
+	if (!found && !waits && blocks)
 		found = Load(full);
 	if (found)
 		load.object = Weak(found);

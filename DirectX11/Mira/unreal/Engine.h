@@ -46,7 +46,7 @@ struct UeColor { // an FLinearColor
 //   const UeVector at = call.Run() ? call.Vector() : UeVector{};
 class UeCall {
 public:
-	UeCall(Bridge &bridge, void *object, std::string_view function);
+	UeCall(Bridge &bridge, void *object, std::string_view function, std::string_view declared_in = {});
 
 	UeCall &Set(std::string_view name, bool value) { return Add(name, Kind::Number, value ? 1.0 : 0.0); }
 	UeCall &Set(std::string_view name, double value) { return Add(name, Kind::Number, value); }
@@ -125,7 +125,9 @@ public:
 
 	// An asset, loaded while the game goes on: null until it is there, so ask again. Pin what comes. `failed` says that
 	// it will not come before ForgetLoads or the next map.
-	void *LoadLater(const std::string &path, bool *failed = nullptr);
+	void *LoadLater(const std::string &path, bool *failed = nullptr) { return LoadLater(path, failed, true); }
+	// The same for what nobody needs soon: it never makes the game stand still, and fails when nothing came in a minute.
+	void *LoadQuietly(const std::string &path, bool *failed = nullptr) { return LoadLater(path, failed, false); }
 	void ForgetLoads() { loads_.clear(); }
 	// Keeps an object from the garbage collector until it is unpinned as often as it was pinned: sets the flag RootSet in
 	// the object's entry of the table, which is all that the engine's own AddToRoot does. One that had it keeps it.
@@ -157,6 +159,8 @@ public:
 	std::string Text(UeFName name) const;
 
 	UeCall Call(void *object, std::string_view function) { return UeCall(bridge_, object, function); }
+	// A function that the object has through an interface, which is a class of its own. That it has it is for the caller to know.
+	UeCall Call(void *object, std::string_view function, std::string_view interface_name) { return UeCall(bridge_, object, function, interface_name); }
 	// Function libraries take the world as WorldContextObject; it is filled in.
 	UeCall Library(std::string_view class_name, std::string_view function);
 
@@ -198,6 +202,7 @@ public:
 	Bridge &GetBridge() { return bridge_; }
 
 private:
+	void *LoadLater(const std::string &path, bool *failed, bool blocks);
 	bool Read(void *to, const void *from, size_t size) const;
 	bool Write(void *to, const void *from, size_t size) const;
 	// A soft reference to what the path names, empty when the engine has no way to make one, and the object if it is there.
