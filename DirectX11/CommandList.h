@@ -35,6 +35,7 @@ class MappedFile;
 struct FileIdentity;
 class ResourceFilterTarget;
 struct ResolvedResource;
+struct SavedOutputs;
 namespace Mira { class ScriptMedia; }
 class SlotCache;
 
@@ -102,6 +103,9 @@ public:
 	ResolvedResource *resolved_resources;
 	unsigned resolved_count;
 	unsigned resolved_capacity;
+
+	// What the innermost custom shader running has to put back, see SavedOutputs:
+	SavedOutputs *saved_outputs = nullptr;
 
 	int recursion;
 	// Inside this many custom shaders with a pixel shader of their own:

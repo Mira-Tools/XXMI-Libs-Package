@@ -234,6 +234,41 @@ static void flush_slot_cache(CommandListState *state)
 	state->slot_cache->Flush(state->mOrigContext1, invalidator);
 }
 
+// The render targets, depth target, pixel shader UAVs and viewports a custom shader puts back when it is done.
+// They are read just before the first command that can change them rather than up front:
+// the custom shaders run most often are compute shaders that prepare a mesh, which never do.
+struct SavedOutputs {
+	bool have_outputs = false;
+	bool have_viewports = false;
+	OMState om_state;
+	UINT num_viewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+};
+
+// For anything that binds an output. Binding a compute shader UAV counts as well,
+// as it unbinds the same resource from the output merger. Unbinding one does not.
+static void before_outputs_change(CommandListState *state)
+{
+	SavedOutputs *saved = state->saved_outputs;
+
+	if (!saved || saved->have_outputs)
+		return;
+
+	save_om_state(state->mOrigContext1, &saved->om_state);
+	saved->have_outputs = true;
+}
+
+static void before_viewports_change(CommandListState *state)
+{
+	SavedOutputs *saved = state->saved_outputs;
+
+	if (!saved || saved->have_viewports)
+		return;
+
+	state->mOrigContext1->RSGetViewports(&saved->num_viewports, saved->viewports);
+	saved->have_viewports = true;
+}
+
 static void _RunCommandList(CommandList *command_list, CommandListState *state, bool recursive=true)
 {
 	CommandList::Commands::iterator i;
@@ -3031,13 +3066,12 @@ void RunCustomShaderCommand::run(CommandListState *state)
 	ID3D11BlendState *saved_blend = NULL;
 	ID3D11DepthStencilState *saved_depth_stencil = NULL;
 	ID3D11RasterizerState *saved_rs = NULL;
-	UINT num_viewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-	D3D11_VIEWPORT saved_viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+	SavedOutputs saved_outputs;
+	SavedOutputs *outer_saved_outputs;
 	FLOAT saved_blend_factor[4];
 	UINT saved_sample_mask;
 	UINT saved_stencil_ref;
 	bool saved_post;
-	struct OMState om_state;
 	UINT i;
 	D3D11_PRIMITIVE_TOPOLOGY saved_topology;
 	UINT num_sampler = D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
@@ -3119,12 +3153,10 @@ void RunCustomShaderCommand::run(CommandListState *state)
 		mOrigContext1->PSGetSamplers(0, num_sampler, saved_sampler_states);
 		mOrigContext1->PSSetSamplers(0, 1, &custom_shader->sampler_state); //just one slot for the moment TODO: allow more via *.ini file
 	}
-	// We save off the viewports unconditionally for now. We could
-	// potentially skip this by flagging if a command list may alter them,
-	// but that probably wouldn't buy us anything:
-	mOrigContext1->RSGetViewports(&num_viewports, saved_viewports);
-	// Likewise, save off all RTVs, UAVs and DSVs unconditionally:
-	save_om_state(state->mOrigContext1, &om_state);
+	// The viewports, RTVs, UAVs and DSVs are saved off by the first command
+	// that is about to change them, if there is one:
+	outer_saved_outputs = state->saved_outputs;
+	state->saved_outputs = &saved_outputs;
 
 	// Run the command lists. This should generally include a draw or
 	// dispatch call, or call out to another command list which does.
@@ -3138,6 +3170,7 @@ void RunCustomShaderCommand::run(CommandListState *state)
 	_RunCommandList(&custom_shader->post_command_list, state);
 	state->post = saved_post;
 	state->custom_pixel_shaders -= custom_shader->ps_override;
+	state->saved_outputs = outer_saved_outputs;
 
 	// Finally restore the original shaders
 	if (custom_shader->vs_override)
@@ -3163,17 +3196,20 @@ void RunCustomShaderCommand::run(CommandListState *state)
 	if (custom_shader->sampler_override)
 		mOrigContext1->PSSetSamplers(0, num_sampler, saved_sampler_states);
 
-	mOrigContext1->RSSetViewports(num_viewports, saved_viewports);
+	if (saved_outputs.have_viewports)
+		mOrigContext1->RSSetViewports(saved_outputs.num_viewports, saved_outputs.viewports);
 
-	// Rebinding the outputs unbinds any t slot that views them, so a pending write has to land first:
-	flush_slot_cache(state);
-	restore_om_state(mOrigContext1, &om_state);
-	state->slot_cache->OnOutputsChanged();
+	if (saved_outputs.have_outputs) {
+		// Rebinding the outputs unbinds any t slot that views them, so a pending write has to land first:
+		flush_slot_cache(state);
+		restore_om_state(mOrigContext1, &saved_outputs.om_state);
+		state->slot_cache->OnOutputsChanged();
 
-	// restore_om_state() rebinds the render targets, the depth target and the UAVs with one OMSetRenderTargetsAndUnorderedAccessViews() of its own,
-	// so it is the one bind in a command list run that does not pass through SetResource().
-	// A resolve of o#, oD or u# made while this custom shader ran describes what it bound, not what is bound now:
-	invalidate_resolved_resources(state);
+		// restore_om_state() rebinds the render targets, the depth target and the UAVs with one OMSetRenderTargetsAndUnorderedAccessViews() of its own,
+		// so it is the one bind in a command list run that does not pass through SetResource().
+		// A resolve of o#, oD or u# made while this custom shader ran describes what it bound, not what is bound now:
+		invalidate_resolved_resources(state);
+	}
 
 	if (saved_vs)
 		saved_vs->Release();
@@ -11731,8 +11767,11 @@ void ResourceCopyTarget::SetResource(CommandListState *state, const ResourceCopy
 		|| type == ResourceCopyTargetType::RENDER_TARGET
 		|| type == ResourceCopyTargetType::DEPTH_STENCIL_TARGET
 		|| type == ResourceCopyTargetType::UNORDERED_ACCESS_VIEW;
-	if (output_bind)
+	if (output_bind) {
 		flush_slot_cache(state);
+		if (type != ResourceCopyTargetType::UNORDERED_ACCESS_VIEW || shader_type != L'c' || binding.view)
+			before_outputs_change(state);
+	}
 
 	switch(type) {
 	case ResourceCopyTargetType::CONSTANT_BUFFER:
@@ -13680,6 +13719,7 @@ static void SetViewportFromResource(CommandListState *state, ID3D11Resource *res
 			viewport.Height = (float)tex3d_desc.Height;
 	}
 
+	before_viewports_change(state);
 	state->mOrigContext1->RSSetViewports(1, &viewport);
 }
 
@@ -15111,6 +15151,7 @@ static void SetSlotRange(CommandListState *state, ResourceCopyTarget &target, un
 	case ResourceCopyTargetType::UNORDERED_ACCESS_VIEW:
 		// As in SetResource(): the t writes pending until now must land before the outputs change.
 		flush_slot_cache(state);
+		before_outputs_change(state);
 		SetUnorderedAccessViewsBatch(context, target.shader_type, first, count,
 				(ID3D11UnorderedAccessView *const *)bindings.views, uav_counters);
 		state->slot_cache->OnOutputsChanged();
