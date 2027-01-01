@@ -33,6 +33,7 @@ struct Settings {
     bool legs=true;                        // legs lift the skirt
     rig::Cloth cloth=rig::Cloth::Live;
     float volume=.6f,fade=.4f;
+    float gameVolume=.25f;                 // what is left of the game's sound while the music plays
     float cameraDistance=1,cameraHeight=0,cameraFov=0; // factor, metres, degrees
     Places places{};
     bool operator==(const Settings &) const=default;

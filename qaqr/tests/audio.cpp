@@ -6,6 +6,7 @@
 #include "../../DirectX11/Mira/AudioDecode.cpp"
 #include "../../DirectX11/Mira/AudioOutput.cpp"
 #include "../../DirectX11/Mira/Audio.cpp"
+#include "../../DirectX11/Mira/GameVolume.cpp"
 #include "../../DirectX11/Mira/AudioMusic.h"
 #include <thread>
 
@@ -519,12 +520,177 @@ static void Reloads(const Folder &folder)
 	CHECK(CountAudio().files == 1, "kept over a reload");
 }
 
+// Silence, played as a game plays its sound: to the default session of its process.
+struct Quiet {
+	ComPtr<IAudioClient> client;
+	ComPtr<ISimpleAudioVolume> volume, ours;
+	explicit Quiet()
+	{
+		ComPtr<IMMDeviceEnumerator> devices;
+		ComPtr<IMMDevice> device;
+		ComPtr<IAudioSessionManager> sessions;
+		ComPtr<IAudioRenderClient> output;
+		const WAVEFORMATEX format{WAVE_FORMAT_IEEE_FLOAT, 2, 48000, 48000 * 8, 8, 32, 0};
+		UINT32 frames = 0;
+		BYTE *data = nullptr;
+		if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices))) ||
+			FAILED(devices->GetDefaultAudioEndpoint(eRender, eConsole, &device)) ||
+			FAILED(device->Activate(__uuidof(IAudioSessionManager), CLSCTX_ALL, nullptr, &sessions)) ||
+			FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client)) ||
+			FAILED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 10000000, 0, &format, nullptr)) ||
+			FAILED(client->GetBufferSize(&frames)) || FAILED(client->GetService(IID_PPV_ARGS(&output))) ||
+			FAILED(output->GetBuffer(frames, &data)) || FAILED(output->ReleaseBuffer(frames, AUDCLNT_BUFFERFLAGS_SILENT)) || FAILED(client->Start()))
+			return;
+		sessions->GetSimpleAudioVolume(nullptr, FALSE, &volume);
+		sessions->GetSimpleAudioVolume(&AudioOutput::session, FALSE, &ours);
+	}
+	~Quiet() { if (client) client->Stop(); }
+	static float Of(const ComPtr<ISimpleAudioVolume> &v)
+	{
+		float level = -1;
+		v->GetMasterVolume(&level);
+		return level;
+	}
+	float Level() const { return Of(volume); }
+};
+static bool Near(float a, float b) { return std::abs(a - b) < .004f; }
+
+// The game's volume goes down while the music plays, and always comes back. All of it is silence.
+static void Ducking(const Folder &folder)
+{
+	Quiet game;
+	if (!game.volume || !game.ours) {
+		printf("  no output device here\n");
+		return;
+	}
+	const auto note = std::filesystem::path(folder / L"mira-game-volume.txt");
+	const auto noted = [&] { return std::filesystem::exists(note); };
+	game.volume->SetMasterVolume(.8f, nullptr);
+	UseAudioDevice(true);
+	WriteWav(folder / L"silence.wav", 1, 16, 2, 44100, 10, [](double, int) { return 0.; });
+	{
+		Sound music(SoundOptions{folder / L"silence.wav"});
+		music.Play(1, true, 0, 1);
+		CHECK(Until(15000, [&] { return music.Position() > .1; }));
+		const float ours = Quiet::Of(game.ours);
+		GameVolume duck(note);
+		CHECK(!duck.Busy() && !noted(), "a thread before anything is asked");
+		duck.Hold(1);
+		CHECK(!duck.Busy());
+		// A fade of 0.3 s, without steps.
+		const auto hold = [&](float share, int ms, const std::function<void(double)> &look = {}) {
+			for (const auto begin = GetTickCount64(); GetTickCount64() - begin < ULONGLONG(ms); Sleep(5)) {
+				duck.Hold(share);
+				if (look)
+					look(double(GetTickCount64() - begin) / 1000);
+			}
+		};
+		// A machine that is busy with something else takes its time.
+		const auto reaches = [&](float share, float level) { return Until(15000, [&] { duck.Hold(share); return Near(game.Level(), level); }); };
+		float last = game.Level(), step = 0;
+		double done = 0;
+		hold(.25f, 1000, [&](double t) {
+			const float now = game.Level();
+			step = std::max(step, std::abs(last - now));
+			last = now;
+			if (now < .8f - .004f && !noted())
+				CHECK(!"turned down before it was written down");
+			if (!done && Near(now, .2f))
+				done = t;
+		});
+		printf("  down to %.3f of 0.8 after %.2f s, steps up to %.3f; ours at %.2f\n", game.Level(), done, step, Quiet::Of(game.ours));
+		CHECK(reaches(.25f, .2f) && (!done || done > .2) && Near(Quiet::Of(game.ours), ours));
+		CHECK(reaches(1, .8f) && Until(5000, [&] { duck.Hold(1); return !noted(); }), "%g in a pause", game.Level());
+		game.volume->SetMasterVolume(.6f, nullptr); // between two parts it is the user's own business
+		hold(1, 1000);
+		CHECK(reaches(.5f, .3f), "%g", game.Level());
+		// No frames any more: the game hangs, loads, or is about to end.
+		CHECK(Until(15000, [&] { return Near(game.Level(), .6f); }), "%g", game.Level());
+		CHECK(reaches(.5f, .3f));
+		// The user has the last word, until the performance is over.
+		game.volume->SetMasterVolume(.45f, nullptr);
+		CHECK(Until(5000, [&] { duck.Hold(.5f); return !noted(); }) && Near(game.Level(), .45f), "%g", game.Level());
+		hold(1, 400);
+		hold(.1f, 400);
+		CHECK(Near(game.Level(), .45f), "%g", game.Level());
+		duck.Release();
+		CHECK(Until(10000, [&] { return !duck.Busy(); }) && Near(game.Level(), .45f));
+		game.volume->SetMasterVolume(.8f, nullptr);
+		CHECK(reaches(.25f, .2f));
+		duck.Release();
+		CHECK(Until(10000, [&] { return !duck.Busy(); }) && Near(game.Level(), .8f) && !noted(), "%g", game.Level());
+		{
+			GameVolume gone(note);
+			CHECK(Until(15000, [&] { gone.Hold(0); Sleep(5); return Near(game.Level(), 0); }));
+		}
+		CHECK(Until(10000, [&] { return Near(game.Level(), .8f) && !noted(); }), "given back when its owner goes");
+		// Where nothing can be written down nothing is changed.
+		GameVolume barred(std::filesystem::path(folder / L"no such folder") / L"note.txt");
+		CHECK(Until(10000, [&] { barred.Hold(.25f); return !barred.Problem().empty(); }) && Near(game.Level(), .8f) && barred.Problem().empty());
+	}
+	// A game that dies in between, and its next start. Each is this program again, so Windows takes them for the same.
+	const auto child = [&](const wchar_t *what) {
+		wchar_t self[MAX_PATH];
+		GetModuleFileNameW(nullptr, self, MAX_PATH);
+		std::wstring line = L"\"" + std::wstring(self) + L"\" " + what + L" \"" + note.wstring() + L"\"";
+		STARTUPINFOW start{sizeof start};
+		PROCESS_INFORMATION process{};
+		DWORD code = ~0u;
+		if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &start, &process))
+			return code;
+		WaitForSingleObject(process.hProcess, 60000);
+		GetExitCodeProcess(process.hProcess, &code);
+		CloseHandle(process.hThread);
+		CloseHandle(process.hProcess);
+		return code;
+	};
+	CHECK(child(L"dies") == 7 && noted());
+	CHECK(child(L"returns") == 0 && !noted());
+	game.volume->SetMasterVolume(1, nullptr);
+	CHECK(child(L"resets") == 0); // nothing of this test stays in the mixer
+	UseAudioDevice(false);
+}
+static int Dies(const wchar_t *note)
+{
+	const MediaApartment apartment;
+	Quiet game;
+	if (!game.volume)
+		return 1;
+	game.volume->SetMasterVolume(.8f, nullptr);
+	GameVolume duck(note);
+	if (!Until(40000, [&] { duck.Hold(.25f); return Near(game.Level(), .2f); }))
+		return 1;
+	Sleep(1000); // Windows takes a moment to remember it
+	TerminateProcess(GetCurrentProcess(), 7);
+	return 1;
+}
+static int Returns(const wchar_t *note)
+{
+	const MediaApartment apartment;
+	Quiet game;
+	if (!game.volume)
+		return 1;
+	const float found = game.Level();
+	GameVolume duck(note);
+	const bool back = Until(40000, [&] { return Near(game.Level(), .8f) && !duck.Busy(); });
+	printf("  the next start finds the game at %.2f and puts it back to %.2f\n", found, game.Level());
+	return back ? 0 : 2;
+}
+
 // Arguments pick parts by name; without any that does, all of them run.
 int main(int count, char **names)
 {
-	const MediaApartment apartment;
-	const auto begin = GetTickCount64();
 	setvbuf(stdout, nullptr, _IONBF, 0);
+	if (count == 3 && !strcmp(names[1], "dies"))
+		return Dies(std::filesystem::path(names[2]).c_str());
+	if (count == 3 && !strcmp(names[1], "returns"))
+		return Returns(std::filesystem::path(names[2]).c_str());
+	const MediaApartment apartment;
+	if (count == 3 && !strcmp(names[1], "resets")) {
+		const Quiet game;
+		return !game.volume || FAILED(game.volume->SetMasterVolume(1, nullptr));
+	}
+	const auto begin = GetTickCount64();
 	MFStartup(MF_VERSION);
 	SetAudio({});
 	{
@@ -532,7 +698,7 @@ int main(int count, char **names)
 		const std::pair<const char *, std::function<void()>> parts[] = {
 			{"formats", [&] { Formats(folder); }}, {"mixing", [] { Mixing(); }}, {"racing", [] { Racing(); }},
 			{"streaming", [&] { Streaming(folder); }}, {"voices", [&] { Voices(folder); }}, {"soundtrack", [&] { Soundtrack(folder); }},
-			{"quietly", [&] { Quietly(folder); }}, {"reloads", [&] { Reloads(folder); }}};
+			{"quietly", [&] { Quietly(folder); }}, {"ducking", [&] { Ducking(folder); }}, {"reloads", [&] { Reloads(folder); }}};
 		const auto named = [&](std::string_view name) { return std::find(names + 1, names + count, name) != names + count; };
 		const bool all = std::none_of(std::begin(parts), std::end(parts), [&](const auto &part) { return named(part.first); });
 		for (const auto &[name, part] : parts) {

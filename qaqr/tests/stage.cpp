@@ -1,5 +1,5 @@
 // A made-up game draws characters the way Unreal does, and the stage makes some of them dance. No graphics API.
-// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
+// with: Mira/rig/observe.cpp Mira/rig/solve.cpp Mira/rig/store.cpp Mira/rig/dancer.cpp Mira/motion/skeleton.cpp Mira/motion/retarget.cpp Mira/motion/vmd.cpp Mira/motion/library.cpp Mira/motion/performance.cpp Mira/motion/pmx.cpp Mira/motion/contact.cpp Mira/motion/puppet.cpp Mira/MediaFoundation.cpp Mira/AudioMixer.cpp Mira/AudioDecode.cpp Mira/AudioOutput.cpp Mira/GameVolume.cpp Mira/Audio.cpp Mira/stage/settings.cpp Mira/stage/cast.cpp Mira/stage/director.cpp Mira/stage/soundtrack.cpp Mira/stage/faces.cpp
 #include "synthetic_character.h"
 #include "synthetic_motion.h"
 #include "../../DirectX11/Mira/stage/faces.h"
@@ -45,13 +45,17 @@ struct Tape final:stage::Soundtrack {
     std::filesystem::path file;
     double at{};
     int opening{},plays{},seeks{};
-    bool running{},held{};
+    bool running{},held{},over{};
+    float game=1;              // what is left of the game's sound
+    std::string fault;
+    void duck(float level) override {game=level;}
+    void release() override {game=1;}
     void play(const std::filesystem::path &f,double from,float) override {file=f;at=from;opening=12;running=true;held=false;++plays;}
     void pause(bool p) override {held=p;}
     void seek(double to) override {at=to;opening=3;++seeks;}
     void stop() override {running=false;}
     void volume(float) override {}
-    Now now() override {return {running && !opening,false,at,{}};}
+    Now now() override {return {running && !opening && !over && fault.empty(),over,at,fault};}
     void pass(double seconds) {
         if (opening) --opening;
         else if (running && !held) at+=seconds*1.01;
@@ -314,22 +318,44 @@ int main() {
     // The clock leans on what is heard, the music starts at its offset, and both stop, jump and go on together.
     const auto apart=[&] {return std::abs(director.status().time-.5-tape->at);};
     CHECK(tape->plays==1 && tape->file.filename()=="song.mp3" && tape->running && apart()<.05);
+    // The game's own sound steps back while the music is heard, and comes back in a pause.
+    CHECK(tape->game==.25f);
+    CHECK(ask("option game_volume 0.5").empty() && ask("option game_volume 2")=="error range");
+    game.run(2);
+    CHECK(tape->game==.5f);
     director.pause(true);
     game.run(20);
-    CHECK(tape->held && apart()<.05);
+    CHECK(tape->held && apart()<.05 && tape->game==1);
     director.pause(false);
     director.seek(4);
     game.run(30);
-    CHECK(!tape->held && tape->seeks==1 && tape->at>3.5 && tape->at<4.1 && apart()<.05);
+    CHECK(!tape->held && tape->seeks==1 && tape->at>3.5 && tape->at<4.1 && apart()<.05 && tape->game==.5f);
+    director.seek(5);
+    for (int i=0;i<30;++i) {game.run(1);CHECK(i<2 || tape->game==.5f);} // also while the file is opened again
     director.seek(0);
     game.run(10);
-    CHECK(!tape->running); // half a second of the motion comes before the music
+    CHECK(!tape->running && tape->game==1); // half a second of the motion comes before the music
     game.run(60);
-    CHECK(tape->plays==2 && tape->running && apart()<.05);
+    CHECK(tape->plays==2 && tape->running && apart()<.05 && tape->game==.5f);
+    tape->over=true; // shorter than the dance
+    game.run(2);
+    CHECK(tape->game==1 && director.status().phase==stage::Status::Playing);
+    tape->over=false;
+    tape->fault="cannot be decoded";
+    game.run(2);
+    CHECK(tape->game==1);
+    tape->fault.clear();
+    game.run(2);
+    CHECK(tape->game==.5f);
+    director.option("volume","0");
+    game.run(2);
+    CHECK(tape->game==1);
+    director.option("volume","0.6");
+    director.option("game_volume","0.25");
     // Walking away ends it.
     a.at.x+=80;copy.at.x+=80;other.at.x+=80;
     game.run(90);
-    CHECK(game.swaps==0 && lines.back().find("moved")!=std::string::npos && !tape->running);
+    CHECK(game.swaps==0 && lines.back().find("moved")!=std::string::npos && !tape->running && tape->game==1);
 
     director.library(generation);
     CHECK(director.command({}).fields.find("\"sets\":[{\"index\":0,\"id\":\"1 Solo\"")!=std::string::npos);

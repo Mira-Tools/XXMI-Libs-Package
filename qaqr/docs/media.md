@@ -63,7 +63,7 @@ sound_position = $where, ResourceVoice
 
 Everything stops when the config is reloaded; sounds started from `[Constants]` start again. While the mods are hidden (`show_original`) the voices go on unheard. Unchanged files are not decoded again after a reload.
 
-The sounds go to the default output device next to the game's own, not through its sound engine: the game's volume sliders do not reach them, the volume mixer of Windows does. They move along when Windows switches to another device.
+The sounds go to the default output device next to the game's own, not through its sound engine: the game's volume sliders do not reach them. In the volume mixer of Windows they have an entry of their own, Mira. They move along when Windows switches to another device.
 
 ## Videos
 

@@ -63,6 +63,7 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `loop` | `off` | Start over at the end. |
 | `camera` | `on` | The camera of a performance leads, where a camera module takes it. |
 | `music`, `volume` | `on`, `0.6` | The soundtrack plays through Windows, apart from the game's volume. |
+| `game_volume` | `0.25` | What is left of the game's own sound while the soundtrack is heard, from 0 to 1. `1` leaves it alone. See below. |
 | `squad` | `off` | A motion for one is danced by up to four characters on screen, each in its own place. |
 | `stop_on_move` | `on` | The dance ends when the character is moved by more than 30 cm. |
 | `cloth` | `live` | `live` keeps the game's simulation, `stable` calms it to a quarter around its slow average, `frozen` stiffens it. |
@@ -73,6 +74,23 @@ That takes a few seconds in which the character should be on screen, idle or mov
 | `place_...`, `place`, `place1` to `place8`, `drag` | none | See the next two sections. |
 
 Two parts of one work are placed around the first dancer. With `squad` everyone keeps their place.
+
+### The game's own sound
+
+While the soundtrack of a performance is heard, the game is turned down to `game_volume` of what it was, within 0.3
+seconds, and back again when the performance is paused or ends, or when its music does. A performance without music
+changes nothing.
+
+It is the volume of the game in Windows' mixer that changes, not a setting of the game. What this runtime plays has an
+entry of its own there, named Mira.
+
+- Move the game's slider in the mixer during a performance, and it stays where you put it: nothing touches it again
+  before the next performance.
+- Windows remembers that volume. So what it was is written to `mira-game-volume.txt` beside the runtime first, and the
+  file goes away with the performance. When the game crashes, its next start reads the file and puts the volume back.
+  If it cannot be written, the game's volume is left alone and the log says so.
+- The volume also comes back when no frame was shown for one and a half seconds, and as soon as the game's window is
+  gone.
 
 ### Placing the dancers
 
@@ -269,7 +287,7 @@ performance of a camera alone is placed around the character who would dance fir
 ## The music
 
 `stage/soundtrack.h` is everything the stage knows of a player: play a file from a time, pause, seek, stop, volume, and
-what is heard now. `make_soundtrack` in `soundtrack.cpp` names the one in use. The clock of a performance follows what
+what is heard now, and how much of the game's own sound is left meanwhile. `make_soundtrack` in `soundtrack.cpp` names the one in use. The clock of a performance follows what
 is heard, so a player only has to report it with the delay of the device.
 
 ## For another graphics API

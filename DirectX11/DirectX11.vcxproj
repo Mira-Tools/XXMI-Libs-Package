@@ -220,6 +220,7 @@
     <ClCompile Include="Mira\AudioDecode.cpp" />
     <ClCompile Include="Mira\AudioMixer.cpp" />
     <ClCompile Include="Mira\AudioOutput.cpp" />
+    <ClCompile Include="Mira\GameVolume.cpp" />
     <ClCompile Include="Mira\MediaFoundation.cpp" />
     <ClCompile Include="Mira\MediaScript.cpp" />
     <ClCompile Include="Mira\MediaDevice.cpp" />
@@ -365,6 +366,7 @@
     <ClInclude Include="Mira\AudioDecode.h" />
     <ClInclude Include="Mira\AudioMixer.h" />
     <ClInclude Include="Mira\AudioOutput.h" />
+    <ClInclude Include="Mira\GameVolume.h" />
     <ClInclude Include="Mira\MediaFoundation.h" />
     <ClInclude Include="Mira\MediaScript.h" />
     <ClInclude Include="Mira\AudioMusic.h" />

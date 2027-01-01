@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace mira::stage {
 namespace {
@@ -73,7 +74,9 @@ math::Pose to_metres(const Eye &e) {
 }
 
 Director::Director(std::filesystem::path base,std::unique_ptr<Soundtrack> player,int (*key)(std::string_view),std::function<void(const std::string &)> l):
-    folder(std::move(base)),keyOf(key),log(l),people(worker,folder/"mira-rigs",std::move(l)),music(std::move(player)) {}
+    folder(std::move(base)),keyOf(key),log(l),people(worker,folder/"mira-rigs",std::move(l)),music(std::move(player)) {
+    music->home(folder);
+}
 Director::~Director() {worker.close();} // its jobs write to members
 std::filesystem::path Director::performances() const {
     return folder/std::filesystem::path(std::u8string(active.folder.begin(),active.folder.end()));
@@ -135,6 +138,7 @@ void Director::finish(const char *why) {
     if (!show) return;
     show.reset();
     music->stop();
+    music->release();
     clock={};
     for (const auto &d:dancers) people.release(d.actor);
     dancers.clear();
@@ -262,7 +266,7 @@ bool Director::begin() {
     waiting.reset();
     poses.resize(show->dancers.size());
     clock.start(show->length,active.loop || show->set.loop);
-    musicAsked=held=paused=ending=deaf=false;
+    musicAsked=held=paused=ending=deaf=sounding=false;
     musicWait=running=searching=0;
     weight=0;
     fade=active.fade;
@@ -287,6 +291,7 @@ void Director::cue() {
 double Director::listen(double &seconds) {
     constexpr double silent=std::numeric_limits<double>::quiet_NaN();
     const auto &set=show->set;
+    const bool was=std::exchange(sounding,false);
     if (!active.music || set.music.empty() || ending) return silent;
     if (!musicAsked) {
         const double at=clock.time+set.audioOffset;
@@ -296,6 +301,8 @@ double Director::listen(double &seconds) {
         musicWait=0;
     }
     const auto r=music->now();
+    // A jump or a start over opens the file again, which must not let the game back in for a moment.
+    sounding=r.heard || (was && r.error.empty() && !r.over);
     if (r.heard) return r.time-set.audioOffset;
     if (!r.error.empty() && !deaf) {
         deaf=true;
@@ -304,6 +311,13 @@ double Director::listen(double &seconds) {
     // Dancing ahead of a soundtrack that is still opening would only make the clock stand still later.
     if (r.error.empty() && !r.over && (musicWait+=seconds)<musicPatience) seconds=0;
     return silent;
+}
+
+// The game's own sound steps back for as long as ours is heard.
+void Director::hush() {
+    const bool ours=sounding && !paused && !ending && active.volume*show->set.volume>0;
+    music->duck(ours?active.gameVolume:1);
+    if (const auto text=music->complaint();!text.empty()) log("Stage: "+text);
 }
 
 void Director::advance(double seconds) {
@@ -341,6 +355,7 @@ void Director::advance(double seconds) {
         }
         if (clock.finished) end("finished",active.fade);
     }
+    hush();
     const double at=clock.time*motion::frameRate;
     shown.playing=show->camera && active.camera && !ending;
     shown.time=clock.time;

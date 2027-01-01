@@ -141,6 +141,7 @@ private:
     motion::Clock clock;
     std::unique_ptr<Soundtrack> music;
     bool musicAsked{},held{},paused{},ending{},jumped{},deaf{};
+    bool sounding{};                            // the soundtrack is there to be heard
     double musicWait{},running{},searching{},watched{};
     float weight{},fade{};
     std::string ended,trouble;
@@ -193,6 +194,7 @@ private:
     Dancer *by_number(int number);
     int free_number() const;
     double listen(double &seconds);
+    void hush();
     void cue();
     void publish();
     void problem(std::string text);

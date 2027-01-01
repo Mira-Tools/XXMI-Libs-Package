@@ -56,6 +56,7 @@ bool set_option(Settings &s,std::string_view name,std::string_view value) {
     if (name=="legs") return flag(value,s.legs);
     if (name=="stop_on_move") return flag(value,s.stopOnMove);
     if (name=="volume") return number(value,0,1,s.volume);
+    if (name=="game_volume") return number(value,0,1,s.gameVolume);
     if (name=="fade") return number(value,0,5,s.fade);
     if (name=="camera_distance") return number(value,.25f,4,s.cameraDistance);
     if (name=="camera_height") return number(value,-2,2,s.cameraHeight);

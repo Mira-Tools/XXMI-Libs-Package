@@ -1,6 +1,7 @@
 #include "AudioOutput.h"
 #include "MediaFoundation.h"
 #include <audioclient.h>
+#include <audiopolicy.h>
 #include <mmdeviceapi.h>
 #include <utility>
 
@@ -23,12 +24,15 @@ struct AudioOutput::Endpoint {
 		// Windows converts to whatever rate and speakers the device has.
 		const WAVEFORMATEX format{WAVE_FORMAT_IEEE_FLOAT, 2, AudioMixer::rate, AudioMixer::rate * 8, 8, 32, 0};
 		CheckMedia(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-			AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 300000, 0, &format, nullptr),
+			AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 300000, 0, &format, &AudioOutput::session),
 			"setting the audio format");
 		CheckMedia(client->SetEventHandle(due.handle), "setting up the audio buffer");
 		CheckMedia(client->GetBufferSize(&capacity), "setting up the audio buffer");
 		CheckMedia(client->GetService(IID_PPV_ARGS(&output)), "setting up the audio buffer");
 		client->GetStreamLatency(&delay);
+		ComPtr<IAudioSessionControl> control;
+		if (SUCCEEDED(client->GetService(IID_PPV_ARGS(&control))))
+			control->SetDisplayName(L"Mira", nullptr);
 	}
 	~Endpoint() { client->Stop(); }
 };

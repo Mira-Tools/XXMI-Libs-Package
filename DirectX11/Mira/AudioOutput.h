@@ -23,6 +23,8 @@ public:
 	std::atomic<DWORD> thread{};   // 0 while there is none
 	std::atomic<uint32_t> opened{}, blocks{}; // devices opened, buffers filled
 	static constexpr DWORD linger = 2000; // milliseconds of silence before the device and the thread go
+	// Ours in Windows' mixer. Without one of its own it would share the game's volume, and GameVolume.h turns that down.
+	static constexpr GUID session{0x3a6f10c2, 0x7d4b, 0x4e0a, {0xa8, 0x15, 0x2f, 0x91, 0xc4, 0x6b, 0x0d, 0x37}};
 
 private:
 	AudioMixer &mixer;
