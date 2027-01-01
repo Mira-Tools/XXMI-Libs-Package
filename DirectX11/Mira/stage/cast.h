@@ -23,16 +23,21 @@ struct Draw {
     // table of the last frame, or the current one when [1] is something else.
     const void *slots[2]{};
     const void *object{};                    // the constants that place the object in the world
+    // The first four rows of those, where the processor can read them at the draw. They tell characters apart better
+    // than anything else, and no placement is asked for afterwards.
+    const float *world{};
 };
 struct Swap {
     const float *rows{};                     // tableFloats of them, valid until the next frame
     uint64_t id{};                           // changes with the contents, 0 to leave the slot alone
+    uint32_t bones{};                        // how many of the rows' bones the section can use
 };
 struct Answer {
     Swap slots[2];
     uint32_t fetch{};                        // the vertices of this mesh are wanted, see geometry
     uint32_t locate{};                       // the placement of this actor is wanted, see place
     uint32_t actor{};                        // who is drawn, when it dances
+    uint32_t looked{};                       // bones of the table whose contents were needed, as in the next frame
 };
 // The buffers of a mesh as the graphics API reads them.
 struct Source {
@@ -59,6 +64,10 @@ public:
     // The game put something else there.
     void drop(const void *id) {if (auto *t=find(id)) t->revision=t->resolved=0;}
     bool holds(const void *id) const {return id && find(id)!=nullptr;}
+    // Set where nobody sees the game write its tables and reading them is slow. In place of write and written it is
+    // then asked for as many bones of a table as are needed, as a rule once a frame, and says whether there are any.
+    // Draws come with their `world`, in any order, and a table is another one in every frame.
+    std::function<bool(const void *id,float *rows,uint32_t bones)> load;
     // Fills in the buffers when this table drew the same range before in this frame. Asking the graphics API for them
     // costs more than everything else here, and every pass draws the same tables again.
     bool recall(Draw &draw) const;
@@ -66,6 +75,7 @@ public:
     bool draw(const Draw &draw,Answer &answer);
     // Answers to what a draw asked for. `read` runs on the worker and may throw.
     void geometry(uint32_t mesh,std::function<rig::Mesh()> read);
+    std::vector<rig::Range> wanted(uint32_t mesh) const; // the draws of it that count
     void place(uint32_t actor,const float (&world)[16]);
     // The end of a frame.
     void frame();
@@ -102,6 +112,8 @@ private:
         const void *id{};
         uint64_t revision{};
         uint32_t frame{},order{};           // of the last write
+        uint64_t read{};                    // the revision of the rows where they are loaded, and how many
+        uint32_t bones{};
         uint64_t resolved{};                // the revision the next three belong to
         uint32_t actor{},mesh{};
         rig::Range range;
@@ -141,7 +153,7 @@ private:
     };
     struct Member {
         uint32_t id{},mesh{},last{};
-        struct Part {rig::Range range;Table *table{};uint64_t revision{};uint32_t frame{},order{},lastFrame{},lastOrder{};};
+        struct Part {rig::Range range;Table *table{},*lastTable{};uint64_t revision{};uint32_t frame{},order{},lastFrame{},lastOrder{};};
         std::vector<Part> parts;
         const void *object{};
         uint32_t objectFrame{},located{};
@@ -151,6 +163,7 @@ private:
         std::unique_ptr<rig::Dancer> dancer;
         uint32_t gathered{};
         uint32_t sampled{};
+        uint32_t engaged{};
     };
     struct Result {uint32_t mesh{};std::vector<rig::Range> ranges;std::shared_ptr<const rig::Rig> rig;std::string why;bool more{};size_t frames{};};
     struct Mail {std::mutex guard;std::vector<Result> results;};
@@ -159,7 +172,8 @@ private:
     std::filesystem::path cache;
     std::function<void(const std::string &)> log;
     std::shared_ptr<Mail> mail=std::make_shared<Mail>();
-    std::vector<std::unique_ptr<Table>> tables;
+    std::vector<std::unique_ptr<Table>> tables,idle; // idle: of addresses that are gone, to be used again
+    size_t manyTables=256;
     Index index;
     std::vector<Table *> writes;            // of this frame, in order
     std::unordered_map<uint32_t,std::unique_ptr<Mesh>> meshes;
@@ -171,16 +185,23 @@ private:
     uint32_t watched{};
 
     Table *find(const void *id) const {return index.find(id);}
+    Table *table(const void *id);
+    Table *meet(const void *id);
+    bool read(Table &t,uint32_t bones);
+    void sweep();
     Mesh *mesh(const void *vertices,const void *indices);
     Mesh *mesh(uint32_t id) const {const auto it=meshes.find(id);return it==meshes.end()?nullptr:it->second.get();}
     static size_t address(const void *vertices,const void *indices) {return Index::mix(vertices)*31+uintptr_t(indices);}
     const Model *model(const Member &a) const;
     Member *member(uint32_t id) const;
-    Member &resolve(Table &t,const Table *previous,Mesh &m,const Draw &d);
+    Member &resolve(Table &t,const Table *previous,Mesh &m,const Draw &d,uint32_t &looked);
     void gather(Member &a,const Table &first,const Model &model);
     void study();
     void sample(Member &a,Mesh &m);
     void deliver();
     static int section(const Model &model,const rig::Range &range);
+    static const Model *covers(const Mesh &m,const rig::Range &range);
+    int agrees(const Model &model,int s,const Table &t,const Member &a) const;
+    static uint32_t bones(const Model &model,int section); // of the table that the section can use
 };
 }

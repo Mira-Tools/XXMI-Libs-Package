@@ -1,4 +1,5 @@
 #include "StageD3D11.h"
+#include "StageVertices.h"
 #include "stage/faces.h"
 #include <wrl/client.h>
 #include <algorithm>
@@ -17,7 +18,6 @@ constexpr UINT objectSlot=2;         // vs-cb2 starts with the matrix that place
 constexpr UINT mostFaceBytes=2048;   // 66 rows, rounded up like the others
 constexpr uint32_t keepUploads=3;    // frames before the GPU is done with a buffer for certain
 
-struct Layout {bool usable{};UINT positionSlot{},positionOffset{},skinSlot{};std::vector<uint32_t> bones,weights;bool wideBones{};};
 struct Upload {uint64_t id{};uint32_t frame{};ComPtr<ID3D11Buffer> buffer;};
 struct Mapped {ID3D11Resource *resource{};void *game{};float *ours{};UINT bytes{};};
 // Vertices on their way back from the graphics card.
@@ -44,7 +44,7 @@ struct Host {
     ComPtr<ID3D11Buffer> displaced[2];   // the game's own ones meanwhile. Only the context kept them, so they are held here
     bool changed=true,carries{};
     std::vector<Mapped> open;
-    std::unordered_map<uint64_t,Layout> layouts;
+    std::unordered_map<uint64_t,StageVertices> layouts;
     std::unordered_map<uint64_t,size_t> uploaded;
     std::vector<Upload> uploads;
     D3D11_BUFFER_DESC form{};
@@ -97,41 +97,10 @@ void store(const void *id,const void *rows) {
     }
 }
 
-const Layout &layout(uint64_t id,const D3D11_INPUT_ELEMENT_DESC *elements,UINT count) {
-    auto &h=host();
-    const auto [it,fresh]=h.layouts.try_emplace(id);
-    auto &l=it->second;
-    if (!fresh) return l;
-    // Unreal names every input ATTRIBUTE and numbers them: 0 the position, then four bones and their weights.
-    const D3D11_INPUT_ELEMENT_DESC *position{};
-    for (UINT i=0;i<count;++i) {
-        const auto &e=elements[i];
-        if (e.InputSlotClass!=D3D11_INPUT_PER_VERTEX_DATA || e.Format!=DXGI_FORMAT_R32G32B32_FLOAT || !e.SemanticName) continue;
-        const bool named=!_stricmp(e.SemanticName,"POSITION") || !_stricmp(e.SemanticName,"ATTRIBUTE");
-        if (named && e.SemanticIndex==0) position=&e;
-    }
-    if (!position) return l;
-    std::vector<uint32_t> offsets[2];
-    UINT slot=~0u;
-    for (UINT i=0;i<count;++i) {
-        const auto &e=elements[i];
-        const bool wide=e.Format==DXGI_FORMAT_R16G16B16A16_UINT;
-        if (e.InputSlotClass!=D3D11_INPUT_PER_VERTEX_DATA || (e.Format!=DXGI_FORMAT_R8G8B8A8_UINT && !wide)) continue;
-        if (slot==~0u) {slot=e.InputSlot;l.wideBones=wide;}
-        if (e.InputSlot==slot && wide==l.wideBones) offsets[0].push_back(e.AlignedByteOffset);
-    }
-    for (UINT i=0;i<count;++i) if (elements[i].InputSlot==slot && elements[i].Format==DXGI_FORMAT_R8G8B8A8_UNORM) offsets[1].push_back(elements[i].AlignedByteOffset);
-    for (auto &list:offsets) std::sort(list.begin(),list.end());
-    const size_t groups=std::min(offsets[0].size(),offsets[1].size());
-    if (!groups || groups>2 || std::find(offsets[0].begin(),offsets[0].end(),D3D11_APPEND_ALIGNED_ELEMENT)!=offsets[0].end()) return l;
-    for (auto &list:offsets) list.resize(groups);
-    l.usable=true;
-    l.positionSlot=position->InputSlot;
-    l.positionOffset=position->AlignedByteOffset==D3D11_APPEND_ALIGNED_ELEMENT?0:position->AlignedByteOffset;
-    l.skinSlot=slot;
-    l.bones=std::move(offsets[0]);
-    l.weights=std::move(offsets[1]);
-    return l;
+const StageVertices &layout(uint64_t id,const D3D11_INPUT_ELEMENT_DESC *elements,UINT count) {
+    auto &layouts=host().layouts;
+    if (const auto it=layouts.find(id);it!=layouts.end()) return it->second;
+    return layouts.emplace(id,stage_vertices(elements,count)).first->second;
 }
 
 ComPtr<ID3D11Buffer> staging(ID3D11Device *device,UINT bytes) {
@@ -140,7 +109,7 @@ ComPtr<ID3D11Buffer> staging(ID3D11Device *device,UINT bytes) {
     device->CreateBuffer(&desc,nullptr,&b);
     return b;
 }
-bool fetch(ID3D11DeviceContext1 *context,uint32_t mesh,const Layout &l) {
+bool fetch(ID3D11DeviceContext1 *context,uint32_t mesh,const StageVertices &l) {
     auto &h=host();
     ComPtr<ID3D11Device> device;
     context->GetDevice(&device);

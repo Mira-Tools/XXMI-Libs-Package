@@ -10,7 +10,7 @@
 
 using namespace synthetic;
 using namespace mira;
-#define CHECK(x) do {if (!(x)) {std::cerr<<"line "<<__LINE__<<": "<<#x<<"\n";failed=true;}} while(0)
+#define CHECK(...) do {if (!(__VA_ARGS__)) {std::cerr<<"line "<<__LINE__<<": "<<#__VA_ARGS__<<"\n";failed=true;}} while(0)
 static bool failed;
 
 // Buffers are taken from a pool and only come back after some frames, so their addresses mean nothing for long.
@@ -33,11 +33,12 @@ struct Actor {
     const void *object{};
     char vertices[16]{},indices[16]{}; // identities, shared by copies through `same`
     const Actor *same{};
-    std::vector<std::vector<Affine>> game;
+    std::vector<std::vector<Affine>> game,gameBefore;
     // What the last pass of each section showed.
     std::vector<std::vector<float>> now,old;
     std::vector<uint64_t> id;
     std::vector<bool> swapped;
+    float world[16]{};
 };
 // A player that takes a while to open a file and runs a little fast, as real devices do.
 struct Tape final:stage::Soundtrack {
@@ -69,11 +70,31 @@ struct Game {
     Tape *tape{};
     uint32_t swaps{};
     int mismatches{},foreign{},fetches{};
+    // Nobody tells when a table is written, every table is somewhere else in every frame, and draws come in any order.
+    bool loose{};
+    std::map<const void *,std::pair<const float *,int>> memory;
+    size_t reads{},rereads{},bytes{};
+    std::mt19937 dice{5};
+    void listen() {
+        loose=true;
+        director.cast().load=[this](const void *id,float *rows,uint32_t bones) {
+            auto &m=memory.at(id);
+            ++reads;
+            rereads+=m.second==frame;
+            m.second=frame;
+            std::memcpy(rows,m.first,bones*sizeof(Affine));
+            bytes+=bones*sizeof(Affine);
+            return true;
+        };
+    }
     void draw_frame() {
         auto &cast=director.cast();
         ++frame;
+        memory.clear();
+        reads=bytes=0;
         // All tables are filled before anything is drawn, section by section.
         for (auto &a:actors) if (a->shown) {
+            a->gameBefore=std::move(a->game);
             a->game=a->who->fill(a->who->pose(a->who->idle(float(frame)/60+a->phase)));
             for (const auto *p:a->before) if (p) pool.give(p,frame);
             a->before=a->tables;
@@ -81,6 +102,11 @@ struct Game {
             a->object=pool.take(frame);
             for (size_t s=0;s<a->tables.size();++s) {
                 a->tables[s]=pool.take(frame);
+                if (loose) {
+                    memory[a->tables[s]]={a->game[s][0].m,0};
+                    if (s<a->gameBefore.size()) memory[&a->gameBefore[s]]={a->gameBefore[s][0].m,0};
+                    continue;
+                }
                 auto *to=cast.write(a->tables[s]);
                 std::memcpy(to,a->game[s][0].m,stage::tableBytes);
                 cast.written(a->tables[s]);
@@ -88,7 +114,11 @@ struct Game {
         }
         for (auto &a:actors) {a->old=a->now;a->now.assign(a->who->ranges.size(),{});a->id.assign(a->who->ranges.size(),0);a->swapped.assign(a->who->ranges.size(),false);}
         swaps=0;
-        for (int pass=0;pass<4;++pass) for (auto &a:actors) if (a->shown) for (size_t s=0;s<a->tables.size();++s) {
+        struct Ask {int pass;Actor *a;size_t s;};
+        std::vector<Ask> asks;
+        for (int pass=0;pass<4;++pass) for (auto &a:actors) if (a->shown) for (size_t s=0;s<a->tables.size();++s) asks.push_back({pass,a.get(),s});
+        if (loose) std::shuffle(asks.begin(),asks.end(),dice);
+        for (const auto &[pass,a,s]:asks) {
             const Actor &mesh=a->same?*a->same:*a;
             stage::Draw d;
             d.vertices=mesh.vertices;d.indices=mesh.indices;
@@ -97,6 +127,16 @@ struct Game {
             // The last pass keeps the current table where the others keep the previous one.
             if (pass==3) {d.slots[0]=a->tables[s];d.slots[1]="other constants";}
             else {d.slots[1]=a->tables[s];d.slots[0]=s<a->before.size()?a->before[s]:nullptr;}
+            if (loose) {
+                const float world[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, a->at.x,a->at.y,a->at.z,1};
+                std::memcpy(a->world,world,sizeof world);
+                d.world=a->world;
+                d.object=nullptr;
+                // Last frame's rows in new memory, as the game may write them again.
+                // A layer that knows what the shaders declare leaves other constants out.
+                if (pass!=3) d.slots[0]=s<a->gameBefore.size()?&a->gameBefore[s]:nullptr;
+                else d.slots[1]=nullptr;
+            }
             stage::Answer answer;
             if (!cast.draw(d,answer)) continue;
             if (answer.fetch) {++fetches;cast.geometry(answer.fetch,[m=&a->who->mesh] {return *m;});}
@@ -130,6 +170,7 @@ struct Game {
 };
 
 int main() {
+    std::cout<<std::unitbuf;
     const auto folder=std::filesystem::absolute("stage-case");
     std::filesystem::remove_all(folder); // made by this test only
     std::filesystem::create_directories(folder);
@@ -307,6 +348,49 @@ int main() {
     CHECK(ask("option cloth stable").empty() && ask("option cloth silk")=="error range" && ask("seek nan")=="error malformed" && ask("lead auto").empty() && ask("loop off").empty());
     CHECK(ask("off").empty());
     CHECK(!director.on());
+
+    // Where tables are read on demand. Two copies and an image that one of them leaves behind, in one place.
+    static stage::Director reader(folder,std::make_unique<Tape>(),nullptr,[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});
+    std::filesystem::remove_all(folder/"mira-rigs");
+    reader.reload();
+    Game crowd{reader};
+    crowd.listen();
+    for (int i=0;i<4;++i) {
+        crowd.actors.push_back(std::make_unique<Actor>());
+        auto &who=*crowd.actors.back();
+        who.who=i==3?&child:&tall;
+        if (i && i<3) who.same=crowd.actors[0].get();
+        who.phase=float(i)*3.1f;
+        who.at={1000,2000+300.f*float(i),300};
+    }
+    CHECK(crowd.until([&] {size_t known{};for (const auto &p:reader.crowd()) known+=p.rig!=0;return known==4;},2500));
+    crowd.run(5);
+    CHECK(crowd.reads==0);
+    // An image of the first one appears in its place, and another copy beside it.
+    crowd.actors[1]->at=crowd.actors[0]->at+Vec3{0,40,0};
+    crowd.actors[2]->at=crowd.actors[0]->at;
+    crowd.run(5);
+    CHECK(reader.play("1 Solo") && crowd.until([&] {return reader.status().phase==stage::Status::Playing;},600));
+    crowd.run(3);
+    const Actor *chosen{};
+    for (const auto &p:crowd.actors) if (crowd.dancing(*p)) chosen=p.get();
+    CHECK(chosen && chosen!=crowd.actors[3].get());
+    for (int i=0;i<200 && chosen;++i) {
+        crowd.run(1);
+        for (const auto &p:crowd.actors) if (crowd.whole(*p)!=(p.get()==chosen) || crowd.dancing(*p)!=(p.get()==chosen)) {CHECK(!"the dance stays with its copy");i=200;break;}
+    }
+    CHECK(crowd.mismatches==0 && crowd.foreign==0 && crowd.rereads==0);
+    CHECK(crowd.reads<=6*tall.ranges.size());
+    std::cout<<"one of three in a place: "<<crowd.reads<<" tables read a frame, "<<crowd.bytes/1024<<" KB\n";
+    reader.option("squad","on");
+    crowd.run(120);
+    CHECK(reader.status().dancers==4 && std::all_of(crowd.actors.begin(),crowd.actors.end(),[&](const auto &p) {return crowd.whole(*p);}));
+    for (auto &p:crowd.actors) p->at.x+=12; // the game walks them all
+    crowd.run(30);
+    CHECK(reader.status().dancers==4 && crowd.mismatches==0 && crowd.foreign==0 && crowd.rereads==0);
+    reader.stop();
+    crowd.run(30);
+    CHECK(crowd.swaps==0);
 
     // A second session reads the rigs from the cache.
     static stage::Director again(folder,stage::make_soundtrack(),nullptr,[](const std::string &s) {lines.push_back(s);std::cout<<s<<"\n";});

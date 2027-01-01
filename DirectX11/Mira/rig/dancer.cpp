@@ -120,6 +120,8 @@ void Dancer::see(size_t section,const float *rows) {
         if (seen[b]==frame) continue;
         live[b]=load(rows+size_t(s.slots[i])*12);
         seen[b]=frame;
+        // Late for the pose, not for what follows this bone.
+        if (solved && game[b]>=0) carry[b]=invert(live[b],back[b])?mul(made[b],back[b]):made[b];
     }
 }
 

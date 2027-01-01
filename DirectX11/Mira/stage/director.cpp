@@ -56,6 +56,7 @@ math::Pose to_metres(const Eye &e) {
 
 Director::Director(std::filesystem::path base,std::unique_ptr<Soundtrack> player,int (*key)(std::string_view),std::function<void(const std::string &)> l):
     folder(std::move(base)),keyOf(key),log(l),people(worker,folder/"mira-rigs",std::move(l)),music(std::move(player)) {}
+Director::~Director() {worker.close();} // its jobs write to members
 std::filesystem::path Director::performances() const {
     return folder/std::filesystem::path(std::u8string(active.folder.begin(),active.folder.end()));
 }

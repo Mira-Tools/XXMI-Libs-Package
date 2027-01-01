@@ -170,8 +170,10 @@ is heard, so a player only has to report it with the delay of the device.
 thread that draws:
 
 - **Tables.** When the game fills a buffer with 256 x 3 rows: `cast().write(id)` for the memory, then
-  `cast().written(id)`. The id is the buffer, or on Direct3D 12 the address of the constants. It must stay the same
-  until the game writes there again.
+  `cast().written(id)`. The id is the buffer. It must stay the same until the game writes there again. Where nobody
+  sees the game write, as on Direct3D 12, set `cast().load` instead: it is asked for the contents behind an id, the
+  address of the constants, once they are needed. Such a layer may hand over its draws in any order, each with the first
+  64 bytes of vs-cb2 in `world`. They tell the characters apart, and no place is asked for.
 - **Draws.** For an indexed draw with four bones a vertex or more: `cast().draw(...)` with the identities of the
   position and index buffers, the range of indices, the ids bound to vs-cb3 and vs-cb4 and the id of vs-cb2. The answer
   holds the rows for each slot and an id that changes with them, so one upload serves every pass. Bind them before

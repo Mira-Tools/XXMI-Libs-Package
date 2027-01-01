@@ -216,7 +216,7 @@
     <ClCompile Include="Mira\MediaGpu.cpp" />
     <ClCompile Include="Mira\MediaSurface.cpp" />
     <ClCompile Include="Mira\MediaVideo.cpp" />
-    <ClInclude Include="Mira\Stage.h;Mira\StageD3D11.h;Mira\StageHost.h;Mira\motion\*.h;Mira\rig\*.h;Mira\stage\*.h" />
+    <ClInclude Include="Mira\Stage.h;Mira\StageVertices.h;Mira\StageD3D11.h;Mira\StageHost.h;Mira\motion\*.h;Mira\rig\*.h;Mira\stage\*.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ThirdPartyLibs\ReShade\source\d3d11\d3d11_resource_call_vtable.inl" />

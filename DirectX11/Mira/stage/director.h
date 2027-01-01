@@ -47,6 +47,7 @@ public:
     // `folder` holds the settings, the performances and the rigs. `key` turns the name of a key into its virtual key.
     Director(std::filesystem::path folder,std::unique_ptr<Soundtrack> music,int (*key)(std::string_view),
              std::function<void(const std::string &)> log);
+    ~Director();
     // Reads the settings and the library again. Drawing thread.
     void reload();
     // False: no hook has anything to do, and tick needs no call. Any thread.

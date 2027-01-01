@@ -78,17 +78,41 @@ void Cast::Index::insert(Table *t) {
 Cast::Cast(Worker &w,std::filesystem::path folder,std::function<void(const std::string &)> l):worker(w),cache(std::move(folder)),log(std::move(l)) {}
 Cast::~Cast()=default;
 
+Cast::Table *Cast::table(const void *id) {
+    if (auto *t=find(id)) return t;
+    if (idle.empty()) tables.push_back(std::make_unique<Table>());
+    else {
+        tables.push_back(std::move(idle.back()));
+        idle.pop_back();
+    }
+    auto *t=tables.back().get();
+    t->id=id;
+    index.insert(t);
+    return t;
+}
 float *Cast::write(const void *id) {
     if (!id) return nullptr;
-    auto *t=find(id);
-    if (!t) {
-        tables.push_back(std::make_unique<Table>());
-        t=tables.back().get();
-        t->id=id;
-        t->rows=std::make_unique<rig::Affine[]>(tableBones);
-        index.insert(t);
-    }
+    auto *t=table(id);
+    if (!t->rows) t->rows=std::make_unique<rig::Affine[]>(tableBones);
     return t->rows[0].m;
+}
+// What a draw shows for the first time in a frame counts as written then.
+Cast::Table *Cast::meet(const void *id) {
+    auto *t=table(id);
+    if (t->frame!=now) {
+        t->revision=++revisions;
+        t->frame=now;
+        ++totals.tables;
+    }
+    return t;
+}
+bool Cast::read(Table &t,uint32_t bones) {
+    if (!load || (t.read==t.revision && t.bones>=bones)) return true;
+    if (!t.rows) t.rows=std::make_unique<rig::Affine[]>(tableBones);
+    if (!load(t.id,t.rows[0].m,bones)) return false;
+    t.read=t.revision;
+    t.bones=bones;
+    return true;
 }
 void Cast::written(const void *id) {
     auto *t=find(id);
@@ -120,9 +144,38 @@ int Cast::section(const Model &model,const rig::Range &range) {
     return -1;
 }
 
+const Cast::Model *Cast::covers(const Mesh &m,const rig::Range &range) {
+    for (const auto &model:m.models) if (section(model,range)>=0) return &model;
+    return nullptr;
+}
+// 1 when a table of this section fits what the character showed in this frame, -1 when it does not, 0 when nothing tells.
+int Cast::agrees(const Model &model,int s,const Table &t,const Member &a) const {
+    const auto &mine=model.rig->sections[size_t(s)];
+    int found=0;
+    for (const auto &p:a.parts) {
+        if (p.frame!=now || !p.table || p.table==&t || !p.table->rows || p.table->read!=p.table->revision) continue;
+        const int other=section(model,p.range);
+        if (other<0 || p.table->bones<bones(model,other)) continue;
+        const auto &theirs=model.rig->sections[size_t(other)];
+        // Both list their bones in the order of the skeleton.
+        for (size_t i=0,k=0;i<mine.bones.size() && k<theirs.bones.size();) {
+            if (mine.bones[i]!=theirs.bones[k]) {++(mine.bones[i]<theirs.bones[k]?i:k);continue;}
+            if (std::memcmp(t.rows[mine.slots[i]].m,p.table->rows[theirs.slots[k]].m,sizeof(rig::Affine))) return -1;
+            found=1;
+            ++i;
+            ++k;
+        }
+    }
+    return found;
+}
+uint32_t Cast::bones(const Model &model,int section) {
+    const auto &slots=model.rig->sections[size_t(section)].slots;
+    return slots.empty()?0:slots.back()+1u;
+}
+
 // Which character this draw belongs to. The game keeps last frame's table bound beside the current one, so a section
 // leads back to the character that used that table then. That holds for any number of copies of one character.
-Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d) {
+Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d,uint32_t &looked) {
     Member *found{};
     const auto part=[&](Member &a) -> Member::Part * {
         for (auto &p:a.parts) if (p.range==d.range) return &p;
@@ -131,12 +184,51 @@ Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d
     const auto free=[&](Member &a) {const auto *p=part(a);return !p || p->frame!=now || p->table==&t;};
     if (previous && previous!=&t && previous->resolved==previous->revision && previous->mesh==m.id && previous->range==d.range)
         if (auto *a=member(previous->actor);a && free(*a)) found=a;
-    if (!found) {
+    if (!found && !load) {
         // The same table as before: a character whose bones stood still.
         if (t.resolved && t.mesh==m.id && t.range==d.range) if (auto *a=member(t.actor);a && a->last+2>=now && free(*a)) found=a;
     }
+    if (!found && d.world) {
+        // The sections of one character have one placement, and it stands near where it stood.
+        struct Candidate {Member *a;float away;};
+        std::vector<Candidate> candidates,others;
+        int close=0;
+        for (const auto &a:members) if (a->mesh==m.id) {
+            const float x=a->world[12]-d.world[12],y=a->world[13]-d.world[13],z=a->world[14]-d.world[14],away=std::sqrt(x*x+y*y+z*z);
+            close+=away<50 && a->last+4>=now;
+            if (a->last!=now) {if (a->placed && away<200) others.push_back({a.get(),away});}
+            else if (!std::memcmp(a->world,d.world,sizeof a->world) && free(*a)) candidates.push_back({a.get(),0});
+        }
+        // Who is there already comes first.
+        candidates.insert(candidates.end(),others.begin(),others.end());
+        const auto less=[](const Candidate &a,const Candidate &b) {return a.away<b.away;};
+        std::stable_sort(candidates.begin(),candidates.end(),less);
+        constexpr float sure=1e6f;
+        // A character and the images it leaves behind may stand in one place. Then every table of theirs is read, to
+        // tell them apart now and in the next frame.
+        if (const auto *model=close>1?covers(m,d.range):nullptr) {
+            const int s=section(*model,d.range);
+            looked=std::max(bones(*model,s),1u);
+            const bool shown=read(t,looked);
+            rig::Affine before[16];
+            const uint32_t few=std::min<uint32_t>(looked,uint32_t(std::size(before)));
+            const bool linked=d.slots[1] && d.slots[0] && load && load(d.slots[0],before[0].m,few);
+            for (auto &n:candidates) {
+                // The bones it shares with the sections drawn so far are the same to the last bit.
+                if (const int same=shown?agrees(*model,s,t,*n.a):0) {n.away+=same>0?-sure:sure;continue;}
+                const auto *p=part(*n.a);
+                if (!shown || !p || !p->table || !p->table->rows || p->table->read!=p->table->revision || p->table->bones<looked) {n.away+=5;continue;}
+                // So is the table of the last frame. Without that one the nearest pose has to do.
+                if (linked && !std::memcmp(p->table->rows.get(),before,few*sizeof(rig::Affine))) {n.away-=sure/2;continue;}
+                if (linked) n.away+=10;
+                for (size_t b=0;b<looked;++b) for (const int k:{3,7,11}) n.away+=std::abs(p->table->rows[b].m[k]-t.rows[b].m[k])/float(looked);
+            }
+            std::stable_sort(candidates.begin(),candidates.end(),less);
+        }
+        if (!candidates.empty() && candidates[0].away<sure/2) found=candidates[0].a;
+    }
     if (!found && d.object) for (const auto &a:members) if (a->mesh==m.id && a->object==d.object && a->objectFrame==now && free(*a)) {found=a.get();break;}
-    if (!found) {
+    if (!found && !d.world) {
         // The sections of one character are written one after the other.
         uint32_t least=uint32_t(m.ranges.size())+1;
         for (const auto &a:members) if (a->mesh==m.id && a->last==now && free(*a))
@@ -145,7 +237,7 @@ Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d
                 if (gap<least) {least=gap;found=a.get();}
             }
     }
-    if (!found) {
+    if (!found && !d.world) {
         // The nearest one of last frame, for tables that come without a predecessor.
         float least=60;
         for (const auto &a:members) if (a->mesh==m.id && a->last!=now) if (const auto *p=part(*a);p && p->table->rows) {
@@ -166,11 +258,18 @@ Cast::Member &Cast::resolve(Table &t,const Table *previous,Mesh &m,const Draw &d
     }
     auto *p=part(*found);
     if (!p) {found->parts.push_back({d.range});p=&found->parts.back();}
-    if (p->frame!=now) {p->lastFrame=p->frame;p->lastOrder=p->order;}
+    if (p->frame!=now) {p->lastFrame=p->frame;p->lastOrder=p->order;p->lastTable=p->table;}
     p->table=&t;
     p->revision=t.revision;
     p->frame=now;
     p->order=t.order;
+    if (d.world && found->last!=now) {
+        float world[16];
+        std::memcpy(world,d.world,sizeof world);
+        std::memcpy(found->world,world,sizeof world);
+        found->placed=false;
+        place(found->id,world);
+    }
     found->last=now;
     if (d.object) {found->object=d.object;found->objectFrame=now;}
     t.resolved=t.revision;
@@ -190,7 +289,7 @@ void Cast::gather(Member &a,const Table &first,const Model &model) {
     for (size_t s=0;s<model.ranges.size();++s) {
         const Member::Part *p{};
         for (const auto &q:a.parts) if (q.range==model.ranges[s]) p=&q;
-        if (!p || p==own) continue;
+        if (!p || p==own || !p->table) continue;
         const Table *t{};
         if (p->frame==now && p->table->frame==first.frame) t=p->table;
         else if (first.frame!=now && p->table->revision==p->revision) t=p->table; // nothing was written this frame
@@ -199,7 +298,7 @@ void Cast::gather(Member &a,const Table &first,const Model &model) {
             const int64_t at=int64_t(own->order)+p->order-own->lastOrder;
             if (at>=0 && size_t(at)<writes.size()) t=writes[size_t(at)];
         }
-        if (t && t->rows && a.dancer->agrees(s,t->rows[0].m)) a.dancer->see(s,t->rows[0].m);
+        if (t && t->rows && (!load || t->read==t->revision) && a.dancer->agrees(s,t->rows[0].m)) a.dancer->see(s,t->rows[0].m);
     }
 }
 
@@ -216,20 +315,31 @@ bool Cast::recall(Draw &d) const {
 }
 bool Cast::draw(const Draw &d,Answer &answer) {
     answer={};
-    auto *current=find(d.slots[1]),*previous=current?find(d.slots[0]):nullptr;
+    if (!d.range.count) return false;
     int slot=1;
-    if (!current) {
-        current=find(d.slots[0]);
-        slot=0;
+    Table *current,*previous{};
+    if (load) {
+        slot=d.slots[1]?1:0;
+        if (!d.slots[slot] || !d.world) return false;
+        current=meet(d.slots[slot]);
+        // Older ones may hold anything by now.
+        if (slot && d.slots[0]) if (previous=find(d.slots[0]);previous && previous->frame+1!=now) previous=nullptr;
+    } else {
+        current=find(d.slots[1]);
+        if (current) previous=find(d.slots[0]);
+        else {
+            current=find(d.slots[0]);
+            slot=0;
+        }
     }
-    if (!current || !current->revision || !d.range.count) return false;
+    if (!current || !current->revision) return false;
     ++totals.draws;
     Mesh *m{};
     Member *a{};
     if (current->resolved==current->revision && current->range==d.range && (a=member(current->actor)) && a->last==now) m=mesh(a->mesh);
     if (!m || m->vertices!=d.vertices || m->indices!=d.indices) {
         m=mesh(d.vertices,d.indices);
-        a=&resolve(*current,previous,*m,d);
+        a=&resolve(*current,previous,*m,d,answer.looked);
         if (m->last!=now) {m->last=now;++m->window;}
         auto it=std::find_if(m->ranges.begin(),m->ranges.end(),[&](const auto &r) {return r.range==d.range;});
         if (it==m->ranges.end()) {m->ranges.push_back({d.range});it=m->ranges.end()-1;}
@@ -237,15 +347,29 @@ bool Cast::draw(const Draw &d,Answer &answer) {
     }
     if (m->state==Mesh::State::Asked) {answer.fetch=m->id;m->state=Mesh::State::Studying;}
     if (d.object && (a->dancer || a->id==watched) && a->located+16<now) {answer.locate=a->id;a->located=now;}
+    if (load && m->study && m->state==Mesh::State::Studying && a->sampled+6<=now && std::find(m->wanted.begin(),m->wanted.end(),d.range)!=m->wanted.end()) {
+        answer.looked=tableBones;
+        read(*current,tableBones);
+    }
     if (!a->dancer) return answer.fetch || answer.locate;
     const auto &model=m->models[size_t(a->model)];
     const int s=section(model,d.range);
     if (s<0) return answer.fetch || answer.locate;
+    const uint32_t used=bones(model,s);
+    if (load) {
+        answer.looked=std::max(answer.looked,used);
+        if (!used || !read(*current,used)) return answer.fetch;
+        // Its tables only turn up as they are drawn. The first frame collects them, for the pose the dance starts from.
+        if (a->engaged==now) {
+            a->dancer->see(size_t(s),current->rows[0].m);
+            return answer.fetch;
+        }
+    }
     const auto out=[&](Table &t,uint32_t pose,bool latest) -> Swap {
         auto &o=t.out[pose&1];
         if (o.pose!=pose || o.revision!=t.revision || o.section!=s) {
             if (!o.rows) o.rows=std::make_unique<rig::Affine[]>(tableBones);
-            std::memcpy(o.rows.get(),t.rows.get(),tableBytes);
+            std::memcpy(o.rows.get(),t.rows.get(),load?used*sizeof(rig::Affine):tableBytes);
             if (latest) a->dancer->table(size_t(s),t.rows[0].m,o.rows[0].m);
             else a->dancer->before(size_t(s),t.rows[0].m,o.rows[0].m);
             o.pose=pose;
@@ -253,16 +377,25 @@ bool Cast::draw(const Draw &d,Answer &answer) {
             o.revision=t.revision;
             o.id=++outputs;
         }
-        return {o.rows[0].m,o.id};
+        return {o.rows[0].m,o.id,used};
     };
     if (a->gathered!=now) gather(*a,*current,model);
     answer.actor=a->id;
     answer.slots[slot]=out(*current,now,true);
-    if (slot==1 && previous && previous->revision) answer.slots[0]=out(*previous,now-1,false);
+    if (load && slot==1 && d.slots[0]) {
+        // What this section was shown with last frame, whatever the game keeps in the other slot.
+        for (const auto &p:a->parts) if (p.range==d.range && p.lastTable && p.lastFrame+1==now)
+            if (const auto &o=p.lastTable->out[(now-1)&1];o.rows && o.pose==now-1 && o.section==s) answer.slots[0]={o.rows[0].m,o.id,used};
+        if (!answer.slots[0].id) answer.slots[0]=out(*current,now-1,false);
+    } else if (slot==1 && previous && previous->revision) answer.slots[0]=out(*previous,now-1,false);
     ++totals.swaps;
     return true;
 }
 
+std::vector<rig::Range> Cast::wanted(uint32_t id) const {
+    const auto *m=mesh(id);
+    return m?m->wanted:std::vector<rig::Range>{};
+}
 void Cast::geometry(uint32_t id,std::function<rig::Mesh()> read) {
     auto *m=mesh(id);
     if (!m || m->state!=Mesh::State::Studying || m->study) return;
@@ -318,7 +451,7 @@ void Cast::sample(Member &a,Mesh &m) {
     for (const auto &range:m.wanted) {
         const Member::Part *p{};
         for (const auto &q:a.parts) if (q.range==range && q.frame==now) p=&q;
-        if (!p) return;
+        if (!p || (load && (p->table->read!=p->table->revision || p->table->bones<tableBones))) return;
         rows.insert(rows.end(),p->table->rows[0].m,p->table->rows[0].m+tableFloats);
     }
     a.sampled=now;
@@ -442,12 +575,13 @@ void Cast::frame() {
     std::erase_if(members,[&](const auto &a) {return a->last+staleFrames<now;});
     writes.clear();
     ++now;
+    if (load && tables.size()>manyTables) sweep();
     // Buffers come and go with the scenes, and their addresses with them. A mesh that returns finds its rig on disk.
     if (now%512==0) {
         std::erase_if(meshes,[&](const auto &e) {return e.first!=studying && e.second->last+3600<now;});
         std::erase_if(meshOf,[&](const auto &e) {return !meshes.count(e.second);});
     }
-    if (now%1024==0 && tables.size()>256) {
+    if (!load && now%1024==0 && tables.size()>256) {
         std::erase_if(tables,[&](const auto &t) {
             if (t->frame+4096>now) return false;
             for (const auto &a:members) for (const auto &p:a->parts) if (p.table==t.get()) return false;
@@ -456,6 +590,28 @@ void Cast::frame() {
         index={};
         for (const auto &t:tables) index.insert(t.get());
     }
+}
+
+// Addresses change from frame to frame, and a table is large.
+void Cast::sweep() {
+    const auto old=[&](uint32_t frame) {return frame+4<now;};
+    for (const auto &a:members) for (auto &p:a->parts) if (old(p.frame)) p.table=p.lastTable=nullptr;
+    size_t kept=0;
+    index={};
+    for (auto &t:tables) {
+        if (!old(t->frame)) {
+            index.insert(t.get());
+            if (&t!=&tables[kept]) std::swap(t,tables[kept]);
+            ++kept;
+        } else {
+            t->resolved=0;
+            for (auto &o:t->out) o.pose=~0u;
+        }
+    }
+    for (size_t i=kept;i<tables.size();++i) idle.push_back(std::move(tables[i]));
+    tables.resize(kept);
+    manyTables=std::max<size_t>(256,2*kept);
+    idle.resize(std::min(idle.size(),kept));
 }
 
 const Cast::Model *Cast::model(const Member &a) const {
@@ -530,6 +686,7 @@ rig::Dancer *Cast::engage(uint32_t actor,const motion::Skeleton &source,std::str
         a->model=-1;
         return nullptr;
     }
+    a->engaged=now;
     return a->dancer.get();
 }
 void Cast::release(uint32_t actor) {
