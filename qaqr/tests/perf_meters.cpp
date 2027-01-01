@@ -93,14 +93,14 @@ static void comparison()
 
 static void folders()
 {
-	const auto f = PackFolders::Of({L"Core\\WWMI\\main.ini", L"Mods\\Role\\Coat\\parts\\a.ini", L"Mods\\Role\\Coat\\mod.ini", L"Mods\\Role\\Shoes\\x\\y\\deep.ini",
+	const auto f = PackFolders::From({L"Core\\WWMI\\main.ini", L"Mods\\Role\\Coat\\parts\\a.ini", L"Mods\\Role\\Coat\\mod.ini", L"Mods\\Role\\Shoes\\x\\y\\deep.ini",
 		L"Mods\\alone.ini", L"mods\\role\\COAT\\b.ini", L"Mods\\Lib\\lib.ini", L"Mods\\Lib\\More\\more.ini", L"D:\\Else\\Mods\\z.ini", L"Mods2\\q.ini"});
 	CHECK(f.packs.size() == 4);
 	CHECK(f.packs[0].path == L"Mods\\Role\\Coat" && f.packs[0].scripts == 3); // the outermost folder that holds one
 	CHECK(f.packs[1].path == L"Mods\\Role\\Shoes\\x\\y" && f.packs[2].path == L"Mods\\alone.ini" && f.packs[3].path == L"Mods\\Lib" && f.packs[3].scripts == 2);
 	const std::vector<uint32_t> owners{NoPack, 0, 0, 1, 2, 0, 3, 3, NoPack, NoPack};
 	CHECK(f.owners == owners);
-	CHECK(PackFolders::Of({}).packs.empty());
+	CHECK(PackFolders::From({}).packs.empty());
 }
 
 static void spend(double milliseconds)

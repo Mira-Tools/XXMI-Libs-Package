@@ -157,11 +157,11 @@ struct Character {
 		}
 	}
 
-	// The two values in the tile of a copy's component, or zeros where nothing was drawn with the Mod's mesh:
-	std::pair<float, float> shown(const std::vector<float> &pixels, unsigned copy, unsigned component) const
+	// The two values in the tile of a copy's component, or zeros where nothing was drawn with the mesh of this Mod:
+	std::pair<float, float> shown(const std::vector<float> &pixels, unsigned copy, unsigned component, float modded = 1) const
 	{
 		const float *pixel = &pixels[((TILE / 2) * 24 * TILE + (copy * COMPONENTS + component) * TILE + TILE / 2) * 4];
-		return pixel[2] == 1.0f ? std::pair(pixel[0], pixel[1]) : std::pair(0.0f, 0.0f);
+		return pixel[2] == modded ? std::pair(pixel[0], pixel[1]) : std::pair(0.0f, 0.0f);
 	}
 	std::vector<float> picture() const
 	{
@@ -177,8 +177,8 @@ std::string hex(uint32_t value)
 	return text;
 }
 
-// The sections of WWMI Tools' merged.ini.j2 that have to do with the skeleton:
-std::string mod_ini()
+// The sections of WWMI Tools' merged.ini.j2 that have to do with the skeleton. The picture tells the Mod by `mark`:
+std::string mod_ini(float mark = 1)
 {
 	auto positions = Character::quads(0);
 	const std::string mesh = hex(buffer_hash(Character::position_desc(), positions.data()));
@@ -262,7 +262,7 @@ endif
 	}
 
 	// The mesh of a Mod is not bound to the bones of the component it is drawn for. This one uses the other's:
-	auto modded = Character::quads(1);
+	auto modded = Character::quads(mark);
 	ini += "[ResourceBypassVB0]\n[ResourceMergedSkeleton]\n[ResourceExtraMergedSkeleton]\n[ResourceMergedSkeletonRW]\ntype = RWBuffer\nformat = R32G32B32A32_FLOAT\narray = 768\n"
 		"[ResourceExtraMergedSkeletonRW]\ntype = RWBuffer\nformat = R32G32B32A32_FLOAT\narray = 768\n"
 		"[ResourcePositionBuffer]\ntype = Buffer\nformat = R32G32B32_FLOAT\nstride = 12\ndata = R32_FLOAT";
@@ -284,7 +284,7 @@ struct Tally {
 	unsigned right = 0, wrong = 0, vanilla = 0;
 };
 
-Tally look(const Character &character, const std::vector<unsigned> &copies)
+Tally look(const Character &character, const std::vector<unsigned> &copies, float modded = 1)
 {
 	Tally tally;
 	const auto pixels = character.picture();
@@ -292,7 +292,7 @@ Tally look(const Character &character, const std::vector<unsigned> &copies)
 		for (unsigned c = 0; c < COMPONENTS; c++) {
 			// Merged in the frame before, as WWMI does it:
 			const float want = expected(copy, c, character.game.frame - 1);
-			const auto [regular, special] = character.shown(pixels, copy, c);
+			const auto [regular, special] = character.shown(pixels, copy, c, modded);
 			if (!regular)
 				tally.vanilla++;
 			else if (std::abs(regular - want) < 0.001f && std::abs(special - want - 0.5f) < 0.001f)
@@ -361,6 +361,56 @@ SCENE_CASE(skeleton_copies_off)
 	printf("  right %u, wrong %u\n", total.right, total.wrong);
 	check(total.wrong > 0, "off mixes the copies as the ini does by itself");
 	check(game.log().find("Skeleton copies") == std::string::npos, "off does nothing");
+}
+
+// One Mod for another on the same character while it is on screen, with the framework's own shader for the skeletons. No
+// frame has the game's model, and none the bones of another frame, also of a Mod that was off for a while.
+SCENE_CASE(switch_skeletons)
+{
+	const std::string other = mod_ini(2);
+	game.add_file("Mods/Other/mod.ini", std::vector<uint8_t>(other.begin(), other.end()));
+	game.start(mod_ini());
+	Character character(game);
+	character.create();
+	game.warm_up([&] { character.draw({0}); });
+
+	float shown = 0; // the Mod that was there last
+	Tally all;
+	unsigned changes = 0;
+	const auto frame = [&] {
+		character.draw({0});
+		const Tally first = look(character, {0}, 1), second = look(character, {0}, 2);
+		all.right += first.right + second.right;
+		all.wrong += first.wrong + second.wrong;
+		all.vanilla += first.right + second.right != COMPONENTS;
+		const float now = second.right ? 2.0f : 1.0f;
+		changes += shown && now != shown;
+		shown = now;
+		game.present();
+	};
+	const auto ask = [&](const std::string &command) {
+		const std::string reply = game.ask(command, frame);
+		check(reply.find("\"ok\":true") != std::string::npos, "%s: %s", command.c_str(), reply.c_str());
+		return reply;
+	};
+	const auto number = [](const std::string &text, const char *mark) { return std::stoi(text.substr(text.find(mark) + strlen(mark))); };
+
+	const std::string packs = ask("pack");
+	int generation = number(packs, "\"generation\":");
+	const int test = packs.find("Mods\\\\Test") > packs.find("Mods\\\\Other") ? 1 : 0;
+	for (int i = 0; i < 30; i++) {
+		const int on = i & 1 ? 1 - test : test;
+		const std::string word = i ? "pack enable " + std::to_string(generation) + " " + std::to_string(on) + " disable " + std::to_string(1 - on)
+			: "pack disable " + std::to_string(generation) + " " + std::to_string(1 - on);
+		if (i == 1)
+			all = {}, changes = 0;
+		generation = number(ask(word), "\"generation\":");
+		for (int f = 0; f < i % 9 + 1; f++)
+			frame();
+		check(shown == (on == test ? 1 : 2), "the Mod that was asked for is there");
+	}
+	printf("  right %u, wrong %u, frames without a Mod %u, changes %u\n", all.right, all.wrong, all.vanilla, changes);
+	check(!all.wrong && !all.vanilla && changes == 29, "every frame has one of the Mods with the bones it should have");
 }
 
 // The processor time of modded draws while one copy is on screen. Compare runtimes with it, see run.ps1.

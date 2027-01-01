@@ -47,6 +47,8 @@ struct Game {
 	void present();
 	// Presents until the runtime has read its whole config:
 	void warm_up(const std::function<void()> &draw_frame = {});
+	// The reply of the control pipe. The game goes on with frame, which has to present, until it is there:
+	std::string ask(const std::string &command, const std::function<void()> &frame = {});
 	// Another mira-display.ini while the game runs, read again as the control pipe's `settings` does. The reply:
 	std::string change_settings(const std::string &settings);
 

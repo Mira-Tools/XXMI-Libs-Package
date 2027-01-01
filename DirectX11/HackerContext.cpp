@@ -693,6 +693,7 @@ static void KeepShaderRegexResult(OriginalShaderInfo *info, const vector<uint32_
 {
 	ForgetShaderRegexResult(info);
 	info->regex_result_valid = true;
+	info->regex_partial = shader_regex_has_patterns_off();
 	info->regex_result_hash = shader_regex_hash;
 	info->regex_match_ids = linked_ids;
 	info->regex_tagline = tagline;

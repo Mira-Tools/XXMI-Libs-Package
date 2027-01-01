@@ -132,17 +132,18 @@ bool Animations::claim(std::span<float *const> outputs)
 	return true;
 }
 
-const ScriptClock *Animations::script_clock(std::string source, std::string name)
+const ScriptClock *Animations::script_clock(std::string source, std::string name, uint32_t script)
 {
 	auto &row = rows.emplace_back();
 	row.source = std::move(source);
 	row.name = std::move(name);
+	row.script = script;
 	auto &clock = clocks.emplace_back();
 	clock.script = &scripts.emplace_back();
 	return clock.script;
 }
 
-std::string Animations::add_track(std::string source, std::string name, std::span<const Line> lines, const Resolve &resolve) try
+std::string Animations::add_track(std::string source, std::string name, std::span<const Line> lines, const Resolve &resolve, uint32_t script) try
 {
 	Track row;
 	Clock clock;
@@ -150,6 +151,7 @@ std::string Animations::add_track(std::string source, std::string name, std::spa
 	std::unordered_set<std::string> keys;
 	row.source = std::move(source);
 	row.name = std::move(name);
+	row.script = script;
 	for (const auto &[key, value] : lines) {
 		if (value.empty() || !keys.insert(key).second)
 			throw Fault{"missing or duplicate setting " + key};
@@ -233,9 +235,10 @@ std::string Animations::add_track(std::string source, std::string name, std::spa
 	return fault.what;
 }
 
-std::string Animations::add_curve(std::span<const Line> lines, const Resolve &resolve) try
+std::string Animations::add_curve(std::span<const Line> lines, const Resolve &resolve, uint32_t script) try
 {
 	Curve curve;
+	curve.script = script;
 	bool neutral = false;
 	std::unordered_set<std::string> keys;
 	for (const auto &[key, value] : lines) {
@@ -301,9 +304,10 @@ std::string Animations::add_curve(std::span<const Line> lines, const Resolve &re
 	return fault.what;
 }
 
-std::string Animations::add_motion_clock(std::span<const Line> lines, const Resolve &resolve) try
+std::string Animations::add_motion_clock(std::span<const Line> lines, const Resolve &resolve, uint32_t script) try
 {
 	Motion motion;
+	motion.script = script;
 	std::unordered_set<std::string> keys;
 	for (const auto &[key, value] : lines) {
 		if (value.empty() || !keys.insert(key).second)
@@ -460,6 +464,21 @@ bool Animations::speed(size_t index, float value)
 	return true;
 }
 
+void Animations::suspend(const std::function<bool(uint32_t script)> &off)
+{
+	for (size_t i = 0; i < rows.size(); ++i)
+		if (const bool was = std::exchange(rows[i].suspended, off(rows[i].script)); was && !rows[i].suspended) {
+			clocks[i].running = false; // it goes on from where it was
+			if (!clocks[i].script || clocks[i].script->own)
+				publish(i);
+		}
+	for (auto &curve : curves)
+		curve.suspended = off(curve.script);
+	for (auto &motion : motions)
+		motion.suspended = off(motion.script);
+	sample();
+}
+
 void Animations::tick(double now)
 {
 	const double step = std::max(0., now - last_time);
@@ -468,7 +487,7 @@ void Animations::tick(double now)
 		for (size_t i = 0; i < rows.size(); ++i) {
 			auto &row = rows[i];
 			auto &clock = clocks[i];
-			if (clock.script && !clock.script->own)
+			if ((clock.script && !clock.script->own) || row.suspended)
 				continue;
 			if (row.active && !row.paused && clock.running) {
 				if (row.driven) {
@@ -487,6 +506,8 @@ void Animations::tick(double now)
 
 void Animations::publish(const Motion &motion)
 {
+	if (motion.suspended)
+		return;
 	output(motion.active, motion.values[0]);
 	output(motion.time, motion.values[1]);
 	output(motion.phase, motion.values[2]);
@@ -517,6 +538,8 @@ void Animations::publish(size_t index)
 {
 	const auto &row = rows[index];
 	const auto &clock = clocks[index];
+	if (row.suspended)
+		return;
 	const float seconds = float(row.seconds), frame = float(std::floor(row.frame));
 	if (clock.script) {
 		clock.script->time = seconds;
@@ -543,6 +566,8 @@ void Animations::publish(size_t index)
 void Animations::sample()
 {
 	for (const auto &curve : curves) {
+		if (curve.suspended)
+			continue;
 		const auto &points = curve.points;
 		const float raw = *curve.source;
 		const bool available = !curve.available || *curve.available != 0;

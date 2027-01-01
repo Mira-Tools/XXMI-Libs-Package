@@ -237,7 +237,7 @@ void Service::describe(ScriptEngine &engine)
 					return false;
 				snapshot->animations.clear();
 				for (const auto &t : engine.animations().tracks())
-					snapshot->animations.push_back({t.source, t.name, t.group, t.active, t.paused, t.speed, t.driven, t.stopped, t.finished});
+					snapshot->animations.push_back({t.source, t.name, t.group, t.active, t.paused, t.speed, t.driven, t.stopped, t.finished, t.suspended});
 				snapshot->menus.clear();
 				if (auto *menus = r.menus.load())
 					menus->list(snapshot->menus);

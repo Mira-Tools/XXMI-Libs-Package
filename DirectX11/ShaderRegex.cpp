@@ -388,7 +388,7 @@ void ShaderRegexGroup::link_command_lists_and_filter_index(UINT64 shader_hash)
 	}
 
 	// Set the filter index for partner filtering:
-	if (shader_override->filter_index == FLT_MAX)
+	if (shader_override->filter_index == FLT_MAX && !off)
 		shader_override->filter_index = filter_index;
 
 	// If we have previously linked a command list (on any matched shader)
@@ -514,6 +514,11 @@ ShaderRegexCache load_shader_regex_cache(UINT64 hash, const wchar_t *shader_type
 	if (size != sizeof(ShaderRegexCacheHeader) + header->num_matches * sizeof(uint32_t))
 		goto out;
 
+	// Not for a shader that was changed for a Mod that is switched off:
+	if (std::any_of(match_ids, match_ids + header->num_matches, [](uint32_t id) {
+			return id < shader_regex_group_index.size() && shader_regex_group_index[id]->off && !shader_regex_group_index[id]->patterns.empty(); }))
+		goto out;
+
 	// num_matches may be 0, which means the ShaderRegex didn't match the
 	// shader, but we cache it anyway to skip processing the shader again.
 	// We don't really need any special handling for this case, since
@@ -574,7 +579,8 @@ static void save_shader_regex_cache_meta(UINT64 hash, const wchar_t *shader_type
 	FILE *f = NULL;
 	size_t suffix;
 
-	if (!G->SHADER_CACHE_PATH[0] || (!G->CACHE_SHADERS && !G->EXPORT_FIXED))
+	// The files are for the next start as well, when other Mods may be on:
+	if (!G->SHADER_CACHE_PATH[0] || (!G->CACHE_SHADERS && !G->EXPORT_FIXED) || shader_regex_has_patterns_off())
 		return;
 
 	suffix = swprintf_s(path, MAX_PATH, L"%ls\\%016llx-%ls_regex.", G->SHADER_CACHE_PATH, hash, shader_type);
@@ -634,7 +640,7 @@ void save_shader_regex_cache_bin(UINT64 hash, const wchar_t *shader_type, vector
 	wchar_t path[MAX_PATH];
 	FILE *f = NULL;
 
-	if (!G->CACHE_SHADERS || !G->SHADER_CACHE_PATH[0])
+	if (!G->CACHE_SHADERS || !G->SHADER_CACHE_PATH[0] || shader_regex_has_patterns_off())
 		return;
 
 	swprintf_s(path, MAX_PATH, L"%ls\\%016llx-%ls_regex.bin", G->SHADER_CACHE_PATH, hash, shader_type);
@@ -720,6 +726,12 @@ bool get_shader_model_from_bytecode(const void* data, size_t size, std::string* 
 	return false;
 }
 
+bool shader_regex_has_patterns_off()
+{
+	return std::any_of(shader_regex_group_index.begin(), shader_regex_group_index.end(),
+			[](const ShaderRegexGroup *group) { return group->off && !group->patterns.empty(); });
+}
+
 bool shader_regex_has_patterns_for(const std::string &shader_model)
 {
 	for (const auto &i : shader_regex_groups) {
@@ -793,6 +805,9 @@ bool apply_shader_regex_groups(std::string *asm_text, const wchar_t *shader_type
 
 		// Match/patch only ShaderRegEx with Pattern.
 		if (!group->patterns.empty()) {
+			if (group->off)
+				continue;
+
 			// Run patch.
 			group->apply_regex_patterns(asm_text, &match, &patch);
 			if (!match)

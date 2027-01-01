@@ -8,10 +8,14 @@
 #include "ScriptClock.h"
 #include "ScriptOwner.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 
+class CommandList;
+class CustomResource;
 class HackerDevice;
+class InputListener;
 class KeyOverrideBase;
 enum class KeyOverrideType;
 
@@ -45,9 +49,16 @@ void Line(const wchar_t *section, const void *lines, size_t index);
 void Moved(const void *lines, size_t from, size_t to);
 // A file that is no script. Marks folders whose keys are silenced.
 void OtherFile(const std::wstring &folder, const wchar_t *name);
-// False when a [Key...] section must not bind its keys.
-bool KeysBound(const std::wstring &path);
+// False when no [Key...] section may bind its keys.
+bool KeysBound();
+// What to bind them to, so that they can be silenced and switched off later.
+std::shared_ptr<InputListener> Bound(const wchar_t *section, const std::shared_ptr<InputListener> &key);
 void Key(const wchar_t *section, KeyOverrideType type, const std::shared_ptr<KeyOverrideBase> &key);
+// A line being parsed reads, binds or calls the section or variable with this
+// full name, which another script may have made. And so for a resource, which
+// only counts when it is empty until a script fills it.
+void Needs(const std::wstring &name);
+void Needs(const CustomResource &resource);
 void Warned();
 void Loaded();
 // After the [Constants] list of a reload has run.
@@ -62,6 +73,17 @@ std::string ClientPath(const std::wstring &path);
 std::string ClientSection(std::wstring section, size_t prefix, const std::wstring &name_space);
 // The namespace the sections of a file are in.
 std::wstring Namespace(const std::wstring &path);
+
+// Mod folders (Packs.h) by their place among `pack`, or UINT32_MAX for what is
+// in none. The script of a section is in its CommandList and CustomResource.
+uint32_t PackOf(uint32_t script);
+// False while a tool has the Mod of a script switched off.
+bool PackOn(uint32_t script);
+// Called after Mods were switched off or on, between two frames and with
+// everything in effect, and after a load that leaves some off. For what a host
+// keeps of a Mod outside of the engine. Once for each, from any thread, before
+// the first frame.
+void OnPacksSwitched(std::function<void()> then);
 
 // The clock that `time` and `frame_number` read in this place, or null.
 const ScriptClock *Clock(const std::wstring *name_space);

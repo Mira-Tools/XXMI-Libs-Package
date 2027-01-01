@@ -24,7 +24,7 @@ enum class Command : uint8_t {
 };
 enum class Error : uint8_t {
 	None, Malformed, Version, TooLong, UnknownCommand, NotReady, Stale, NotFound, Unsupported,
-	Inactive, Unavailable, Range, MenuDisabled, ModsHidden, Failed, ReloadFailed, TooLarge, Timeout, Closing
+	Inactive, Unavailable, Range, MenuDisabled, ModsHidden, Failed, ReloadFailed, TooLarge, Timeout, Closing, Required
 };
 std::string_view error_name(Error error);
 
@@ -94,12 +94,14 @@ struct KeyItem {
 	bool on{};
 	std::vector<Value> variables;
 	std::optional<uint32_t> file; // only for hotkeys
+	bool gone{}; // its Mod is switched off, so it is left out
 };
 struct TrackItem {
 	std::string source, name, group;
 	bool active{}, paused{};
 	float speed = 1;
 	bool driven{}, stopped{}, finished{};
+	bool gone{};
 };
 struct Snapshot {
 	std::vector<KeyItem> keys;

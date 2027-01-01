@@ -126,6 +126,8 @@ ShaderRegexCache load_shader_regex_cache(UINT64 hash, const wchar_t *shader_type
 bool link_shader_regex_group_ids(UINT64 hash, const vector<uint32_t> &ids);
 void save_shader_regex_cache_bin(UINT64 hash, const wchar_t *shader_type, vector<byte_t> *bytecode);
 bool unlink_shader_regex_command_lists_and_filter_index(UINT64 shader_hash);
+// Whether groups that could change a shader are switched off, so what is found about one now may be incomplete:
+bool shader_regex_has_patterns_off();
 
 typedef std::set<std::string> ShaderRegexTemps;
 typedef std::set<std::string> ShaderRegexModels;
@@ -172,6 +174,9 @@ public:
 	CommandList post_command_list;
 	std::shared_ptr<RunLinkedCommandList> link;
 	std::shared_ptr<RunLinkedCommandList> post_link;
+
+	// Its Mod is switched off, see Mira/PackSwitch.h. The commands are taken out of the lists there:
+	bool off = false;
 
 	void apply_regex_patterns(std::string *asm_text, bool *match, bool *patch);
 	void link_command_lists_and_filter_index(UINT64 shader_hash);

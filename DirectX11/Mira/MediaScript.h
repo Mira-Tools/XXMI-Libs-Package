@@ -4,6 +4,7 @@
 // qaqr/docs/media.md.
 #include "../CommandList.h"
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -16,6 +17,7 @@ struct ScriptVideo;
 class ScriptMedia : public std::enable_shared_from_this<ScriptMedia> {
 public:
 	const std::wstring name;
+	uint32_t script; // the section is from
 	std::unique_ptr<Sound> sound;
 	std::unique_ptr<ScriptVideo> video;
 
@@ -26,6 +28,8 @@ public:
 
 extern std::atomic<bool> media_in_use; // see Audio.h
 void MediaFrame(); // once per presented frame while media_in_use
+// Silences the sounds of these scripts.
+void SilenceMedia(const std::function<bool(uint32_t script)> &of);
 
 // Called with the keys every type of resource shares already read.
 void ParseMediaResource(const wchar_t *section, CustomResource *resource);

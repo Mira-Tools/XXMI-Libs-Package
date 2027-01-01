@@ -32,6 +32,19 @@ A `Map` of a buffer is passed on as it is unless `cache_resource_data` or `track
 
 Requests over the control pipe are answered between frames. What takes long is not done there: the pipe's own thread formats `list`, `hotkeys` and `matches`, the texts of all keys are put together once per load, and going through the keys or sections of a large library stops after 250 µs (`Control::Share`) and goes on in the next frame. A command of another module can do the same: return nothing to be called again, and a function in place of the text.
 
+## Switching Mods
+
+`pack` (`Mira/PackSwitch.h`) switches a Mod off and on between two frames, with nothing loaded again. No draw asks whether a Mod is on: what draws and frames run is changed instead.
+
+- A `[TextureOverride]` that is off matches on a first instance that no draw has, so the tests every section goes through anyway leave it out. Nobody's list or cache of sections has to change.
+- The commands of a Mod are taken out of the lists of its `[ShaderOverride]`, `[ShaderRegex]`, `[Present]` and clear sections, in which those of several scripts can stand next to each other. Commands know their script, and two slot operations of different scripts are not merged into one.
+- Shaders are looked through again when a `[ShaderRegex]` pattern of the Mod had changed them, or, once it is back, when they were new while it was off. The cache files are neither read nor written for these.
+- Everything else stays where it is: variables, resources, command lists that others may call.
+
+What belongs to which Mod is found out the first time, in slices of a frame after `pack` was asked for, or at once if something is switched before that is done.
+
+While a Mod rehearses, its commands stand in the same places inside of one that saves what is bound, sets what the game had bound in case the leaving Mod has been there first, and puts everything back after. Draws are left out as they are while hunting skips one, dispatches run.
+
 ## Loading and reloading
 
 - The lower case of characters past ASCII comes from a table filled in from the C runtime as they are met. It is only used between `enter_config_locale()` and `leave_config_locale()`.

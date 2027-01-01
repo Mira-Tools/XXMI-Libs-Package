@@ -124,6 +124,9 @@ public:
 	~CommandListState();
 };
 
+// Binds what is pending and forgets what the slots hold, for who binds something behind the runtime's back:
+void SettleBindings(CommandListState *state);
+
 // The name of a section, for the commands made from it.
 Mira::CommandText SectionText(const wchar_t *section);
 
@@ -690,6 +693,7 @@ public:
 	bool written_by_command_list;
 	// Set while parsing for every resource some command list copies whole:
 	bool copied_by_command_list = false;
+	uint32_t script = Mira::NoScript; // the section is from
 	// Manages the resource if it is a texture that may be reduced or
 	// released while the card is short of memory:
 	Mira::TextureHolder managed{&resource};
@@ -850,6 +854,8 @@ public:
 
 	void ResetElements(PoolElement::ResetType reset_type = PoolElement::ResetType::All);
 	void ResetPool(bool reset_elements = true);
+
+	const std::vector<PoolElement>& Elements() const { return elements; }
 
 private:
 	void InitializeResource(size_t pool_index);

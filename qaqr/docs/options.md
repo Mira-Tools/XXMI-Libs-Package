@@ -1,6 +1,6 @@
 # Settings of the runtime
 
-Two optional files beside `d3d11.dll` hold what `d3dx.ini` has no place for. Both are read at startup and on every reload. Without them nothing changes.
+Three optional files beside `d3d11.dll` hold what `d3dx.ini` has no place for. All are read at startup and on every reload. Without them nothing changes.
 
 ## mira-options.ini
 
@@ -32,6 +32,26 @@ Hiding uses the engine's switch behind `show_original` and works without hunting
 ## Silencing one Mod
 
 When two Mods use the same key, put an empty file named `mira-menu-only.txt` into the folder of the one whose keys should go, and reload. It covers the scripts in that folder and below. The control channel and your own keys still work on them.
+
+## Mods that are switched off
+
+`mira-packs.ini` names folders below `Mods` that are off from the start, without renaming them:
+
+```ini
+[packs]
+off = Mods\Role\Coat
+off = Mods\Other
+on = Mods\Other\Hat
+
+[keys]
+off = Mods\Role\Shoes
+```
+
+`[packs]` switches off all scripts in a folder and below, and `[keys]` only silences the keys of these scripts, or has them respond although there is a `mira-menu-only.txt`. Both take any number of lines. Where several name a script, the innermost folder decides, so `Mods\Other\Hat` stays on here. A folder that does not exist does no harm. Paths are relative to the runtime, in UTF-8, and may use either slash.
+
+What is switched off behaves as if it were not installed, except that its files are read and its memory is taken. See [`pack`](control.md#pack) for what that covers, and for switching while the game runs. The runtime never writes this file. It is read again on a reload only when its text is another one, so that what a tool has switched since stays until then. Folders that others need are switched off all the same.
+
+A mistake in the file keeps the previous choices, and the notice names the line.
 
 ## Keys of your own
 

@@ -118,12 +118,13 @@ float Value(CommandListExpression &expression, CommandListState *state, float ot
 float Gain(float value) { return std::clamp(value, 0.f, 4.f); }
 
 // The sections of the scripts that are loaded now, by name. Their commands keep them.
-std::unordered_map<std::wstring, std::weak_ptr<NativeSound>> native_sounds;
+struct KnownSound { std::weak_ptr<NativeSound> sound; uint32_t script = NoScript; };
+std::unordered_map<std::wstring, KnownSound> native_sounds;
 
 std::shared_ptr<NativeSound> ReadNativeSound(const std::wstring &section)
 {
 	auto &known = native_sounds[section];
-	if (auto sound = known.lock())
+	if (auto sound = known.sound.lock())
 		return sound;
 	IniSectionVector *entries = nullptr;
 	GetIniSection(&entries, section.c_str());
@@ -154,7 +155,7 @@ std::shared_ptr<NativeSound> ReadNativeSound(const std::wstring &section)
 		LogOverlayW(LOG_WARNING, L"%S\n - [%ls]\n", lines.empty() ? "there is no such section" : error.c_str(), section.c_str());
 	else if (!note.empty())
 		LogInfo("[%S] %s\n", section.c_str(), note.c_str());
-	known = sound;
+	known = {sound, get_section_script(section.c_str())};
 	return sound;
 }
 
@@ -212,7 +213,7 @@ public:
 };
 }
 
-ScriptMedia::ScriptMedia(std::wstring name) : name(std::move(name))
+ScriptMedia::ScriptMedia(std::wstring name) : name(std::move(name)), script(get_section_script(this->name.c_str()))
 {
 	all_media.push_back(this);
 }
@@ -228,6 +229,7 @@ std::shared_ptr<ScriptMedia> ScriptMedia::Clone(const std::wstring &name)
 		return shared_from_this();
 	auto copy = std::make_shared<ScriptMedia>(name);
 	copy->sound = std::make_unique<Sound>(sound->defaults);
+	copy->script = script;
 	return copy;
 }
 
@@ -415,6 +417,16 @@ void MediaFrame()
 }
 
 void ForgetNativeSounds() { native_sounds.clear(); }
+
+void SilenceMedia(const std::function<bool(uint32_t script)> &of)
+{
+	for (const ScriptMedia *media : all_media)
+		if (media->sound && of(media->script))
+			media->sound->Stop();
+	for (const auto &[section, known] : native_sounds)
+		if (const auto sound = known.sound.lock(); sound && of(known.script))
+			sound->Stop();
+}
 
 SoundTrack::SoundTrack() = default;
 SoundTrack::~SoundTrack() = default;

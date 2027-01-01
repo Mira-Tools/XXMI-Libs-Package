@@ -1108,7 +1108,7 @@ static void RunControl(Game &g)
 	std::vector<double> idle;
 	for (int i = 0; i < 400; i++) { LONGLONG a = Now(); g.Present(); idle.push_back(Ms(Now() - a)); }
 	PrintStat("idle frame", idle, 1e3, "us");
-	for (const std::string &words : { std::string("status"), std::string("matches"), std::string("list"), std::string("hotkeys"), "files " + generation + " 0", "matches " + generation + " " + opts("script", "1") + " 0" }) {
+	for (const std::string &words : { std::string("status"), std::string("matches"), std::string("list"), std::string("hotkeys"), "files " + generation + " 0", "matches " + generation + " " + opts("script", "1") + " 0", std::string("perf"), std::string("pack") }) {
 		std::vector<double> worst; // of each request
 		double first = 0; size_t bytes = 0; int took = 0;
 		for (int i = 0; i < rounds; i++) {
@@ -1119,6 +1119,25 @@ static void RunControl(Game &g)
 			for (int k = 0; k < 3; k++) g.Present();
 		}
 		printf("%-22s worst frame: first %8.1f us, then median %8.1f us, p90 %8.1f us, answer %zu bytes, %.1f frames each\n", words.c_str(), first * 1e3, Median(worst) * 1e3, Quantile(worst, 0.9) * 1e3, bytes, (double)took / rounds);
+	}
+	// A Mod switched off and on, to the frame that shows it. The first time finds out what belongs to which, unless `pack` has had the time for it:
+	for (const bool prepared : { false, true }) {
+		ask("reload", nullptr, nullptr);
+		std::string at = field(ask("status", nullptr, nullptr), "generation");
+		if (prepared) { ask("pack", nullptr, nullptr); for (int i = 0; i < 300; i++) g.Present(); }
+		std::vector<double> off, on;
+		double first = 0;
+		for (int i = 0; i < rounds; i++) {
+			for (const char *word : { "disable", "enable" }) {
+				std::vector<double> frames;
+				const std::string reply = ask("pack " + std::string(word) + " " + at + " 0 force", &frames, nullptr);
+				if (reply.find("\"ok\":true") == reply.npos) { printf("pack: %s\n", reply.c_str()); i = rounds; break; }
+				at = field(reply, "generation");
+				const double w = *std::max_element(frames.begin(), frames.end());
+				if (!i && *word == 'd') first = w; else (*word == 'd' ? off : on).push_back(w);
+			}
+		}
+		printf("a Mod off and on, %s worst frame: first %8.1f us, then off %8.1f us, on %8.1f us\n", prepared ? "after pack:" : "unprepared:", first * 1e3, Median(off) * 1e3, Median(on) * 1e3);
 	}
 	quit = true;
 	client.join();

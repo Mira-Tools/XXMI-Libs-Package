@@ -46,6 +46,9 @@ Every reply has `protocol` (always `1`), `id`, `ok` and, when `ok` is `false`, `
 | `matches <generation> <script> <offset>` | Lists the sections of one script, one page at a time. |
 | `matches forget` | Forgets which meshes were found to have a new hash, and looks anew. |
 | `settings [<name> ...]` | Reads the settings files again that changed, without the scripts. |
+| `pack` | Lists the Mod folders and whether they are switched on. |
+| `pack enable <generation> <packs> [disable <packs>] [force]` | Switches Mod folders on, and others off, without loading the scripts. `pack disable` takes the same in reverse. |
+| `pack keys on <generation> <packs>`, `pack keys off …` | Lets the script keys of Mod folders respond or not. |
 | `perf` | Reports frame times, video memory and what the engine, each Mod and each script cost. |
 | `perf compare`, `perf cancel` | Measures the scene with and without the Mods, or ends that early. |
 | `list` | Lists script keys with their variables, animation tracks and menus. |
@@ -69,7 +72,7 @@ The pipe answers `status` itself, even while the game presents no frames.
 | Field | Meaning |
 |---|---|
 | `ready` | Frames are running and the Mods are loaded. Every other command returns `not_ready` before. |
-| `generation` | Changes with every load of the scripts. Indices are valid only within one generation. |
+| `generation` | Changes with every load of the scripts, and when Mods are [switched off or on](#pack). Indices are valid only within one generation. |
 | `hidden`, `menuOnly` | All Mods are hidden, and the [`menu_only`](options.md) setting is on. |
 | `reloading` | A reload is waiting or under way. |
 | `scripts` | Loaded script files without `d3dx.ini`. |
@@ -150,11 +153,12 @@ Applies changes to the files below while the game goes on. The scripts are not l
 | `game` | [`mira-game.ini`](objects.md#settings), in Wuthering Waves only |
 | `match` | [`mira-match.ini`](match.md) |
 | `media` | [`mira-media.ini`](media.md#settings) |
+| `packs` | [`mira-packs.ini`](options.md#mods-that-are-switched-off) |
 | `stage` | [`mira-stage.ini`](motion.md#settings), and the folder of the performances with their `set.ini` and `faces.ini`, and `mira-faces.ini` |
 | `video` | [`mira-video.ini`](video-memory.md) |
 
 ```json
-{"protocol":1,"id":"s1","ok":true,"read":["display"],"unchanged":["match","media","stage","video"],
+{"protocol":1,"id":"s1","ok":true,"read":["display"],"unchanged":["match","media","packs","stage","video"],
  "failed":[{"file":"mira-camera.ini","line":3,"problem":"fov does not take x"}],"reload":false}
 ```
 
@@ -172,6 +176,49 @@ A request looks at the size and time of the files on the render thread, which ta
 ```
 Control settings request=<id> read=<names> failed=<files> reload=<0 or 1>
 ```
+
+### pack
+
+Switches a Mod folder off and another one on without renaming files, and without loading the scripts: the game does not stand still. `features` has `pack`.
+
+`pack` lists the Mod folders.
+
+```json
+{"protocol":1,"id":"p1","ok":true,"generation":5,"packs":[
+ {"index":0,"path":"Mods\\Role\\Coat","enabled":true,"keys":true,"native":false,"scripts":1,"bindings":4,"requiredBy":[2]}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `index` | The number for `pack` requests with the generation of the same reply. A load of the scripts can change it, switching does not. |
+| `path` | The folder, relative to the runtime's. Scripts belong to the outermost folder below `Mods` that holds a script itself. So folders that only sort others are none, at any depth, and a script directly in `Mods` stands alone. One Mod can have several of these folders when it has no script at its top: they are those whose path starts with the Mod's. |
+| `enabled` | `false` while the folder is switched off. It stays in the list. |
+| `keys` | `false` while its script keys do not respond, either by `pack keys off` or by [`mira-menu-only.txt`](options.md#silencing-one-mod). |
+| `native` | Always `false`. |
+| `scripts`, `bindings` | Number of script files and of `[Key…]` sections. |
+| `requiredBy` | Folders that would lose something if this one alone were switched off. |
+
+`<packs>` is one index or several joined by commas, without spaces, where `3-7` stands for all from 3 through 7. To replace one outfit by another, put both in one request, so that no frame shows both or neither:
+
+```
+> xxmi/1 p2 pack enable 5 3 disable 0
+< {"protocol":1,"id":"p2","ok":true,"generation":6,"scripts":31,"nativeEntries":0,"fallbackPacks":0,"shaderConflicts":0,"failures":0,"unprovided":0,"ms":50.2}
+```
+
+* A folder that is switched off behaves as if it were not installed: none of its `[TextureOverride]`, `[ShaderOverride]` and `[ShaderRegex]` sections apply, its lines in `[Present]` and the like do not run, its keys do nothing and a held one is let go, its animation stands still and its sounds fall silent. Shaders that its patterns had changed are the game's again. What it had bound is taken out of the slots. Its keys and tracks are missing in `list` and `hotkeys`, and the other ones keep their indices.
+* Everything takes effect between two frames. A Mod that is switched on first rehearses for three frames, in which the one it replaces is still there, and the reply comes after that. A Mod with a skeleton of its own shows the bones it gathered in the frame before, so without that there would be a frame with old bones or with the game's own model. Nothing that it draws in this time is seen.
+* Its variables keep what they held, as do persistent ones in `d3dx_user.ini`. Its `[Constants]` have run when the scripts were loaded, also when it was off by then, and do not run again. What it last wrote into the variables of the framework or of another Mod stays there until a load.
+* The choices last until the game exits and survive F10. The runtime writes nothing to disk. A manager that wants to keep them writes [`mira-packs.ini`](options.md#mods-that-are-switched-off), which is read at the start, on F10 when it has changed, and through [`settings packs`](#settings), so writing the file and sending that is another way to switch.
+* A folder whose shared variables, command lists or filled resources, such as a buffer of bones, another enabled folder uses is not switched off alone. The reply is the error `required`, and nothing changes. `requiredBy` names each folder with the `needs` it would lose and the first shared name. Switch those off in the same request or leave the folder on. Resources with a file of their own do not count, as they stay available, and neither do writes to another folder's variables. What a script finds out by a number alone, such as a `filter_index` from another Mod, is not known here.
+* With `force` at the end it is switched off all the same. Command lists of it that others call still run, and its variables can still be read, but nothing of its own runs any longer that would keep them up to date.
+
+```json
+{"protocol":1,"id":"p3","ok":false,"error":"required","requiredBy":[{"index":2,"path":"Mods\\Role\\Shoes","needs":[0],"name":"$\\coat\\height"}]}
+```
+
+`pack keys off` has the effect of a `mira-menu-only.txt` in the folder, and `pack keys on` restores the keys even if that file is there. The [`menu_only`](options.md) setting still silences every script key.
+
+The log gets one line, `Mods switched: 2 of 31 off`.
 
 ### perf
 
@@ -358,12 +405,13 @@ A member is a property with its `type`, `offset` and `size`, or a function with 
 | `stale` | The generation does not match. List again. |
 | `not_found` | There is no key, variable, track, control or script with that index. |
 | `unsupported` | A `hold` key, `back` on a key that is not a cycle, `stop` for a track without a duration, or a control of the other kind. |
-| `inactive` | `pause` for a track that is not selected, stopped or finished, or a menu that is not active. |
+| `inactive` | `pause` for a track that is not selected, stopped or finished, a menu that is not active, or a key of a Mod that is switched off. |
 | `unavailable` | The key or control does nothing now. |
 | `range` | A speed outside 0.1 to 4, a slider value or an offset out of bounds, or any button or slider while there are no menus. |
 | `menu_disabled` | The menus are switched off. |
 | `mods_hidden` | Keys, variables and tracks do not change while the Mods are hidden. |
 | `failed` | An error stopped the action. |
+| `required` | Other folders use something of a Mod folder that the request would switch off. See [pack](#pack). |
 | `reload_failed` | Reserved. This engine does not return it. |
 | `too_large` | The `hotkeys` snapshot, a single path or a single section does not fit in a reply. |
 | `timeout` | The game did not handle the request in time: 10 seconds, or 120 for a reload. |
@@ -405,7 +453,8 @@ The files in `DirectX11/Mira` know neither a Direct3D device nor `HackerContext`
 4. `Mira::Scripts::FrameEnd()` after the last command list of the frame.
 5. `Mira::Scripts::Shutdown()` before its code is unloaded while the process goes on.
 
-6. `Mira::Perf::Timed()`, `Clock` or `Timer` (`Mira/Perf.h`) around its own work for a draw, a dispatch, an upload and a new resource, on any thread. Scripts and Mods are timed by the command lists themselves. A host that runs these in a way of its own has to do as `_RunCommandList()` does while `Mira::Perf::Sampling()`. `Mira::Perf::read_memory` gives the numbers of the card.
+6. `Mira::Scripts::OnPacksSwitched()`, for what it keeps of Mods outside of the engine, such as textures in descriptors. `PackOf()` and `PackOn()` tell whose a section is by the `script` of its `CommandList`, `CustomResource` or command, and a command of its own that stands in for the engine's has to take over that `script`. Without a `Mira::Packs::host` (`Mira/PackSwitch.h`, filled for Direct3D 11 in `Packs11.cpp`) a Mod is switched on without a rehearsal, and unbinding and shaders are left to the host.
+7. `Mira::Perf::Timed()`, `Clock` or `Timer` (`Mira/Perf.h`) around its own work for a draw, a dispatch, an upload and a new resource, on any thread. Scripts and Mods are timed by the command lists themselves. A host that runs these in a way of its own has to do as `_RunCommandList()` does while `Mira::Perf::Sampling()`. `Mira::Perf::read_memory` gives the numbers of the card.
 
 All of them run under whatever protects the engine. Everything else hangs on `IniHandler.cpp`, `Override.cpp` and `CommandList.cpp` and needs no call. Keys are read by `DispatchInputEvents()`, which checks the foreground window itself.
 
@@ -418,6 +467,7 @@ All of them run under whatever protects the engine. Everything else hangs on `In
 | `version` has a commit after the number. | The number only. |
 | — | `features` in `status`, `set`, an `index` for each variable in `list`, and added commands. |
 | `diagnostics` | `unknown_command`; the log follows `[Logging]` in `d3dx.ini`. |
+| `pack enable` and `disable` load the scripts again in the background. | Nothing is loaded. Hidden Mods stay hidden, `force` and ranges such as `3-7` are new, and the `keys`, `bindings` and resources of folders that are off differ as described. |
 | `reload` prepares in the background and can keep the old scripts (`reload_failed`). | It runs on the render thread and always loads. The log line has no counts of native packages. |
 | `nativeEntries`, `fallbackPacks`, `shaderConflicts` and `unprovided` are counts. | Always zero. An unknown variable is a mistake that the engine reports in `failures`. |
 | `perf show` and `perf hide` for a panel in the game. | `malformed`, and `panel` is always `false`. |

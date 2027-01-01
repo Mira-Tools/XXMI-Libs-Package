@@ -151,6 +151,8 @@ struct OriginalShaderInfo
 	// linked again from it and the patched shader is reused, without
 	// reading the cache files or creating the shader again:
 	bool regex_result_valid = false;
+	// Found while the Mod of a pattern was switched off:
+	bool regex_partial = false;
 	uint32_t regex_result_hash = 0;
 	std::vector<uint32_t> regex_match_ids;
 	// Holds a reference of its own, NULL when nothing was patched:

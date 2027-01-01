@@ -7,6 +7,7 @@
 // the addresses of their values.
 
 #include "ScriptClock.h"
+#include "ScriptOwner.h"
 
 #include <cstdint>
 #include <deque>
@@ -25,6 +26,8 @@ struct Track {
 	float speed = 1;
 	double seconds = 0, frame = 0;
 	bool driven = false, stopped = false, finished = false; // with a duration or frequency
+	uint32_t script = NoScript;
+	bool suspended = false; // its Mod is switched off: it stands still and writes nothing
 };
 
 // The performance that characters dance to now (qaqr/docs/motion.md). `set` is the name of its folder.
@@ -43,12 +46,12 @@ public:
 
 	// ---- While the scripts load ----
 	// The clock of a file without tracks of its own.
-	const ScriptClock *script_clock(std::string source, std::string name);
+	const ScriptClock *script_clock(std::string source, std::string name, uint32_t script = NoScript);
 	// Add a section. Returns what is wrong with it, and then it is left out.
-	std::string add_track(std::string source, std::string name, std::span<const Line> lines, const Resolve &resolve);
-	std::string add_curve(std::span<const Line> lines, const Resolve &resolve);
+	std::string add_track(std::string source, std::string name, std::span<const Line> lines, const Resolve &resolve, uint32_t script = NoScript);
+	std::string add_curve(std::span<const Line> lines, const Resolve &resolve, uint32_t script = NoScript);
 	// [NativeMotionClock...]: tells a script where the performance is.
-	std::string add_motion_clock(std::span<const Line> lines, const Resolve &resolve);
+	std::string add_motion_clock(std::span<const Line> lines, const Resolve &resolve, uint32_t script = NoScript);
 	// After the last section: takes the playback of unchanged tracks over.
 	// Returns the number of curves dropped because they read another's output.
 	size_t finish(const Animations *previous);
@@ -59,6 +62,8 @@ public:
 	bool pause(size_t index);
 	bool stop(size_t index);
 	bool speed(size_t index, float value);
+	// Suspends everything from these scripts, and only that.
+	void suspend(const std::function<bool(uint32_t script)> &off);
 	// Before the scripts of a frame. First the frame_number that the last draws
 	// have seen, then requests for this frame, then the time in seconds.
 	void observe(double number) { last_number = number; }
@@ -89,12 +94,16 @@ private:
 		std::string set; // in lower case, empty for any
 		float *active{}, *time{}, *phase{};
 		float values[3]{};
+		uint32_t script = NoScript;
+		bool suspended = false;
 	};
 	struct Curve {
 		struct Point { float coordinate = 0, value = 0; float *weight{}; };
 		std::vector<Point> points;
 		float *source{}, *target{}, *available{};
 		float neutral = 0;
+		uint32_t script = NoScript;
+		bool suspended = false;
 	};
 
 	static double waveform(Driver::Wave wave, double phase);

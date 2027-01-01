@@ -386,7 +386,7 @@ int operate(const fs::path &root)
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
 	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":10,"));
-	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"outline_width\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\",\"perf\"]"));
+	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"matches_forget\",\"outline_width\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\",\"motion\",\"settings\",\"perf\",\"pack\"]"));
 
 	// ---- What is there ----
 	REQUIRE(t.read());
@@ -549,8 +549,8 @@ int operate(const fs::path &root)
 	};
 	const int generation = t.generation;
 	t.ask("settings"); // also what nothing needed to read so far
-	CHECK(has(t.ask("settings"), R"("read":[],"unchanged":["camera","display","match","media","stage","video"],"failed":[],"reload":false})"));
-	CHECK(has(settings("mira-camera.ini", "[camera]\ntoggle=f9\nfov=60\n"), R"("read":["camera"],"unchanged":["display","match","media","stage","video"],)") && has(t.ask("camera"), "\"enabled\":true"));
+	CHECK(has(t.ask("settings"), R"("read":[],"unchanged":["camera","display","match","media","packs","stage","video"],"failed":[],"reload":false})"));
+	CHECK(has(settings("mira-camera.ini", "[camera]\ntoggle=f9\nfov=60\n"), R"("read":["camera"],"unchanged":["display","match","media","packs","stage","video"],)") && has(t.ask("camera"), "\"enabled\":true"));
 	CHECK(has(settings("mira-camera.ini", "[camera]\n; a typo\nfov=abc\n"), R"("read":[],)") &&
 		has(t.ask("settings"), R"("failed":[{"file":"mira-camera.ini","line":3,"problem":"fov does not take abc"}])") && has(t.ask("camera"), "\"enabled\":true"));
 	CHECK(has(settings("mira-camera.ini", "[camera]\nenabled=off\n"), R"("read":["camera"])") && has(t.ask("camera"), "\"enabled\":false"));
@@ -581,7 +581,7 @@ int operate(const fs::path &root)
 	CHECK(has(settings("mira-video.ini", "[VideoMemory]\nbudget = off\n"), R"("read":["video"])") && has(settings("mira-media.ini", "[Audio]\nvolume = 0.5\n"), R"("read":["media"])"));
 	for (const char *name : {"mira-camera.ini", "mira-display.ini", "mira-stage.ini", "mira-match.ini", "mira-video.ini", "mira-media.ini"})
 		fs::remove(root / name);
-	CHECK(has(t.ask("settings"), R"("read":["camera","display","match","media","stage","video"],"unchanged":[],"failed":[],"reload":false})"));
+	CHECK(has(t.ask("settings"), R"("read":["camera","display","match","media","stage","video"],"unchanged":["packs"],"failed":[],"reload":false})"));
 	CHECK(has(t.ask("settings camera video"), R"("read":[],"unchanged":["camera","video"],"failed":[],"reload":false})") && refused(t.ask("settings camera nobody"), "not_found"));
 	write(root / "mira-remap.txt", "whatever");
 	CHECK(has(t.ask("matches forget"), "\"undone\":0}") && !fs::exists(root / "mira-remap.txt") && refused(t.ask("matches forget 1"), "malformed"));

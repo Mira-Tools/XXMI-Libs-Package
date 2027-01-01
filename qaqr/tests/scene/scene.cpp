@@ -176,6 +176,11 @@ void Game::warm_up(const std::function<void()> &draw_frame)
 std::string Game::change_settings(const std::string &settings)
 {
 	write_file(folder / "mira-display.ini", settings);
+	return ask("settings display");
+}
+
+std::string Game::ask(const std::string &command, const std::function<void()> &frame)
+{
 	std::atomic<bool> done = false;
 	std::string reply = "no pipe";
 	std::thread tool([&] {
@@ -184,8 +189,8 @@ std::string Game::change_settings(const std::string &settings)
 		for (int tries = 0; tries < 500 && pipe == INVALID_HANDLE_VALUE; tries++, Sleep(5))
 			pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
 		DWORD mode = PIPE_READMODE_MESSAGE, bytes = 0;
-		const char request[] = "xxmi/1 scene settings display";
-		if (SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr) && WriteFile(pipe, request, sizeof(request) - 1, &bytes, nullptr)) {
+		const std::string request = "xxmi/1 scene " + command;
+		if (SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr) && WriteFile(pipe, request.data(), (DWORD)request.size(), &bytes, nullptr)) {
 			reply.assign(65536, '\0');
 			reply.resize(ReadFile(pipe, reply.data(), (DWORD)reply.size(), &bytes, nullptr) ? bytes : 0);
 		}
@@ -193,7 +198,7 @@ std::string Game::change_settings(const std::string &settings)
 		done = true;
 	});
 	while (!done)
-		present();
+		frame ? frame() : present();
 	tool.join();
 	return reply;
 }

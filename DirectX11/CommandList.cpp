@@ -30,6 +30,7 @@
 #include "Mira/ShaderCompiles.h"
 #include "Mira/KnownCast.h"
 #include "Mira/Perf.h"
+#include "Mira/PackSwitch.h"
 
 #include <D3DCompiler.h>
 
@@ -235,6 +236,13 @@ static void flush_slot_cache(CommandListState *state)
 	ResolvedSlotInvalidator invalidator(state);
 
 	state->slot_cache->Flush(state->mOrigContext1, invalidator);
+}
+
+void SettleBindings(CommandListState *state)
+{
+	flush_slot_cache(state);
+	state->slot_cache->Reset();
+	invalidate_resolved_resources(state);
 }
 
 // The render targets, depth target, pixel shader UAVs and viewports a custom shader puts back when it is done.
@@ -1127,10 +1135,12 @@ static bool ParseRunShader(const wchar_t *section,
 	shader = customShaders.end();
 	if (get_namespaced_section_name_lower(&shader_id, ini_namespace, &namespaced_section))
 		shader = customShaders.find(namespaced_section);
-	if (shader == customShaders.end())
+	if (shader == customShaders.end()) {
 		shader = customShaders.find(shader_id);
-	if (shader == customShaders.end())
-		goto bail;
+		if (shader == customShaders.end())
+			goto bail;
+		Mira::Scripts::Needs(shader->first);
+	}
 
 	operation->custom_shader = &shader->second;
 	return AddCommandToList(operation, explicit_command_list, pre_command_list, NULL, NULL, section, key, val);
@@ -1156,10 +1166,12 @@ static ExplicitCommandListSection* FindExplicitCommandListSection(const wchar_t*
 	it = explicitCommandListSections.end();
 	if (get_namespaced_section_name_lower(&section_id, ini_namespace, &namespaced_section))
 		it = explicitCommandListSections.find(namespaced_section);
-	if (it == explicitCommandListSections.end())
+	if (it == explicitCommandListSections.end()) {
 		it = explicitCommandListSections.find(section_id);
-	if (it == explicitCommandListSections.end())
-		return nullptr;
+		if (it == explicitCommandListSections.end())
+			return nullptr;
+		Mira::Scripts::Needs(it->first);
+	}
 
 	return &it->second;
 }
@@ -1299,6 +1311,7 @@ static bool ParsePreset(const wchar_t *section,
 		i = presetOverrides.find(preset_id);
 	if (i == presetOverrides.end())
 		goto bail;
+	Mira::Scripts::Needs(i->first);
 
 	operation->preset = &i->second;
 	operation->exclude = exclude;
@@ -1906,13 +1919,14 @@ void DrawCommand::run(CommandListState *state)
 	// due to hunting, we also skip any custom draw calls, so that if we
 	// are replacing the original draw call we will still be able to see
 	// the object being hunted.
-	if (info && info->hunting_skip) {
+	// The same while the Mod rehearses, except that it has to compute what it needs:
+	if (info && info->hunting_skip && !(Mira::Packs::rehearsing && (type == DrawCommandType::DISPATCH || type == DrawCommandType::DISPATCH_INDIRECT))) {
 		COMMAND_LIST_LOG(state, "[%S] Draw -> SKIPPED DUE TO HUNTING\n", ini_section.c_str());
 		return;
 	}
 
 	// Plug input layout override right before a custom draw call.
-	if (!state->input_layout_overrides.empty()) {
+	if (!state->input_layout_overrides.empty() && !Mira::Packs::rehearsing) {
 		UpdateInputLayout(ini_section, state);
 		state->mHackerContext->OverrideInputLayout();
 	}
@@ -6520,6 +6534,8 @@ bool CommandListOperand::parse_variable(const wstring* operand, const wstring* i
 
 	if (find_local_variable(*operand, scope, &var) ||
 		parse_command_list_var_name(*operand, ini_namespace, &var)) {
+		if ((*operand)[1] == L'\\') // by its full name
+			Mira::Scripts::Needs(var->name);
 		type = ParamOverrideType::VARIABLE;
 		var_ftarget = &var->fval;
 		return operand_allowed_in_context(type, scope);
@@ -6989,6 +7005,7 @@ bool ResourceFilterTarget::ParseTarget(const wchar_t* target, bool is_source, co
 		resource_filter = resourceFilters.find(filter_id);
 	if (resource_filter == resourceFilters.end())
 		return false;
+	// A filter is only a condition, which works as well while its Mod is switched off.
 
 	filter = &resource_filter->second;
 
@@ -9482,6 +9499,8 @@ IniParserResult ResourceCopyTarget::ParseTargetPool(const wchar_t*& target, size
 			con = customResourcePools.find(pool_id);
 		if (con != customResourcePools.end())
 			custom_resource_pool = &con->second;
+		if (is_source && custom_resource_pool && pool_id[wcslen(L"pool")] == L'\\')
+			Mira::Scripts::Needs(con->first);
 	}
 
 	if (custom_resource_pool == nullptr)
@@ -9826,6 +9845,8 @@ bool ResourceCopyTarget::ParseTarget(const wchar_t *target, bool is_source, cons
 		// Parse the remainder as a custom resource (e.g. `ResourceFoo`).
 		ret = ParseTargetCustomResource(target, length, ini_namespace, scope);
 		//LogInfo("ParseTarget: %d at ParseTargetCustomResource\n", ret);
+		if (is_source && ret == IniParserResult::TOKEN_FOUND && target[wcslen(L"resource")] == L'\\')
+			Mira::Scripts::Needs(*static_custom_resource);
 		if (ret != IniParserResult::TOKEN_NOT_FOUND)
 			return AcceptParsedTarget(ret, allow_range);
 

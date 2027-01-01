@@ -1972,7 +1972,7 @@ static void RegisterPresetKeyBindings()
 			continue;
 		}
 
-		if (!Mira::Scripts::KeysBound(get_section_path(i->second))) {
+		if (!Mira::Scripts::KeysBound()) {
 			keys.clear();
 			back.clear();
 		}
@@ -1991,7 +1991,7 @@ static void RegisterPresetKeyBindings()
 			shared_ptr<KeyOverrideCycleBack> cycle_back = make_shared<KeyOverrideCycleBack>(cycle_preset);
 			preset = cycle_preset;
 			for (wstring key : back)
-				RegisterKeyBinding(L"Back", key.c_str(), cycle_back, 0, delay, release_delay, input_disable_scope);
+				RegisterKeyBinding(L"Back", key.c_str(), Mira::Scripts::Bound(id, cycle_back), 0, delay, release_delay, input_disable_scope);
 		} else {
 			preset = make_shared<KeyOverride>(type);
 		}
@@ -2001,7 +2001,7 @@ static void RegisterPresetKeyBindings()
 		Mira::Scripts::Key(id, type, preset);
 
 		for (wstring key : keys)
-			RegisterKeyBinding(L"Key", key.c_str(), preset, 0, delay, release_delay, input_disable_scope);
+			RegisterKeyBinding(L"Key", key.c_str(), Mira::Scripts::Bound(id, preset), 0, delay, release_delay, input_disable_scope);
 	}
 }
 
@@ -2379,6 +2379,7 @@ static CustomResource* ParseResourceSection(const wchar_t* section_name, const w
 	// CustomResource for each one. Use the [] operator so the
 	// default constructor will be used:
 	CustomResource* custom_resource = &customResources[resource_id];
+	custom_resource->script = get_section_script(section_name);
 	custom_resource->name = resource_id;
 	custom_resource->pool_index = -2;
 
@@ -2726,8 +2727,7 @@ static void ParseCommandList(const wchar_t *id,
 	pre_command_list->ini_section = SectionText(id);
 	pre_command_list->script = get_section_script(id);
 	// Everything else runs by itself:
-	static const wchar_t *const called[] = { L"CommandList", L"CustomShader", L"BuiltIn" };
-	pre_command_list->entry = std::none_of(std::begin(called), std::end(called), [&](const wchar_t *prefix) { return !fast_wcsnicmp(id, prefix, wcslen(prefix)); });
+	pre_command_list->entry = fast_wcsnicmp(id, L"CommandList", 11) && fast_wcsnicmp(id, L"CustomShader", 12) && fast_wcsnicmp(id, L"BuiltIn", 7);
 	pre_command_list->post = false;
 	pre_command_list->scope = &scope;
 	if (register_command_lists)

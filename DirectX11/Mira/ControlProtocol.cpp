@@ -8,10 +8,10 @@
 namespace Mira::Control {
 namespace {
 
-constexpr std::array<std::string_view, 19> error_names{
+constexpr std::array<std::string_view, 20> error_names{
 	"", "malformed", "version", "too_long", "unknown_command", "not_ready", "stale", "not_found", "unsupported",
 	"inactive", "unavailable", "range", "menu_disabled", "mods_hidden", "failed", "reload_failed", "too_large",
-	"timeout", "closing"};
+	"timeout", "closing", "required"};
 constexpr std::array<std::string_view, 14> command_names{
 	"status", "reload", "mods", "list", "key", "button", "slider", "set", "hotkeys", "files", "play", "pause", "speed", "stop"};
 constexpr size_t MaxWords = 8; // of a command with a fixed form
@@ -141,6 +141,8 @@ bool write_list(JsonWriter &w, const Snapshot &snapshot, bool compact)
 		w.key("animations").open('[');
 		for (size_t i = 0; i < snapshot.animations.size(); ++i) {
 			const auto &track = snapshot.animations[i];
+			if (track.gone)
+				continue;
 			const auto before = w.mark();
 			w.open('{').field("index", i).field("source", std::string_view(track.source))
 			 .field("name", std::string_view(track.name)).field("group", std::string_view(track.group))
@@ -160,7 +162,7 @@ bool write_list(JsonWriter &w, const Snapshot &snapshot, bool compact)
 	w.key("keys").open('[');
 	for (size_t i = 0; i < snapshot.keys.size(); ++i) {
 		const auto &k = snapshot.keys[i];
-		if (compact && (k.type == "hold" || k.keys.empty()))
+		if (k.gone || (compact && (k.type == "hold" || k.keys.empty())))
 			continue;
 		const auto before = w.mark();
 		key_fields(w, i, k);
@@ -440,6 +442,8 @@ std::string hotkeys_reply(std::string_view id, uint32_t generation, bool hidden,
 		return error_reply(id, Error::TooLarge);
 	w.key("keys").open('[');
 	for (size_t i = 0; i < s.keys.size(); ++i) {
+		if (s.keys[i].gone)
+			continue;
 		key_fields(w, i, s.keys[i]);
 		optional_integer(w, "file", s.keys[i].file);
 		w.close('}');

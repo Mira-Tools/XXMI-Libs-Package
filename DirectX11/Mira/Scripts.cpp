@@ -6,9 +6,11 @@
 #include "KnownCast.h"
 #include "MediaScript.h"
 #include "Options.h"
-#include "Packs.h"
+#include "PackCommand.h"
+#include "PackSwitch.h"
 #include "Perf.h"
 #include "PerfCommand.h"
+#include "SettingsFiles.h"
 #include "Stage.h"
 #include "unreal/Runtime.h"
 
@@ -108,13 +110,14 @@ struct Script {
 	uint32_t next = None;    // the next file in the same namespace
 	const ScriptClock *clock = nullptr;
 	bool animated = false;   // has [NativeAnimation...] sections, so its own time stays alone
+	bool silent = false;     // below a folder with the marker
 };
 struct KeySection {
 	std::wstring id; // the engine only keeps the sections while it loads them
 	uint32_t script;
 	KeyOverrideType type;
 	std::shared_ptr<KeyOverrideBase> key;
-	bool bound;
+	bool bound; // unless its Mod is silenced, see keys_open()
 	std::vector<std::string> keys, back; // of a bound one
 };
 enum class Animated { Track, Curve, Motion };
@@ -129,7 +132,21 @@ struct State {
 
 	std::vector<Script> files;
 	std::unordered_map<uint64_t, uint32_t> by_namespace; // its first file
+
+	// Mods that can be switched off while the game goes on:
 	PackFolders folders;
+	std::map<std::pair<uint32_t, uint32_t>, std::wstring> uses; // from a script of one whose namespace it is, with the first name
+	std::wstring used_space; // the last one that was named, and its first script
+	uint32_t used = None;
+	std::vector<PackNeed> needs;
+	PackChoices choices;
+	std::string choices_text; // of the file they were read from last
+	std::vector<bool> pack_on;
+	std::vector<std::optional<bool>> pack_keys; // nothing where the folders with the marker decide
+	std::vector<bool> pack_next;  // once the rehearsal is over
+	unsigned rehearsal = 0;       // frames it goes on
+	bool packs_due = false;       // some are off since the load, which has to be put into effect
+	bool index_wanted = false;    // somebody looks at them, so finding what belongs to them is next
 	std::vector<KeySection> keys;
 	std::vector<AnimationSection> sections;
 	std::vector<Part> parts;
@@ -185,6 +202,23 @@ std::wstring lower(std::wstring text)
 }
 
 std::wstring wide(std::string_view text) { return utf8_to_wstring(text.data(), text.data() + text.size()); }
+
+std::vector<std::function<void()>> &switched()
+{
+	static auto &listeners = *new std::vector<std::function<void()>>;
+	return listeners;
+}
+
+// Whether the keys of a script do anything at the keyboard.
+bool keys_open(uint32_t script)
+{
+	const auto &s = state();
+	if (script == None)
+		return true;
+	const uint32_t pack = s.folders.Of(script);
+	const bool open = !s.files[script].silent;
+	return pack == NoPack ? open : s.pack_on[pack] && s.pack_keys[pack].value_or(open);
+}
 
 void warn(const std::wstring &what)
 {
@@ -342,7 +376,8 @@ Control::KeyItem describe(const KeySection &section)
 	out.scope = script_scope(section.script);
 	out.section = section_name(section.id, wcslen(L"Key"), script);
 	out.type = utf8(lookup_enum_name(KeyOverrideTypeNames, section.type));
-	if (section.bound) {
+	out.gone = !PackOn(section.script);
+	if (section.bound && keys_open(section.script)) {
 		out.keys = section.keys;
 		if (section.type == KeyOverrideType::CYCLE)
 			out.back = section.back;
@@ -450,6 +485,8 @@ public:
 		auto &s = state();
 		if (index >= s.keys.size())
 			return Error::NotFound;
+		if (!PackOn(s.keys[index].script))
+			return Error::Inactive;
 		auto *base = s.keys[index].key.get();
 		if (auto *cycle = dynamic_cast<KeyOverrideCycle *>(base))
 			return MiraKeyAccess::press(*cycle, back, s.device);
@@ -491,6 +528,8 @@ public:
 			for (const auto &section : s.keys)
 				if (auto *key = dynamic_cast<KeyOverride *>(section.key.get()); key && MiraKeyAccess::active(*key))
 					key->UpEvent(s.device);
+		if (hide && s.rehearsal)
+			s.rehearsal = 1; // there is nothing to rehearse with
 		log(hide ? "Mods hidden" : "Mods shown");
 		return true;
 	}
@@ -508,6 +547,21 @@ class UserKey : public InputListener {
 		if (!state().fresh)
 			press();
 	}
+};
+
+// A key of a script, which works as long as its Mod is on and, at the keyboard, not silenced.
+class ScriptKey final : public InputListener {
+	std::shared_ptr<InputListener> key;
+	uint32_t script;
+	bool own; // the user's own binding, which a silenced Mod still has
+public:
+	ScriptKey(std::shared_ptr<InputListener> key, uint32_t script, bool own) : key(std::move(key)), script(script), own(own) {}
+	void DownEvent(HackerDevice *device) override
+	{
+		if (own ? PackOn(script) : keys_open(script))
+			key->DownEvent(device);
+	}
+	void UpEvent(HackerDevice *device) override { key->UpEvent(device); }
 };
 
 class ModsKey final : public UserKey {
@@ -529,6 +583,8 @@ public:
 			return;
 		auto &animations = *state().animations;
 		const auto &row = animations.tracks()[track];
+		if (row.suspended)
+			return;
 		switch (bind.action) {
 		case Bind::Toggle:
 			if (row.active && !row.paused) animations.pause(track);
@@ -568,7 +624,7 @@ void bind_mods_key()
 		if (s.mods_key_lost.empty() && codes(setting(L"Hunting", key)) == wanted)
 			s.mods_key_lost = row;
 	for (uint32_t i = 0; i < s.keys.size() && s.mods_key_lost.empty() && s.mods_key_owner == None; ++i) {
-		if (!s.keys[i].bound)
+		if (!s.keys[i].bound || !keys_open(s.keys[i].script))
 			continue;
 		for (const auto *list : {&s.keys[i].keys, &s.keys[i].back})
 			for (const auto &chord : *list)
@@ -612,9 +668,9 @@ void bind_user_keys()
 				continue;
 			auto cycle = std::dynamic_pointer_cast<KeyOverrideCycle>(section.key);
 			if (bind.action == Bind::Press)
-				register_key(name.c_str(), bind.key, section.key);
+				register_key(name.c_str(), bind.key, std::make_shared<ScriptKey>(section.key, section.script, true));
 			else if (cycle)
-				register_key(name.c_str(), bind.key, std::make_shared<KeyOverrideCycleBack>(cycle));
+				register_key(name.c_str(), bind.key, std::make_shared<ScriptKey>(std::make_shared<KeyOverrideCycleBack>(cycle), section.script, true));
 			else
 				break;
 			return false;
@@ -629,9 +685,32 @@ std::string file_text(const std::wstring &path)
 	return in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string();
 }
 
+std::filesystem::path packs_file()
+{
+	wchar_t path[MAX_PATH];
+	return GetModuleFileName(migoto_handle, path, MAX_PATH) ? std::filesystem::path(path).replace_filename(L"mira-packs.ini") : std::filesystem::path();
+}
+
+// Mods that the user has switched off. What a tool has switched since stays until the file is another one.
+void read_choices()
+{
+	auto &s = state();
+	auto &outcome = SettingsFiles::Begin("packs");
+	const auto text = file_text(packs_file());
+	if (text == s.choices_text)
+		return;
+	if (const auto error = ReadPackChoices(text, s.choices); error.empty()) {
+		s.choices_text = text;
+	} else {
+		outcome.refuse("mira-packs.ini", error);
+		warn(L"mira-packs.ini: " + wide(error) + L", the previous choices stay in effect");
+	}
+}
+
 void read_settings()
 {
 	auto &s = state();
+	read_choices();
 	wchar_t folder[MAX_PATH];
 	if (!GetModuleFileName(migoto_handle, folder, MAX_PATH))
 		return;
@@ -652,16 +731,213 @@ void read_settings()
 	s.pipe_tried = false;
 }
 
+const std::vector<std::string> &pack_names()
+{
+	auto &s = state();
+	if (s.pack_names.empty())
+		for (const auto &pack : s.folders.packs)
+			s.pack_names.push_back(ClientPath(pack.path));
+	return s.pack_names;
+}
+
 std::optional<std::string> perf(const Control::Call &call)
 {
 	auto &s = state();
 	if (s.script_names.empty())
 		for (const auto &file : s.files)
 			s.script_names.push_back(ClientPath(file.path));
-	if (s.pack_names.empty())
-		for (const auto &pack : s.folders.packs)
-			s.pack_names.push_back(ClientPath(pack.path));
-	return Perf::Command(call, {s.script_names, s.pack_names, s.generation, hidden, GameInFront, [](bool hide) { engine.hide(hide); }});
+	return Perf::Command(call, {s.script_names, pack_names(), s.generation, hidden, GameInFront, [](bool hide) { engine.hide(hide); }});
+}
+
+// ---- Mods that are switched off and on ----
+
+// How long a Mod rehearses. In the first frame it may only find out that it is there, in the second it gathers its
+// skeleton, which is passed on at the end of it, and one is to spare.
+constexpr unsigned RehearsalFrames = 3;
+
+// What was made from the scripts for clients is another one now.
+void keys_changed()
+{
+	auto &s = state();
+	s.list.reset();
+	s.hotkeys.reset();
+	s.hotkey_files.clear();
+	++s.generation;
+}
+
+// A held key is let go, as nothing else would do it any more.
+template <class Of> void release_keys(Of &&of)
+{
+	auto &s = state();
+	for (const auto &section : s.keys)
+		if (auto *key = dynamic_cast<KeyOverride *>(section.key.get()); key && MiraKeyAccess::active(*key) && of(section.script))
+			key->UpEvent(s.device);
+}
+
+// Everything but the engine's lists follows s.pack_on.
+void follow_packs()
+{
+	auto &s = state();
+	const auto off = [](uint32_t script) { return !PackOn(script); };
+	s.animations->suspend(off);
+	if (media_in_use)
+		SilenceMedia(off);
+	for (const auto &then : switched())
+		then();
+}
+
+void settle_packs()
+{
+	auto &s = state();
+	s.rehearsal = 0;
+	release_keys([&](uint32_t script) { const auto pack = s.folders.Of(script); return pack != NoPack && s.pack_on[pack] && !s.pack_next[pack]; });
+	s.pack_on = s.pack_next;
+	std::vector<Packs::Part> parts;
+	for (const bool on : s.pack_on)
+		parts.push_back(on ? Packs::Part::On : Packs::Part::Off);
+	Packs::Apply(s.folders, parts, s.device);
+	follow_packs();
+	keys_changed();
+	LogInfo("Mods switched: %Iu of %Iu off\n", size_t(std::count(s.pack_on.begin(), s.pack_on.end(), false)), s.pack_on.size());
+}
+
+// Puts s.choices into effect, after a rehearsal if one of these Mods can have any.
+void switch_packs()
+{
+	auto &s = state();
+	if (s.rehearsal)
+		settle_packs();
+	s.pack_next.clear();
+	for (const auto &pack : s.folders.packs)
+		s.pack_next.push_back(s.choices.On(FoldedPath(pack.path)));
+	if (s.pack_next == s.pack_on)
+		return;
+	bool added = false;
+	std::vector<Packs::Part> parts;
+	for (size_t i = 0; i < s.pack_on.size(); ++i) {
+		added |= s.pack_next[i] && !s.pack_on[i];
+		parts.push_back(s.pack_on[i] ? s.pack_next[i] ? Packs::Part::On : Packs::Part::Leaves : s.pack_next[i] ? Packs::Part::Rehearses : Packs::Part::Off);
+	}
+	if (!added || !Packs::host.rehearse || hidden)
+		return settle_packs();
+	Packs::Apply(s.folders, parts, s.device);
+	s.rehearsal = RehearsalFrames;
+}
+
+// Puts what s.choices says about keys into effect.
+void switch_pack_keys()
+{
+	auto &s = state();
+	std::vector<std::optional<bool>> keys;
+	for (const auto &pack : s.folders.packs)
+		keys.push_back(PackChoices::For(s.choices.keys, FoldedPath(pack.path)));
+	if (keys == s.pack_keys)
+		return;
+	const bool loading = s.pack_keys.size() != keys.size();
+	s.pack_keys = std::move(keys);
+	if (loading)
+		return;
+	release_keys([](uint32_t script) { return !keys_open(script); });
+	keys_changed();
+}
+
+std::optional<Control::Reply> pack(const Control::Call &call)
+{
+	using namespace Control;
+	auto &s = state();
+	static LARGE_INTEGER began, frequency;
+	const auto done = [&] {
+		LARGE_INTEGER now;
+		QueryPerformanceCounter(&now);
+		return reload_reply(call.id, {true, {}, s.generation, uint32_t(s.files.size()), s.warnings, double(now.QuadPart - began.QuadPart) * 1000 / double(frequency.QuadPart)});
+	};
+	if (call.again)
+		return s.rehearsal ? std::optional<Reply>() : done();
+	const auto request = parse_pack(call.args);
+	if (!request)
+		return error_reply(call.id, Error::Malformed);
+	const auto &names = pack_names();
+	if (request->kind == PackRequest::List) {
+		s.index_wanted = true; // one of them is likely to be switched next
+		std::vector<PackRow> rows(s.folders.packs.size());
+		for (size_t i = 0; i < rows.size(); ++i)
+			rows[i] = {names[i], s.pack_on[i], s.pack_keys[i].value_or(false), s.folders.packs[i].scripts};
+		for (size_t i = 0; i < s.files.size(); ++i)
+			if (const auto pack = s.folders.Of(uint32_t(i)); pack != NoPack && !s.pack_keys[pack])
+				rows[pack].keys |= !s.files[i].silent; // as long as any script of it has its own
+		for (const auto &section : s.keys)
+			if (const auto pack = s.folders.Of(section.script); pack != NoPack)
+				++rows[pack].bindings;
+		for (const auto &need : s.needs) {
+			// Only the last one that is left of those that could do has to stay:
+			uint32_t last = NoPack, count = 0;
+			for (const auto i : need.providers)
+				if (s.pack_on[i])
+					last = i, ++count;
+			if (s.pack_on[need.user] && count == 1)
+				if (auto &by = rows[last].required_by; by.empty() || by.back() != need.user)
+					by.push_back(need.user);
+		}
+		return Reply([id = std::string(call.id), generation = s.generation, rows = std::move(rows)] { return packs_reply(id, generation, rows); });
+	}
+	if (request->generation != s.generation)
+		return error_reply(call.id, Error::Stale);
+	for (const auto *list : {&request->on, &request->off})
+		for (const auto i : *list)
+			if (i >= names.size())
+				return error_reply(call.id, Error::NotFound);
+	QueryPerformanceFrequency(&frequency);
+	QueryPerformanceCounter(&began);
+	if (request->kind == PackRequest::Keys) {
+		for (const auto *list : {&request->on, &request->off})
+			for (const auto i : *list)
+				s.choices.keys[FoldedPath(s.folders.packs[i].path)] = list == &request->on;
+		switch_pack_keys();
+		return done();
+	}
+	if (const auto blocking = BrokenNeeds(s.pack_on, s.needs, {request->off.begin(), request->off.end()}); !blocking.empty() && !request->force) {
+		for (const auto *need : blocking)
+			engine.log("Mod kept for " + names[need->user] + " name=" + need->name);
+		return required_reply(call.id, names, blocking);
+	}
+	for (const auto i : request->on)
+		PackChoices::Choose(s.choices.on, FoldedPath(s.folders.packs[i].path), true, true);
+	for (const auto i : request->off)
+		PackChoices::Choose(s.choices.on, FoldedPath(s.folders.packs[i].path), false, true);
+	switch_packs();
+	return s.rehearsal ? std::optional<Reply>() : done();
+}
+
+const bool packs_known = SettingsFiles::Add("packs", [] { return std::vector<std::filesystem::path>{packs_file()}; }, [] {
+	read_choices();
+	if (!GetHost().ready())
+		return;
+	switch_pack_keys();
+	switch_packs();
+});
+
+// Which Mods would miss something without another one.
+void find_needs()
+{
+	auto &s = state();
+	std::map<std::pair<uint32_t, std::vector<uint32_t>>, std::string> found;
+	for (const auto &[pair, name] : s.uses) {
+		const uint32_t user = s.folders.Of(pair.first);
+		if (user == NoPack)
+			continue;
+		std::set<uint32_t> givers;
+		for (uint32_t i = pair.second; i != None; i = s.files[i].next)
+			givers.insert(s.folders.Of(i));
+		if (givers.contains(user) || givers.contains(NoPack))
+			continue;
+		auto &known = found[{user, {givers.begin(), givers.end()}}];
+		if (const auto text = utf8(name); known.empty() || text < known)
+			known = text;
+	}
+	s.needs.clear();
+	for (auto &[key, name] : found)
+		s.needs.push_back({key.first, key.second, std::move(name)});
+	s.uses.clear();
 }
 
 // A track or curve, whose variables are those of its file.
@@ -702,16 +978,16 @@ void add_section(const AnimationSection &section)
 
 	std::string error;
 	if (section.kind == Animated::Curve) {
-		error = s.animations->add_curve(lines, resolve);
+		error = s.animations->add_curve(lines, resolve, section.script);
 	} else if (section.kind == Animated::Motion) {
-		error = s.animations->add_motion_clock(lines, resolve);
+		error = s.animations->add_motion_clock(lines, resolve, section.script);
 	} else {
 		const auto prefix = wcslen(L"NativeAnimation");
 		auto name = section_name(section.id, prefix, script).substr(prefix);
 		const auto source = script ? script->path : L"d3dx.ini";
 		if (name.empty())
 			name = utf8(source.substr(source.find_last_of(L"\\/") + 1));
-		error = s.animations->add_track(utf8(source), name, lines, resolve);
+		error = s.animations->add_track(utf8(source), name, lines, resolve, section.script);
 		SoundTrack sound;
 		if (error.empty() && audible && sound.Parse(section.id.c_str(), space.empty() ? nullptr : &space))
 			s.sounds.emplace_back(s.animations->tracks().size() - 1, std::move(sound));
@@ -747,6 +1023,16 @@ void Loading()
 	s.open = None;
 	parsed_script = None;
 	ForgetNativeSounds();
+	s.folders = {};
+	s.uses.clear();
+	s.used_space.clear();
+	s.used = None;
+	s.needs.clear();
+	s.pack_on.clear();
+	s.pack_keys.clear();
+	s.rehearsal = 0;
+	s.packs_due = s.index_wanted = false;
+	Packs::Forget();
 	// The scripts' operands point into the old tracks until they are gone.
 	s.previous = std::exchange(s.animations, std::make_unique<Animations>());
 	read_settings();
@@ -834,22 +1120,53 @@ void OtherFile(const std::wstring &folder, const wchar_t *name)
 		state().silent.push_back(lower(folder) + L'\\');
 }
 
-bool KeysBound(const std::wstring &path)
+bool KeysBound() { return !state().options.menu_only; }
+
+std::shared_ptr<InputListener> Bound(const wchar_t *section, const std::shared_ptr<InputListener> &key)
+{
+	return std::make_shared<ScriptKey>(key, get_section_script(section), false);
+}
+
+void Needs(const std::wstring &name)
+{
+	auto &s = state();
+	const size_t from = name.find(L'\\') + 1, to = name.rfind(L'\\');
+	if (parsed_script == None || !from || to < from)
+		return;
+	// Nearly all of them name the framework, line after line:
+	if (name.compare(from, to - from, s.used_space)) {
+		s.used_space = name.substr(from, to - from);
+		s.used = first_file(s.used_space);
+		// What is outside of Mods cannot be switched off.
+		if (s.used != None && s.files[s.used].next == None && fast_wcsnicmp(s.files[s.used].path.c_str(), L"Mods\\", 5))
+			s.used = None;
+	}
+	if (s.used != None && s.used != parsed_script)
+		s.uses.try_emplace({parsed_script, s.used}, name);
+}
+
+void Needs(const CustomResource &resource)
+{
+	if (resource.filename.empty() && !resource.initial_data_size && !resource.media)
+		Needs(resource.name);
+}
+
+uint32_t PackOf(uint32_t script) { return state().folders.Of(script); }
+
+bool PackOn(uint32_t script)
 {
 	const auto &s = state();
-	if (s.options.menu_only)
-		return false;
-	if (s.silent.empty())
-		return true;
-	const auto low = lower(path);
-	return std::none_of(s.silent.begin(), s.silent.end(), [&](const auto &folder) { return low.starts_with(folder); });
+	const uint32_t pack = s.folders.Of(script);
+	return pack == NoPack || s.pack_on[pack];
 }
+
+void OnPacksSwitched(std::function<void()> then) { switched().push_back(std::move(then)); }
 
 void Key(const wchar_t *section, KeyOverrideType type, const std::shared_ptr<KeyOverrideBase> &key)
 {
 	auto &s = state();
 	const auto script = get_section_script(section);
-	auto &added = s.keys.emplace_back(KeySection{section, script, type, key, KeysBound(script == None ? std::wstring() : s.files[script].path)});
+	auto &added = s.keys.emplace_back(KeySection{section, script, type, key, KeysBound()});
 	if (added.bound) {
 		added.keys = chords(section, L"Key");
 		added.back = chords(section, L"Back");
@@ -884,7 +1201,7 @@ const ScriptClock *Clock(const std::wstring *name_space)
 	if (file.animated || fast_wcsnicmp(file.path.c_str(), L"Mods\\", 5))
 		return nullptr;
 	if (!file.clock)
-		file.clock = s.animations->script_clock(utf8(file.path), utf8(file.path.substr(file.path.find_last_of(L'\\') + 1)));
+		file.clock = s.animations->script_clock(utf8(file.path), utf8(file.path.substr(file.path.find_last_of(L'\\') + 1)), index);
 	return file.clock;
 }
 
@@ -893,6 +1210,22 @@ void Loaded()
 	auto &s = state();
 	s.section = nullptr;
 	s.lines = nullptr;
+	parsed_script = None;
+	std::vector<std::wstring> paths;
+	for (auto &file : s.files) {
+		paths.push_back(file.path);
+		if (!s.silent.empty()) {
+			const auto low = lower(file.path);
+			file.silent = std::any_of(s.silent.begin(), s.silent.end(), [&](const auto &folder) { return low.starts_with(folder); });
+		}
+	}
+	s.folders = PackFolders::From(paths);
+	Perf::SetScripts(s.folders.owners, uint32_t(s.folders.packs.size()));
+	find_needs();
+	for (const auto &pack : s.folders.packs)
+		s.pack_on.push_back(s.choices.On(FoldedPath(pack.path)));
+	s.packs_due = std::find(s.pack_on.begin(), s.pack_on.end(), false) != s.pack_on.end();
+	switch_pack_keys();
 	for (const auto &section : s.sections)
 		add_section(section);
 	if (const size_t dropped = s.animations->finish(s.previous.get()))
@@ -900,12 +1233,6 @@ void Loaded()
 	s.previous.reset();
 	s.parts = {};
 	s.sections = {};
-	parsed_script = None;
-	std::vector<std::wstring> paths;
-	for (const auto &file : s.files)
-		paths.push_back(file.path);
-	s.folders = PackFolders::Of(paths);
-	Perf::SetScripts(s.folders.owners, uint32_t(s.folders.packs.size()));
 	if (!s.options.reload_key.empty())
 		register_key(L"reload_key", s.options.reload_key, std::make_shared<ReloadKey>());
 	bind_mods_key();
@@ -915,10 +1242,25 @@ void Loaded()
 	s.fresh = true;
 }
 
+// Mods that are off from the start. Their sections are only complete by now, and nothing of them has run.
+static void packs_loaded()
+{
+	auto &s = state();
+	if (!std::exchange(s.packs_due, false))
+		return;
+	std::vector<Packs::Part> parts;
+	for (const bool on : s.pack_on)
+		parts.push_back(on ? Packs::Part::On : Packs::Part::Off);
+	Packs::Apply(s.folders, parts, s.device);
+	follow_packs();
+	LogInfo("Mods off since the load: %Iu of %Iu\n", size_t(std::count(s.pack_on.begin(), s.pack_on.end(), false)), s.pack_on.size());
+}
+
 void Reloaded(float seconds)
 {
 	Unreal::Reload();
 	auto &s = state();
+	packs_loaded();
 	if (hidden) {
 		hidden = false;
 		GetHost().hide_mods(false);
@@ -935,6 +1277,13 @@ void FrameBegin(HackerDevice *device)
 	s.device = device;
 	if (!host.ready())
 		return;
+	packs_loaded();
+	if (s.rehearsal && !--s.rehearsal)
+		settle_packs();
+	if (s.index_wanted) {
+		const Control::Share share;
+		s.index_wanted = !Packs::Index(s.folders, &share);
+	}
 	s.animations->observe(host.frame());
 	if (Perf::active)
 		if (const auto hide = Perf::Frame(hidden, s.generation, GameInFront, [](const std::string &line) { engine.log(line); }))
@@ -946,6 +1295,8 @@ void FrameBegin(HackerDevice *device)
 			Control::RegisterCommands();
 			Control::add_command("perf", perf);
 			Control::add_feature("perf");
+			Control::add_command("pack", pack);
+			Control::add_feature("pack");
 			s.service.start(engine, host.version);
 		} else {
 			s.service.stop();
@@ -961,7 +1312,7 @@ void FrameBegin(HackerDevice *device)
 	// A sound that is not followed falls silent by itself.
 	if (!hidden)
 		for (auto &[index, sound] : s.sounds)
-			if (const auto &track = s.animations->tracks()[index]; track.active && !track.paused && !track.stopped && !track.finished)
+			if (const auto &track = s.animations->tracks()[index]; track.active && !track.paused && !track.stopped && !track.finished && !track.suspended)
 				sound.Follow(device, track.seconds, track.speed);
 }
 
