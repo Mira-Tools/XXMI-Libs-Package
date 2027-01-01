@@ -42,6 +42,8 @@ Every reply has `protocol` (always `1`), `id`, `ok` and, when `ok` is `false`, `
 | `mods hide`, `mods show` | Hides or shows every Mod, as `mods_key` does. |
 | `hotkeys` | Lists the key bindings, their files and conflicts. |
 | `files <generation> <offset>` | Lists the loaded scripts one page at a time. |
+| `matches [<generation> <offset>]` | Counts the sections that match the game, for each script, one page at a time. |
+| `matches <generation> <script> <offset>` | Lists the sections of one script, one page at a time. |
 | `list` | Lists script keys with their variables, animation tracks and menus. |
 | `key <generation> <key> [back]` | Uses a script key once. |
 | `set <generation> <variable>=<value> ...` | Sets variables of script keys, all of them or none. |
@@ -91,6 +93,45 @@ Reload settled request=<ids> ok=1 generation=<n> scripts=<n> failures=<n> ms=<ms
 ### files
 
 Take `generation` from `status` and start at offset `0`. Use each non-null `next` as the next offset. A page has up to 512 paths, relative to the runtime's folder, in load order. A nonzero offset at or beyond the end returns `range`. On `stale` start again. Paths that lead outside the folder are left out.
+
+### matches
+
+Tells which `[TextureOverride…]` sections match anything in the game, and which go by the new hash of their mesh after an update. [match.md](match.md) explains how that is found out. `features` has `matches`.
+
+`matches` alone returns the first page for the present generation. Use each non-null `next` as the next offset, together with the `generation` of the first page. A page has up to 512 entries. A nonzero offset at or beyond the end returns `range`, a script that does not exist `not_found`, and after a reload both forms return `stale`.
+
+```json
+{"protocol":1,"id":"m1","ok":true,"generation":2,"frame":5012,"remap":true,"disabled":null,
+ "meshes":214,"meshHits":40,"remapped":8,"suspected":3,"textures":900,"textureHits":310,
+ "bones":{"agree":8,"compared":8,"usable":true},
+ "scripts":[
+  {"index":0,"path":"Mods\\Role\\Coat\\mod.ini","meshes":8,"meshHits":8,"remapped":8,"suspected":0,"textures":12,"textureHits":9,"doubt":null}],
+ "next":null}
+```
+
+| Field | Meaning |
+|---|---|
+| `frame` | The present frame, on the same scale as `first` and `last` below. |
+| `remap` | `false` with `remap = 0` in `mira-match.ini`: meshes are found but sections stay with their own hash. |
+| `disabled` | `null`, or why meshes are not looked for at all: `watch` for `watch = 0`, `track_region_hashes` for that setting in `d3dx.ini`. The hits are counted all the same. |
+| `meshes`, `meshHits` | Sections with `match_first_index` or `match_index_count`, and those that matched in this run, under either hash. |
+| `remapped` | Sections that go by a new hash. |
+| `suspected`, `doubt` | Sections whose mesh seems to be in the game under another hash without being certain enough, and [why](match.md#what-a-mod-takes-from-the-original-mesh) for the last of them. |
+| `textures`, `textureHits` | The other sections with a `hash`. |
+| `bones` | Whether the bone counts of scripts hold for meshes they still match: how many of those compared agree. They are of no use once three or more were compared and none agrees. |
+| `index` | The `<script>` argument. |
+| `path` | The same text as in `files`. `d3dx.ini`, which `files` leaves out, for sections of its own, and `null` for a script outside the runtime's folder. |
+
+The numbers at the top are those of all scripts, on every page. Only scripts with such a section are listed.
+
+```json
+{"protocol":1,"id":"m2","ok":true,"generation":2,"frame":5040,"script":0,"path":"Mods\\Role\\Coat\\mod.ini",
+ "sections":[
+  {"section":"textureoverridecomponent0","type":"mesh","hash":"1a2b3c4d","current":"5e6f7a8b","doubt":null,"first":12,"last":5040}],
+ "next":null}
+```
+
+`hash` is the one in the script and `current` the one the section goes by now, the same unless it was remapped. `type` is `mesh` or `texture`. `first` and `last` are the frames of the first and the last match in this run, or `null`.
 
 ### list
 
@@ -181,16 +222,16 @@ For the [free camera](camera.md), with the feature `camera`. It needs `mira-came
 | `unknown_command` | This build does not know the command. |
 | `not_ready` | The Mods are not loaded yet. |
 | `stale` | The generation does not match. List again. |
-| `not_found` | There is no key, variable, track or control with that index. |
+| `not_found` | There is no key, variable, track, control or script with that index. |
 | `unsupported` | A `hold` key, `back` on a key that is not a cycle, `stop` for a track without a duration, or a control of the other kind. |
 | `inactive` | `pause` for a track that is not selected, stopped or finished, or a menu that is not active. |
 | `unavailable` | The key or control does nothing now. |
-| `range` | A speed outside 0.1 to 4, a slider value or file offset out of bounds, or any button or slider while there are no menus. |
+| `range` | A speed outside 0.1 to 4, a slider value or an offset out of bounds, or any button or slider while there are no menus. |
 | `menu_disabled` | The menus are switched off. |
 | `mods_hidden` | Keys, variables and tracks do not change while the Mods are hidden. |
 | `failed` | An error stopped the action. |
 | `reload_failed` | Reserved. This engine does not return it. |
-| `too_large` | The `hotkeys` snapshot or a single path does not fit in a reply. |
+| `too_large` | The `hotkeys` snapshot, a single path or a single section does not fit in a reply. |
 | `timeout` | The game did not handle the request in time: 10 seconds, or 120 for a reload. |
 | `closing` | The runtime is closing the pipe. |
 

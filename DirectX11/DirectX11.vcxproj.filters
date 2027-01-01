@@ -243,6 +243,9 @@
     <ClCompile Include="Mira\Match.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\MatchCommand.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
     <ClCompile Include="Mira\MatchMesh.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
@@ -532,6 +535,9 @@
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\MatchTally.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\MatchCommand.h">
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\MatchMesh.h">

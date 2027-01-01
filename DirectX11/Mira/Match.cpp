@@ -1,6 +1,8 @@
 #include "Match.h"
 
+#include "MatchCommand.h"
 #include "MatchMesh.h"
+#include "Scripts.h"
 
 #include "globals.h"
 #include "CommandList.h"
@@ -20,7 +22,6 @@ namespace {
 
 constexpr float ShapeKeyLoader = 3381.3333f; // the filter_index WWMI gives the game's shader
 constexpr uint32_t SaveInterval = 600;       // frames, for what can wait
-constexpr wchar_t MainScript[] = L"d3dx.ini"; // whose sections have no namespace
 
 // A section as the config parser keeps it until the next load.
 struct Place {
@@ -226,7 +227,8 @@ Engine &engine = *new Engine;
 Rules &rules = *new Rules(engine, filter);
 MeshReader &reader = *new MeshReader;
 bool loaded, by_vertex_buffer;
-uint32_t told; // of how many meshes the log has the comparison of bones
+const char *disabled; // what keeps meshes from being looked for
+uint32_t told;        // of how many meshes the log has the comparison of bones
 uint32_t frame;
 std::wstring folder; // of the runtime, with a backslash
 
@@ -387,6 +389,71 @@ void tell_bones()
 		LogInfo("Match: bone counts agree for %u of %u meshes the scripts know\n", check.agree, check.compared);
 }
 
+std::vector<ScriptMatches> count_scripts()
+{
+	std::vector<ScriptMatches> out(engine.scripts.size());
+	for (const auto &[hash, list] : G->mTextureOverrideMap) {
+		for (const TextureOverride &t : list) {
+			if (t.tally.script >= out.size())
+				continue;
+			ScriptMatches &s = out[t.tally.script];
+			if (!names_mesh(t)) {
+				s.textures++;
+				s.texture_hits += t.tally.first != 0;
+				continue;
+			}
+			s.meshes++;
+			s.mesh_hits += t.tally.first != 0;
+			const Rules::State state = rules.state(hash, t.tally.script);
+			s.remapped += state.remapped;
+			if (!state.remapped && state.doubt != Doubt::None && state.doubt != Doubt::Watching) {
+				s.suspected++;
+				s.doubt = state.doubt;
+			}
+		}
+	}
+	return out;
+}
+
+// For the control channel, which asks on the render thread.
+class Answers final : public Source {
+public:
+	Overview overview() override { return {G->frame_no + 1, rules.settings().remap, disabled, rules.bone_check()}; }
+	std::vector<ScriptMatches> scripts() override
+	{
+		std::vector<ScriptMatches> out = count_scripts();
+		for (size_t i = 0; i < out.size(); i++)
+			out[i].path = engine.scripts[i].empty() ? "d3dx.ini" : Mira::Scripts::ClientPath(engine.scripts[i]);
+		return out;
+	}
+	std::vector<SectionMatches> sections(uint32_t script) override
+	{
+		std::vector<std::pair<uint32_t, const TextureOverride*>> found;
+		for (const auto &[hash, list] : G->mTextureOverrideMap)
+			for (const TextureOverride &t : list)
+				if (t.tally.script == script)
+					found.push_back({hash, &t});
+		std::ranges::sort(found, {}, [](const auto &s) -> const std::wstring& { return s.second->ini_section; });
+		std::vector<SectionMatches> out;
+		for (const auto &[hash, t] : found) {
+			const Rules::State state = names_mesh(*t) ? rules.state(hash, script) : Rules::State();
+			out.push_back({Mira::Scripts::ClientSection(t->ini_section, wcslen(L"TextureOverride")), hash, state.remapped ? rules.target(hash) : 0,
+				names_mesh(*t), state.doubt, t->tally.first, t->tally.last});
+		}
+		return out;
+	}
+};
+
+void offer_command()
+{
+	static bool offered;
+	if (std::exchange(offered, true))
+		return;
+	static Answers &answers = *new Answers;
+	Control::add_feature("matches");
+	Control::add_command("matches", [](const Control::Call &call) { return std::optional(matches_reply(call, answers)); });
+}
+
 }
 
 void Unloading()
@@ -395,7 +462,7 @@ void Unloading()
 		return;
 	EnterCriticalSectionPretty(&G->mCriticalSection);
 	uint32_t remapped = 0, suspected = 0;
-	for (const ScriptMatches &s : Scripts()) {
+	for (const ScriptMatches &s : count_scripts()) {
 		remapped += s.remapped;
 		suspected += s.suspected;
 	}
@@ -428,6 +495,7 @@ uint32_t Script(const std::wstring &path)
 
 void Loaded()
 {
+	offer_command();
 	EnterCriticalSectionPretty(&G->mCriticalSection);
 	if (folder.empty()) {
 		folder.resize(32768);
@@ -449,19 +517,20 @@ void Loaded()
 				sections.push_back({hash, {t.match_first_index.val, t.match_index_count.val}, t.tally.script});
 		}
 	}
+	const Settings settings = read_settings(read_file(folder + L"mira-match.ini", 65536));
 	// Regions of a buffer have hashes of their own, which are only known for the draws that sections name:
-	if (!sections.empty() && !G->track_region_hashes) {
-		const Settings settings = read_settings(read_file(folder + L"mira-match.ini", 65536));
-		static const std::string version = game_version();
-		Record record;
-		if (settings.watch)
-			record = read_record(read_file(folder + L"mira-remap.txt", size_t(4) << 20)).value_or(Record());
-		rules.load(sections, settings, version, std::move(record));
-		told = rules.bone_check().compared;
-		// The first mesh to compare the bones of turns up during play, where this would take a moment:
-		if (settings.remap && told < BoneCheck::Most)
-			engine.index();
-	}
+	disabled = G->track_region_hashes ? "track_region_hashes" : settings.watch ? nullptr : "watch";
+	if (disabled)
+		sections.clear();
+	static const std::string version = game_version();
+	Record record;
+	if (!sections.empty())
+		record = read_record(read_file(folder + L"mira-remap.txt", size_t(4) << 20)).value_or(Record());
+	rules.load(sections, settings, version, std::move(record));
+	told = rules.bone_check().compared;
+	// The first mesh to compare the bones of turns up during play, where this would take a moment:
+	if (!sections.empty() && settings.remap && told < BoneCheck::Most)
+		engine.index();
 	loaded = true;
 	engine.idle = false;
 	LeaveCriticalSection(&G->mCriticalSection);
@@ -591,53 +660,6 @@ void Exit()
 	DWORD written;
 	_fflush_nolock(LogFile);
 	WriteFile(HANDLE(_get_osfhandle(_fileno(LogFile))), text, size, &written, nullptr);
-}
-
-// ---------------------------------------------------------------- queries
-
-std::vector<ScriptMatches> Scripts()
-{
-	std::vector<ScriptMatches> out(engine.scripts.size());
-	for (size_t i = 0; i < out.size(); i++)
-		out[i].path = engine.scripts[i].empty() ? MainScript : engine.scripts[i];
-	for (const auto &[hash, list] : G->mTextureOverrideMap) {
-		for (const TextureOverride &t : list) {
-			if (t.tally.script >= out.size())
-				continue;
-			ScriptMatches &s = out[t.tally.script];
-			if (!names_mesh(t)) {
-				s.textures++;
-				s.texture_hits += t.tally.first != 0;
-				continue;
-			}
-			s.meshes++;
-			s.mesh_hits += t.tally.first != 0;
-			const Rules::State state = rules.state(hash, t.tally.script);
-			s.remapped += state.remapped;
-			if (!state.remapped && state.doubt != Doubt::None && state.doubt != Doubt::Watching) {
-				s.suspected++;
-				s.doubt = state.doubt;
-			}
-		}
-	}
-	return out;
-}
-
-std::vector<SectionMatches> Sections(const std::wstring &path)
-{
-	std::vector<SectionMatches> out;
-	const auto script = engine.script_ids.find(path == MainScript ? std::wstring() : path);
-	if (script == engine.script_ids.end())
-		return out;
-	for (const auto &[hash, list] : G->mTextureOverrideMap) {
-		for (const TextureOverride &t : list) {
-			if (t.tally.script != script->second)
-				continue;
-			const Rules::State state = names_mesh(t) ? rules.state(hash, t.tally.script) : Rules::State();
-			out.push_back({t.ini_section, hash, state.remapped ? rules.target(hash) : 0, names_mesh(t), state.doubt, t.tally.first, t.tally.last});
-		}
-	}
-	return out;
 }
 
 }

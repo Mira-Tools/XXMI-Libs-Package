@@ -141,7 +141,8 @@ $changed = 0
 	write(root / "Mods/Role/Live/live.ini", reader(""));
 	// Two files in one namespace, each with its own line in [Present].
 	write(root / "Mods/Role/Shared/a.ini", "namespace = SharedPack\n[Constants]\nglobal $a = 0\nglobal $b = 0\n[Present]\n$a = time\n[KeyShared]\nkey = VK_F22\n$a = 0\n$b = 0\n");
-	write(root / "Mods/Role/Shared/b.ini", "namespace = SharedPack\n[Present]\n$b = time\n");
+	write(root / "Mods/Role/Shared/b.ini", "namespace = SharedPack\n[Present]\n$b = time\n[TextureOverrideHair]\nhash = 1a2b3c4d\nmatch_first_index = 0\nmatch_index_count = 3000\n"
+		"[TextureOverrideFace]\nhash = 5e6f7a8b\n");
 	write(root / "Mods/Role/Drive/drive.ini", R"([Constants]
 global persist $amount = 20
 global $out = 0
@@ -203,6 +204,10 @@ $gate = 1
 $ran = 0
 [CommandListRan]
 $ran = $ran + 1
+[TextureOverrideCoat]
+hash = 1a2b3c4e
+match_first_index = 0
+match_index_count = 3000
 )");
 	write(root / "Mods/Role/Quiet/quiet.ini", "[Constants]\nglobal $quiet = 0\n[KeyQuiet]\nkey = VK_F16\ntype = toggle\n$quiet = 1\n");
 	write(root / "Mods/Role/Quiet/mira-menu-only.txt", "");
@@ -330,12 +335,22 @@ int operate(const fs::path &root)
 	for (int tries = 0; tries < 1000 && !has(status, "\"ready\":true"); ++tries, Sleep(5))
 		status = t.ask("status");
 	REQUIRE(has(status, "\"ready\":true") && has(status, "\"hidden\":false,\"menuOnly\":false,\"reloading\":false,\"scripts\":9,"));
-	CHECK(has(status, "\"failures\":0,\"features\":[\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\"]"));
+	CHECK(has(status, "\"failures\":0,\"features\":[\"matches\",\"animation\",\"binds\",\"menu_only\",\"mods_key\",\"set\",\"camera\"]"));
 
 	// ---- What is there ----
 	REQUIRE(t.read());
 	const auto files = t.ask("files " + std::to_string(t.generation) + " 0");
 	CHECK(has(files, R"("files":["Core\\check.ini","Mods\\Role\\Clock\\clock.ini",)") && has(files, "\"next\":null") && !has(files, "old.ini") && !has(files, "d3dx"));
+	// The same paths as in `files`, also where a script has chosen another namespace:
+	const auto matches = t.ask("matches");
+	const std::string shared = R"("Mods\\Role\\Shared\\b.ini")", keyed = R"("Mods\\Role\\Keys\\keys.ini")";
+	CHECK(has(files, shared) && has(files, keyed) && has(matches, "\"path\":" + shared) && has(matches, "\"path\":" + keyed) && has(matches, "\"next\":null"));
+	CHECK(has(matches, R"("remap":true,"disabled":null,"meshes":2,"meshHits":0,"remapped":0,"suspected":0,"textures":1,"textureHits":0,"bones":{"agree":0,"compared":0,"usable":true})"));
+	const int hair = entry(matches, "\"path\":" + shared);
+	const auto sections = t.use("matches", hair, "0");
+	CHECK(has(sections, "\"script\":" + std::to_string(hair) + ",\"path\":" + shared + R"(,"sections":[{"section":"textureoverrideface","type":"texture","hash":"5e6f7a8b",)"));
+	CHECK(has(sections, R"({"section":"textureoverridehair","type":"mesh","hash":"1a2b3c4d","current":"1a2b3c4d","doubt":null,"first":null,"last":null}],"next":null})"));
+	CHECK(refused(t.use("matches", 2), "range") && refused(t.use("matches", 2, "0"), "not_found") && refused(t.ask("matches 99 0"), "stale") && refused(t.ask("matches x"), "malformed"));
 	CHECK(has(t.list, R"("source":"Mods\\Role\\Clock\\clock.ini","name":"clock.ini","group":"","active":true,"paused":false,"speed":1})"));
 	CHECK(t.track("a.ini") >= 0 && t.track("b.ini") >= 0 && t.track("live.ini") >= 0);
 	CHECK(has(t.list, R"("name":"Move","group":"","active":true,"paused":true,"speed":1,"driven":true,"stopped":true,"finished":false})"));
@@ -430,6 +445,7 @@ int operate(const fs::path &root)
 	const auto reloaded = t.ask("reload");
 	CHECK(has(reloaded, "\"ok\":true,\"generation\":" + std::to_string(before + 1) + ",\"scripts\":9,") && number_after(reloaded, "\"ms\":") > 0);
 	CHECK(refused(t.use("key", coat), "stale") && has(t.ask("status"), "\"hidden\":false"));
+	CHECK(refused(t.use("matches", 0), "stale") && has(t.ask("matches"), "\"generation\":" + std::to_string(before + 1)));
 	CHECK(t.value(keys + "coat") == coat_was && t.value(drive + "out") == 22);
 	CHECK(has(t.list, "\"name\":\"clock.ini\",\"group\":\"\",\"active\":true,\"paused\":false,\"speed\":4"));
 	CHECK(t.value("sharedpack\\\\a") == held_a && t.value(live + "changed") == 0 && t.value(clock + "changed") > 0);

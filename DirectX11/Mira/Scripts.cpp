@@ -401,7 +401,7 @@ public:
 		auto &s = state();
 		if (s.paths.empty())
 			for (const auto &file : s.files)
-				if (auto path = relative(utf8(file.path)); !path.empty())
+				if (auto path = ClientPath(file.path); !path.empty())
 					s.paths.push_back(std::move(path));
 		return s.paths;
 	}
@@ -760,6 +760,16 @@ void Key(const wchar_t *section, KeyOverrideType type, const std::shared_ptr<Key
 }
 
 void Warned() { ++state().warnings; }
+
+std::string ClientPath(const std::wstring &path) { return relative(utf8(path)); }
+
+std::string ClientSection(std::wstring section, size_t prefix)
+{
+	std::wstring space;
+	if (get_section_namespace(section.c_str(), &space))
+		section.erase(prefix, space.size() + 2);
+	return utf8(lower(std::move(section)));
+}
 
 const ScriptClock *Clock(const std::wstring *name_space)
 {

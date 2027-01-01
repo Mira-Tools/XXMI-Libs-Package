@@ -181,6 +181,7 @@
     <ClCompile Include="Mira\Match.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
+    <ClCompile Include="Mira\MatchCommand.cpp" />
     <ClCompile Include="Mira\MatchMesh.cpp" />
     <ClCompile Include="Mira\MatchRules.cpp" />
   </ItemGroup>
@@ -287,6 +288,7 @@
     <ClInclude Include="..\vkeys.h" />
     <ClInclude Include="Mira\Match.h" />
     <ClInclude Include="Mira\MatchTally.h" />
+    <ClInclude Include="Mira\MatchCommand.h" />
     <ClInclude Include="Mira\MatchMesh.h" />
     <ClInclude Include="Mira\MatchRules.h" />
   </ItemGroup>

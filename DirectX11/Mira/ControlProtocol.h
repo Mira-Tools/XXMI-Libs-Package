@@ -47,6 +47,8 @@ struct Parsed {
 // `custom` tells whether another module added that command.
 Parsed parse(std::string_view message, const std::function<bool(std::string_view)> &custom = {});
 std::string_view command_name(const Request &request);
+// A number in a request: decimal without sign or leading zeros.
+bool whole(std::string_view text, uint32_t &out);
 
 // State the frame thread publishes for the pipe.
 struct Status {

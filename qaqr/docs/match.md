@@ -13,21 +13,7 @@ watch = 0   ; do not look for meshes at all, only count
 
 For every section: whether it matched anything the scripts checked in this run, and the frames of the first and the last match. It costs one store next to data the match has just read, and is kept across reloads.
 
-`Mira::Match::Scripts()` in `DirectX11/Mira/Match.h` returns this per script, with paths relative to the runtime's folder:
-
-| Field | Meaning |
-| --- | --- |
-| `meshes` | sections with `match_first_index` or `match_index_count` |
-| `mesh_hits` | of those, how many matched, under either hash |
-| `remapped` | how many go by a new hash |
-| `suspected`, `doubt` | how many seem to have a mesh in the game that is not certain enough, and why |
-| `textures`, `texture_hits` | the other sections with a hash |
-
-`Sections(path)` returns the sections of one script. Both are for the render thread. The control channel can offer them as `matches`:
-
-```cpp
-Mira::Control::add_command("matches", [](const Mira::Control::Call &call) { /* Mira::Match::Scripts() */ });
-```
+The [`matches`](control.md#matches) command of the control channel returns all of it, per script and per section.
 
 ## When a mesh is recognised
 
@@ -94,4 +80,4 @@ The line before the last comes with each reload, and in a shorter form when the 
 * A hash that was in the game with the present version of its program is not looked for again. If the game replaces a mesh without replacing its program, delete `mira-remap.txt`.
 * With `track_region_hashes` only the counts are kept, as parts of a buffer have hashes of their own there.
 * Textures keep their hashes. Sections with `match_…` conditions instead of a hash are not counted.
-* `DirectX11/Mira/MatchRules.*` knows neither the engine nor the graphics API. `Match.cpp` is the part for 3DMigoto's sections and works wherever its command lists do; `MatchMesh.cpp` reads the game's buffers through Direct3D 11.
+* `DirectX11/Mira/MatchRules.*` knows neither the engine nor the graphics API. `Match.cpp` is the part for 3DMigoto's sections and works wherever its command lists do; `MatchMesh.cpp` reads the game's buffers through Direct3D 11, and `MatchCommand.cpp` writes the replies of the control channel.

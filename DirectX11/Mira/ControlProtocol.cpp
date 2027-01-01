@@ -25,7 +25,8 @@ bool valid_id(std::string_view id)
 	});
 }
 
-// Decimal without sign or leading zeros.
+}
+
 bool whole(std::string_view text, uint32_t &out)
 {
 	if (text.empty() || text.size() > 10 || (text.size() > 1 && text.front() == '0'))
@@ -41,6 +42,8 @@ bool whole(std::string_view text, uint32_t &out)
 	out = uint32_t(n);
 	return true;
 }
+
+namespace {
 
 bool real(std::string_view text, float &out)
 {

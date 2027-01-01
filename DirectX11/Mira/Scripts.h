@@ -50,6 +50,14 @@ void Loaded();
 // After the [Constants] list of a reload has run.
 void Reloaded(float seconds);
 
+// ---- For other modules' commands ----
+// The path of a script as `files` has it: relative to the runtime's folder, and
+// empty outside of it.
+std::string ClientPath(const std::wstring &path);
+// The name of a section in lower case and without the namespace, which follows
+// after the `prefix` characters that say what kind it is.
+std::string ClientSection(std::wstring section, size_t prefix);
+
 // The clock that `time` and `frame_number` read in this place, or null.
 const ScriptClock *Clock(const std::wstring *name_space);
 

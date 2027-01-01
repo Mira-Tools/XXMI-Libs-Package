@@ -182,6 +182,7 @@ ini_params = 120
 recursive_include = 1
 [Logging]
 calls = 1
+unbuffered = 1
 )");
 	// The parts of WWMI that lead to the sections of a mod:
 	write(folder / "Core/Framework.ini", R"(namespace=WWMIv1

@@ -3,10 +3,13 @@
 // The cases of the protocol follow EFMR, tests/control.cpp (MIT License,
 // Copyright (c) 2026 QAQ-Revival).
 
+#define NOMINMAX
 #include "../../DirectX11/Mira/Animation.cpp"
 #include "../../DirectX11/Mira/ControlProtocol.cpp"
 #include "../../DirectX11/Mira/ControlPipe.cpp"
 #include "../../DirectX11/Mira/Control.cpp"
+#include "../../DirectX11/Mira/MatchRules.cpp"
+#include "../../DirectX11/Mira/MatchCommand.cpp"
 
 #include <aclapi.h>
 
@@ -475,9 +478,66 @@ int service()
 	return 0;
 }
 
+// The `matches` command, with made-up counts.
+struct Counted : Match::Source {
+	std::vector<Match::ScriptMatches> rows;
+	std::vector<Match::SectionMatches> lines;
+	Match::Overview all{5000, true, nullptr, {2, 3}};
+	Match::Overview overview() override { return all; }
+	std::vector<Match::ScriptMatches> scripts() override { return rows; }
+	std::vector<Match::SectionMatches> sections(uint32_t script) override { return script ? std::vector<Match::SectionMatches>() : lines; }
+};
+
+int matches()
+{
+	Counted source;
+	const auto ask = [&](std::vector<std::string> args) { return Match::matches_reply({"m", args, 7, false, false}, source); };
+	const auto fails = [&](std::vector<std::string> args, Error error) { return ask(std::move(args)) == error_reply("m", error); };
+	const std::string none = R"({"protocol":1,"id":"m","ok":true,"generation":7,"frame":5000,"remap":true,"disabled":null,"meshes":0,"meshHits":0,"remapped":0,"suspected":0,)"
+		R"("textures":0,"textureHits":0,"bones":{"agree":2,"compared":3,"usable":true},"scripts":[],"next":null})";
+	CHECK(ask({}) == none && ask({"7", "0"}) == none && fails({"7", "1"}, Error::Range) && fails({"7", "0", "0"}, Error::NotFound));
+	for (const auto &args : std::vector<std::vector<std::string>>{{"7"}, {"7", "-1"}, {"7", "x", "0"}, {"07", "0"}, {"7", "0", "0", "0"}})
+		CHECK(fails(args, Error::Malformed));
+	CHECK(fails({"6", "0"}, Error::Stale) && fails({"8", "9", "9"}, Error::Stale));
+
+	source.rows = {{"Mods\\a.ini", 8, 3, 0, 5, 2, 1, Match::Doubt::BonesUnusable}, {"", 1, 1, 1, 0, 0, 0}};
+	source.lines = {{"textureoverridecomponent0", 0x1a2b3c4d, 0x5e6f7a8b, true, Match::Doubt::None, 12, 4000}, {"textureoverrideface", 0xab, 0, false, Match::Doubt::None, 0, 0},
+		{"textureoverridecomponent1", 0x1a2b3c4d, 0, true, Match::Doubt::Ambiguous, 0, 0}};
+	source.all = {5000, false, "watch", {0, 3}};
+	CHECK(ask({}) == R"({"protocol":1,"id":"m","ok":true,"generation":7,"frame":5000,"remap":false,"disabled":"watch","meshes":9,"meshHits":4,"remapped":1,"suspected":5,)"
+		R"("textures":2,"textureHits":1,"bones":{"agree":0,"compared":3,"usable":false},"scripts":[)"
+		R"({"index":0,"path":"Mods\\a.ini","meshes":8,"meshHits":3,"remapped":0,"suspected":5,"textures":2,"textureHits":1,"doubt":"bones_unusable"},)"
+		R"({"index":1,"path":null,"meshes":1,"meshHits":1,"remapped":1,"suspected":0,"textures":0,"textureHits":0,"doubt":null}],"next":null})");
+	CHECK(has(ask({"7", "1"}), R"("meshes":9,)") && has(ask({"7", "1"}), R"("scripts":[{"index":1,)"));
+	CHECK(ask({"7", "0", "0"}) == R"({"protocol":1,"id":"m","ok":true,"generation":7,"frame":5000,"script":0,"path":"Mods\\a.ini","sections":[)"
+		R"({"section":"textureoverridecomponent0","type":"mesh","hash":"1a2b3c4d","current":"5e6f7a8b","doubt":null,"first":12,"last":4000},)"
+		R"({"section":"textureoverrideface","type":"texture","hash":"000000ab","current":"000000ab","doubt":null,"first":null,"last":null},)"
+		R"({"section":"textureoverridecomponent1","type":"mesh","hash":"1a2b3c4d","current":"1a2b3c4d","doubt":"ambiguous","first":null,"last":null}],"next":null})");
+	CHECK(has(ask({"7", "1", "0"}), R"("script":1,"path":null,"sections":[],"next":null})") && fails({"7", "0", "3"}, Error::Range) && fails({"7", "2", "0"}, Error::NotFound));
+
+	// Every page fits, and together they have everything once.
+	source.rows.assign(1300, {std::string(900, 'p'), 1, 0, 0, 0, 0, 0});
+	source.lines.assign(1300, {std::string(5000, 's'), 1, 0, true});
+	for (const bool one : {false, true}) {
+		size_t rows = 0, pages = 0;
+		for (std::string at = "0"; !at.empty(); ++pages) {
+			const auto text = one ? ask({"7", "0", at}) : ask({"7", at});
+			CHECK(text.size() <= MaxReply && has(text, "\"ok\":true") && pages < 20);
+			for (size_t i = text.find(one ? "{\"section\"" : "{\"index\""); i != text.npos; i = text.find(one ? "{\"section\"" : "{\"index\"", i + 1))
+				++rows;
+			const auto next = text.substr(text.rfind("\"next\":") + 7);
+			at = next == "null}" ? "" : next.substr(0, next.size() - 1);
+		}
+		CHECK(rows == 1300 && pages == (one ? 7 : 3));
+	}
+	source.lines.assign(1, {std::string(MaxReply, 's'), 1, 0, true});
+	CHECK(fails({"7", "0", "0"}, Error::TooLarge));
+	return 0;
+}
+
 }
 
 int main()
 {
-	return requests() || replies() || pages() || access() || pipe() || service();
+	return matches() || requests() || replies() || pages() || access() || pipe() || service();
 }
