@@ -73,6 +73,8 @@ struct Scene {
 // Whether the player looks from somewhere else than the game's camera. Filled
 // in where the camera module is there too.
 inline bool (*camera_is_free)() = nullptr;
+// The virtual key with this name, as all settings files call them, or zero.
+inline int (*key_named)(std::string_view name) = nullptr;
 
 class Look : public Unreal::Feature {
 public:

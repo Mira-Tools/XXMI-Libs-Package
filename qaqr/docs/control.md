@@ -383,7 +383,7 @@ Looks into the [objects of the game](objects.md), with the feature `game`, which
 | `game find <word> [<offset>]` | Lists what has the word in its own name or in that of its class, in any case. At least two characters. |
 | `game class <name> [all] [<offset>]` | Describes a class, a structure or an enumeration, with `all` also what it has from its parents. |
 | `game report` | Writes `mira-game-report.txt` anew. |
-| `game <feature> ...` | A command of a feature: [`picture`, `weather`, `effects`, `hud`, `voice`, `closeup` and `ground`](game.md#commands). |
+| `game <feature> ...` | A command of a feature: [`picture`, `weather`, `effects`, `hud`, `voice`, `closeup`, `guests` and `ground`](game.md#commands). |
 
 `inactive` means that `objects` is off, and `unavailable` that the layer is not as far as the command needs: `find`, `class` and `report` need `ready` or `limited`, a feature `ready`. `find` and `class` look a little in each frame, so an answer can take some seconds.
 

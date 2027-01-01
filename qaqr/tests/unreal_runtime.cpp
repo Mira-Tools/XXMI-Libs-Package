@@ -111,8 +111,9 @@ static void operate(const fs::path &root, bool game)
 	write(root / "mira-game.ini", "[game]\nobjects = on\n[weather]\nbrightness = -1\n[voice]\nlanguage = french\n");
 	CHECK(has(pipe.ask("settings game"), "\"read\":[\"game\"]") && has(pipe.until("game", "\"problem\":\"line 6"), "\"problem\":\"line 6: language does not take french\""));
 	CHECK(has(pipe.ask("game weather"), "{\"id\":\"brightness\",\"value\":\"-1\"") && has(pipe.ask("game picture"), "{\"id\":\"bloom\",\"value\":\"game\",\"state\":\"game\""));
-	for (const char *const feature : {"effects", "hud", "voice", "closeup", "ground"})
+	for (const char *const feature : {"effects", "hud", "voice", "closeup", "guests", "ground"})
 		CHECK(has(pipe.ask("game " + std::string(feature)), "\"ok\":true"));
+	CHECK(has(pipe.ask("game guests set key F9"), "\"ok\":true") && has(pipe.ask("game guests"), "\"key\":\"F9\"") && has(pipe.ask("game guests set key F99"), "not_found"));
 	write(root / "mira-game.ini", "[game]\nobjects = perhaps\n");
 	CHECK(has(pipe.ask("settings game"), "{\"file\":\"mira-game.ini\",\"line\":2,\"problem\":\"objects is on or off\"}") && has(pipe.ask("game"), "\"state\":\"ready\""));
 	write(root / "mira-game.ini", "[game]\nobjects = off\n");

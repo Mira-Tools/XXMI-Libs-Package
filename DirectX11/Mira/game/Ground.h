@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <span>
 
+namespace Mira::Unreal { class UeEngine; }
+
 namespace Mira::Game {
 
 // Centimetres, in the axes of Unreal: z is up.
@@ -29,5 +31,9 @@ bool GroundWorks();
 void AskGround(std::span<const GroundPoint> points, double above = 60, double below = 120);
 // The last answer for the point with this number.
 GroundAnswer ReadGround(size_t index);
+
+// For who is on the game's thread already: one line straight down, at once. An
+// actor can be left out. False when the engine does not answer.
+bool GroundBelow(Unreal::UeEngine &engine, void *ignored, const GroundPoint &at, double above, double below, GroundAnswer &out);
 
 }

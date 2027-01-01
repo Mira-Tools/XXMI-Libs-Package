@@ -28,36 +28,39 @@ Questions &questions()
 constexpr uint64_t Patience = 1000;
 constexpr int EachTick = 4;
 
+}
+
+bool GroundBelow(UeEngine &engine, void *ignored, const GroundPoint &at, double above, double below, GroundAnswer &out)
+{
+	constexpr int Visibility = 0; // the first kind of trace, which every project has
+	UeCall trace = engine.Library("KismetSystemLibrary", "LineTraceSingle");
+	// An actor that asks can be left out itself.
+	trace.Set("WorldContextObject", ignored ? ignored : engine.World()).Set("bIgnoreSelf", ignored != nullptr).Set("TraceChannel", Visibility).Set("bTraceComplex", false)
+		.Set("Start", UeVector{at.x, at.y, at.z + above}).Set("End", UeVector{at.x, at.y, at.z - below});
+	if (!trace.Run())
+		return false;
+	out = {at, 0, {0, 0, 1}, trace.Flag(), GetTickCount64()};
+	if (!out.hit)
+		return true;
+	const auto hit = trace.Bytes("OutHit");
+	UeCall parts = engine.Library("GameplayStatics", "BreakHitResult");
+	if (hit.empty() || !parts.Raw("Hit", hit.data(), hit.size()).Run())
+		return false;
+	const UeVector point = parts.Vector("ImpactPoint"), normal = parts.Vector("ImpactNormal");
+	out.height = point.z;
+	out.normal = {normal.x, normal.y, normal.z};
+	// What starts inside of something, or a wall, is no ground to stand on.
+	out.hit = !parts.Flag("bInitialOverlap") && normal.z > .5;
+	return true;
+}
+
+namespace {
+
 class Ground final : public Unreal::Feature {
 	size_t next = 0;
 	int missing = 0;
 	bool refused = false, surveyed = false;
 	uint32_t done = 0;
-
-	// One line straight down.
-	bool Look_(UeEngine &engine, void *character, const GroundPoint &at, double above, double below, GroundAnswer &out)
-	{
-		constexpr int Visibility = 0; // the first kind of trace, which every project has
-		UeCall trace = engine.Library("KismetSystemLibrary", "LineTraceSingle");
-		// An actor that asks can be left out itself.
-		trace.Set("WorldContextObject", character ? character : engine.World()).Set("bIgnoreSelf", character != nullptr).Set("TraceChannel", Visibility).Set("bTraceComplex", false)
-			.Set("Start", UeVector{at.x, at.y, at.z + above}).Set("End", UeVector{at.x, at.y, at.z - below});
-		if (!trace.Run())
-			return false;
-		out = {at, 0, {0, 0, 1}, trace.Flag(), GetTickCount64()};
-		if (!out.hit)
-			return true;
-		const auto hit = trace.Bytes("OutHit");
-		UeCall parts = engine.Library("GameplayStatics", "BreakHitResult");
-		if (hit.empty() || !parts.Raw("Hit", hit.data(), hit.size()).Run())
-			return false;
-		const UeVector point = parts.Vector("ImpactPoint"), normal = parts.Vector("ImpactNormal");
-		out.height = point.z;
-		out.normal = {normal.x, normal.y, normal.z};
-		// What starts inside of something, or a wall, is no ground to stand on.
-		out.hit = !parts.Flag("bInitialOverlap") && normal.z > .5;
-		return true;
-	}
 
 public:
 	const char *Name() const override { return "ground"; }
@@ -99,7 +102,7 @@ public:
 				below = all.below;
 			}
 			GroundAnswer answer;
-			if (!Look_(engine, character, point, above, below, answer)) {
+			if (!GroundBelow(engine, character, point, above, below, answer)) {
 				if (++missing > 125) {
 					refused = true;
 					all.works = false;
@@ -127,7 +130,7 @@ public:
 			return Control::Error::Unavailable;
 		const UeVector at = where.Vector();
 		GroundAnswer answer;
-		if (!Look_(engine, character, {at.x, at.y, at.z}, 0, 500, answer))
+		if (!GroundBelow(engine, character, {at.x, at.y, at.z}, 0, 500, answer))
 			return Control::Error::Unsupported;
 		out.field("hit", answer.hit).key("below").number(at.z - answer.height, 1).key("slope").number(std::acos(std::clamp(answer.normal.z, -1., 1.)) * 57.29577951308232, 1);
 		return Control::Error::None;

@@ -693,7 +693,7 @@ private:
 			const std::string wanted = known(c, name);
 			const auto it = files.find(wanted);
 			if (it != files.end())
-				loaded_[wanted] = it->second;
+				Arrive(it->first, it->second);
 			++loads;
 			c.Set("", Loaded(wanted));
 		};
@@ -712,7 +712,7 @@ public:
 	{
 		for (const auto &path : std::exchange(waiting_, {}))
 			if (const auto it = files.find(path); it != files.end())
-				loaded_[path] = it->second;
+				Arrive(it->first, it->second);
 	}
 	// An FString that stays.
 	UeFString String(const std::wstring &text)
@@ -723,6 +723,11 @@ public:
 	}
 
 private:
+	void Arrive(const std::string &path, uint8_t *object)
+	{
+		Put(object, layout.object_flags, 0u);
+		loaded_[path] = object;
+	}
 	uint8_t *Loaded(const std::string &path)
 	{
 		if (const auto it = loaded_.find(path); it != loaded_.end())
@@ -740,7 +745,7 @@ public:
 	uint8_t *File(const std::string &path, void *cls)
 	{
 		const size_t dot = path.rfind('.');
-		uint8_t *object = Object(path.substr(dot + 1), cls, Package(path.substr(0, dot)));
+		uint8_t *object = Object(path.substr(dot + 1), cls, Package(path.substr(0, dot)), RF_NeedLoad);
 		files_hidden_[object] = true;
 		return files[path] = object;
 	}

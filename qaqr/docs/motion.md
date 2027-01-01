@@ -213,7 +213,11 @@ offset=0.02,-0.12,0.08
 ## Limits
 
 - Only what hangs from the character's own mesh follows. Weapons and other separate objects stay with the game's pose.
-- The game decides which characters exist on screen. Alone that is one.
+- The game decides which characters exist on screen. Alone that is one. [`[guests]`](game.md#guests) in `mira-game.ini`
+  puts doubles of her or other characters beside her, up to the four that can dance. Then the player's own character
+  leads, unless `lead` names another one. Nobody has seen this in the game yet.
+- Doubles are the same mesh in the same pose. They are told apart by the object each belongs to, by where it stands
+  and by the order in which the game fills their bones. A Mod for the character is drawn on each of them.
 - Effects, lights and contact points still follow the game's skeleton.
 - The dance stays above the character's own root. On stairs and slopes the feet do not follow the ground.
 - Bones are single matrices per bone. A character whose limbs the game stretches is shown with constant lengths.
@@ -376,6 +380,8 @@ thread that draws:
   scripts read the slots, and bind the game's own again when the answer is empty.
 - **Meshes.** When `answer.fetch` is set, the bytes of the position, skin and index buffers through
   `cast().geometry(id, read)`. `decode` turns them into a mesh, on the worker.
+- **Doubles.** Without `world`, `object` has to be one and the same for all sections of a character within a frame, and
+  another one for each other character. Where it is not, doubles of a character can take each other's parts.
 - **Places.** When `answer.locate` is set, the first 64 bytes of vs-cb2 through `cast().place(actor, rows)`. A few
   frames late is fine.
 - **Frames.** `tick(seconds, focused)` before each present, and `reload()` with the scripts.
