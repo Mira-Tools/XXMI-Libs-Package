@@ -154,9 +154,13 @@
     <ClCompile Include="lock.cpp" />
     <ClCompile Include="Overlay.cpp" />
     <ClCompile Include="Mira\Animation.cpp" />
+    <ClCompile Include="Mira\Control.cpp" />
+    <ClCompile Include="Mira\ControlPipe.cpp" />
+    <ClCompile Include="Mira\ControlProtocol.cpp" />
     <ClCompile Include="Mira\HostD3D11.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
+    <ClCompile Include="Mira\Options.cpp" />
     <ClCompile Include="Mira\Scripts.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
@@ -243,7 +247,12 @@
     <ClInclude Include="Overlay.h" />
     <ClInclude Include="CommandList.h" />
     <ClInclude Include="Mira\Animation.h" />
+    <ClInclude Include="Mira\Control.h" />
+    <ClInclude Include="Mira\ControlPipe.h" />
+    <ClInclude Include="Mira\ControlProtocol.h" />
     <ClInclude Include="Mira\Host.h" />
+    <ClInclude Include="Mira\Json.h" />
+    <ClInclude Include="Mira\Options.h" />
     <ClInclude Include="Mira\ScriptClock.h" />
     <ClInclude Include="Mira\Scripts.h" />
     <ClInclude Include="Override.h" />

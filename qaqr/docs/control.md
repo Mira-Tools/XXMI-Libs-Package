@@ -1,0 +1,228 @@
+# Control channel
+
+Mira and other tools on the same computer can operate the loaded Mods through a named pipe instead of sending keys to the game window. It works while the game is in the background, and every request gets a reply that says whether it took effect. A tool can reload the scripts, hide and show all Mods, use the keys that scripts declare, set the variables of those keys and play script animation. The pipe cannot read or write files, run code or read memory.
+
+Framing, access rights, reply fields and error names are those of EFMR's control pipe, so one client serves both. The [last section](#differences-from-efmr) lists what differs.
+
+## Connecting
+
+The pipe is `\\.\pipe\XXMI.Control.<pid>`, where `<pid>` is the game's process id. It exists from the first frame after the Mods have loaded. The log records `Control pipe XXMI.Control.<pid>`, or `Control pipe unavailable error=<code>` with a Win32 error.
+
+1. Open the pipe with `CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr)`.
+2. Call `SetNamedPipeHandleState` with `PIPE_READMODE_MESSAGE`.
+3. Check that `GetNamedPipeServerProcessId` returns the game's process id.
+
+The pipe serves one client at a time. Opening it while another client is connected fails with `ERROR_PIPE_BUSY` (231); wait and try again. The runtime closes a connection that sends nothing for 30 seconds, and one that does not read its reply within 5 seconds. Connect for a batch of requests rather than keeping the pipe open.
+
+* Only local clients are accepted.
+* The access list admits SYSTEM and the user account that runs the game and, when the game runs elevated, elevated administrators.
+* The integrity label equals the game's own level and forbids reading and writing from below, so a tool that is not elevated cannot connect to an elevated game.
+* The runtime creates the first instance of the name. When another process already holds it, the runtime does not serve.
+
+## Messages
+
+Each request is one pipe message of at most 1024 bytes. Each reply is one pipe message of UTF-8 JSON, at most 1 MiB. Send the next request only after reading the reply.
+
+```
+xxmi/1 <id> <command> [<argument> ...]
+```
+
+* A request consists of printable ASCII words separated by single spaces. One final LF or CRLF is allowed.
+* `<id>` is chosen by the client and returned in the reply. It has 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`.
+* A number is a decimal integer from 0 to 4294967295 without a sign or leading zeros. A value is a finite decimal of at most 32 characters, for example `0.5`, `-2` or `1.5e-1`.
+
+Every reply has `protocol` (always `1`), `id`, `ok` and, when `ok` is `false`, `error`. Ignore fields you do not know.
+
+## Commands
+
+| Request | Effect |
+|---|---|
+| `status` | Reports the runtime's version and state. |
+| `reload` | Reloads the scripts as F10 does and replies when that has settled. |
+| `mods hide`, `mods show` | Hides or shows every Mod, as `mods_key` does. |
+| `hotkeys` | Lists the key bindings, their files and conflicts. |
+| `files <generation> <offset>` | Lists the loaded scripts one page at a time. |
+| `list` | Lists script keys with their variables, animation tracks and menus. |
+| `key <generation> <key> [back]` | Uses a script key once. |
+| `set <generation> <variable>=<value> ...` | Sets variables of script keys, all of them or none. |
+| `play`, `pause`, `stop <generation> <track>` | Operates an [animation track](animation.md). |
+| `speed <generation> <track> <value>` | Sets its speed from 0.1 through 4. |
+| `button <generation> <menu> <control> [secondary]` | Uses a button of an on-screen menu. |
+| `slider <generation> <menu> <control> <value>` | Sets a slider of an on-screen menu. |
+
+Other parts of the runtime can add commands of their own. `features` in the reply to `status` names what this build and configuration offers.
+
+### status
+
+The pipe answers `status` itself, even while the game presents no frames.
+
+```json
+{"protocol":1,"id":"s1","ok":true,"version":"1.4.6.30","ready":true,"generation":2,"hidden":false,"menuOnly":false,"reloading":false,"scripts":31,"nativeEntries":0,"fallbackPacks":0,"failures":0,"features":["animation","binds","menu_only","mods_key","set"]}
+```
+
+| Field | Meaning |
+|---|---|
+| `ready` | Frames are running and the Mods are loaded. Every other command returns `not_ready` before. |
+| `generation` | Changes with every load of the scripts. Indices are valid only within one generation. |
+| `hidden`, `menuOnly` | All Mods are hidden, and the [`menu_only`](options.md) setting is on. |
+| `reloading` | A reload is waiting or under way. |
+| `scripts` | Loaded script files without `d3dx.ini`. |
+| `failures` | Warnings about the scripts since the last load began, as counted by the notices in the game. |
+| `features` | `set` and `animation` for those commands, `mods_key`, `menu_only` and `binds` for the [settings](options.md), and names that other parts add. |
+
+A field can lag a change by one frame. `nativeEntries` and `fallbackPacks` are always zero here.
+
+### reload
+
+```json
+{"protocol":1,"id":"r1","ok":true,"generation":3,"scripts":31,"nativeEntries":0,"fallbackPacks":0,"shaderConflicts":0,"failures":0,"unprovided":0,"ms":812.4}
+```
+
+The engine reloads on the render thread, so the game stands still for `ms` and the reply comes after that. It has no earlier set to return to: a script with mistakes loads in part, and `failures` counts the warnings. Requests made while a reload is waiting share its result. The log gets one line for each, also after F10:
+
+```
+Reload settled request=<ids> ok=1 generation=<n> scripts=<n> failures=<n> ms=<ms>
+```
+
+### mods
+
+`{"protocol":1,"id":"m1","ok":true,"hidden":true,"changed":true}`. `changed` is `false` if the Mods were already in that state. A reload shows the Mods again. See [what hiding covers](options.md#while-mods-are-hidden).
+
+### files
+
+Take `generation` from `status` and start at offset `0`. Use each non-null `next` as the next offset. A page has up to 512 paths, relative to the runtime's folder, in load order. A nonzero offset at or beyond the end returns `range`. On `stale` start again. Paths that lead outside the folder are left out.
+
+### list
+
+```json
+{"protocol":1,"id":"l1","ok":true,"generation":2,
+ "animations":[
+  {"index":0,"source":"Mods\\Pack\\body.ini","name":"Idle","group":"example.outfit.body","active":true,"paused":false,"speed":1}],
+ "keys":[
+  {"index":0,"scope":"mods\\pack\\coat.ini","section":"keycoat","type":"cycle","keys":["no_modifiers f8"],"back":["f6"],"steps":3,"current":1,"on":false,
+   "variables":[{"index":0,"name":"$\\mods\\pack\\coat.ini\\coat","value":1}]}],
+ "menus":[]}
+```
+
+`keys` lists every `[Key…]` section in the order in which the engine handles them.
+
+| Field | Meaning |
+|---|---|
+| `index` | The `<key>` argument of `key`. |
+| `scope`, `section` | The script's `namespace`, or else its path, and the section's name, in lower case. |
+| `type` | `activate`, `hold`, `toggle` or `cycle`. |
+| `keys`, `back` | The chords in lower case and without `vk_`. Empty for a [silenced](options.md) section. |
+| `steps`, `current` | The number of steps, and the one a cycle is at, or `null`. |
+| `on` | A toggle or held key is in effect. |
+| `variables` | The variables that the steps assign, with their current values. `index` is the `<variable>` argument of `set`, and a variable of several keys has one index. |
+
+An entry of `animations` has `driven`, `stopped` and `finished` as well when the track has a duration or frequency. A stopped or finished track also reports `paused`. The array is missing when there are no tracks.
+
+`menus` lists the on-screen menus of the runtime, and is empty without one. Its form is EFMR's: `index`, `scope`, `section`, `active`, `open`, `page` and `controls`, whose entries have `id`, `kind`, `page`, `image` and `enabled`, a button's `primary` and `secondary` action, or a slider's `variable`, `value`, `min` and `max`.
+
+When the reply would exceed 1 MiB, it is a subset with `"truncated":true`, `totalKeys`, `totalMenus` and `totalControls`. Keys that cannot be pressed and controls that do nothing go first, then whatever does not fit. The indices stay the original ones.
+
+### key
+
+Acts as a short press: conditions, transitions and command lists run as for a real one, without its `delay`. `back` steps a cycle backwards. A `hold` key returns `unsupported`. `unavailable` means that the step's condition is false or that a cycle without `wrap` is at its end, and then nothing changes.
+
+### set
+
+`xxmi/1 v1 set 2 0=1 4=0.25` writes the two variables. All of them get their values between two frames, or, when one index does not exist (`not_found`), none does. A transition of the variable ends. Persistent variables are saved as after a key press.
+
+Only variables that `list` shows can be set. The value can be any finite number. The next `list` shows a cycle at the step that matches the values.
+
+### hotkeys
+
+The reply has `generation`, `hidden`, `menuOnly`, `menu` (menus are switched on) and `hunting`, and:
+
+| Field | Meaning |
+|---|---|
+| `files` | The scripts that declare a listed key or menu. |
+| `keys` | As in `list`, with `file`, an index into `files` or `null`, instead of `variables`. |
+| `menus` | Each menu's `index`, `scope`, `section`, `active`, `open`, `page`, `file` and `bindings`. |
+| `shortcuts` | The runtime's own keys: `id`, `key` (`"off"` when unbound) and `disabledBy`. |
+
+The ids are `framework:mods_key`, `framework:reload`, `framework:capture` for `analyse_frame`, and `bind:<name>` for each of the [user's own keys](options.md#keys-of-your-own). `disabledBy` is `null`, `{"key":<index>}` for a script key that has the key instead, or `{"row":"<id>"}` for another of the runtime's, among them `hunting:<name>` for the other keys of `[Hunting]`.
+
+### button and slider
+
+They act as a click would, without the menu being open. Without on-screen menus every index is outside the range, so both return `range`.
+
+## Errors
+
+| `error` | Meaning |
+|---|---|
+| `malformed` | The request does not follow the format, or `set` names a variable twice. |
+| `version` | The protocol version is not `1`. |
+| `too_long` | The request exceeds 1024 bytes. |
+| `unknown_command` | This build does not know the command. |
+| `not_ready` | The Mods are not loaded yet. |
+| `stale` | The generation does not match. List again. |
+| `not_found` | There is no key, variable, track or control with that index. |
+| `unsupported` | A `hold` key, `back` on a key that is not a cycle, `stop` for a track without a duration, or a control of the other kind. |
+| `inactive` | `pause` for a track that is not selected, stopped or finished, or a menu that is not active. |
+| `unavailable` | The key or control does nothing now. |
+| `range` | A speed outside 0.1 to 4, a slider value or file offset out of bounds, or any button or slider while there are no menus. |
+| `menu_disabled` | The menus are switched off. |
+| `mods_hidden` | Keys, variables and tracks do not change while the Mods are hidden. |
+| `failed` | An error stopped the action. |
+| `reload_failed` | Reserved. This engine does not return it. |
+| `too_large` | The `hotkeys` snapshot or a single path does not fit in a reply. |
+| `timeout` | The game did not handle the request in time: 10 seconds, or 120 for a reload. |
+| `closing` | The runtime is closing the pipe. |
+
+## Timing
+
+* No thread and no hook exists for the pipe. The thread pool of the process answers while a client is connected.
+* Every request but `status` runs on the render thread at the next presented frame. `reload`, `mods`, `hotkeys`, `files`, `list`, track commands and added commands run before the `[Present]` list, keys and `set` right after pressed keys were handled. The next frame draws with the result.
+* If the game presents no frames, a request that had not started by the timeout never runs.
+* While no request waits, a frame reads one flag and compares the published status.
+
+## Adding commands
+
+Include `Mira/Control.h` and register once, from any thread.
+
+```cpp
+Mira::Control::add_feature("motion");
+Mira::Control::add_command("motion", [](const Mira::Control::Call &call) -> std::optional<std::string> {
+	if (call.args.empty())
+		return Mira::Control::reply_head(call.id, true).field("phase", "idle").close('}').take();
+	if (!start(call.args[0]))
+		return Mira::Control::error_reply(call.id, Mira::Control::Error::NotFound);
+	return Mira::Control::done_reply(call.id);
+});
+```
+
+The handler runs on the render thread before the scripts of a frame. Return nothing to be called again next frame with `call.again` set, until the timeout given as the third argument. An exception becomes `failed`. `set_menus()` takes the source of on-screen menus, and `add_shortcuts()` adds rows to `hotkeys`.
+
+## Another host of the engine
+
+The files in `DirectX11/Mira` know neither a Direct3D device nor `HackerContext`. A host that compiles the engine for another API, as WWMI-DX12 does, needs all of them, with their folder name since the engine's own files include them as `Mira/...`, and:
+
+1. A `Mira::GetHost()` (`Mira/Host.h`): the version text, whether the Mods are loaded, the time in seconds, the frame number, how to request a reload and how to show the original draws. `HostD3D11.cpp` reads and sets only the engine's globals for that. It serves another host as it is when that host keeps them up to date and leaves the scripts out while `G->fix_enabled` is false.
+2. `Mira::Scripts::FrameBegin(device)` each frame, after the engine's time was updated and before the `[Present]` list and before the frame number changes, so that `frame()` is what the last draws have read.
+3. `Mira::Scripts::FrameInput(device)` right after `DispatchInputEvents()` and before `CurrentTransition.UpdatePresets()`.
+4. `Mira::Scripts::FrameEnd()` after the last command list of the frame.
+5. `Mira::Scripts::Shutdown()` before its code is unloaded while the process goes on.
+
+All of them run under whatever protects the engine. Everything else hangs on `IniHandler.cpp`, `Override.cpp` and `CommandList.cpp` and needs no call. Keys are read by `DispatchInputEvents()`, which checks the foreground window itself.
+
+## Differences from EFMR
+
+| EFMR | Here |
+|---|---|
+| Pipe `EFMR.Control.<pid>`, prefix `efmr/1`. | `XXMI.Control.<pid>`, `xxmi/1`. |
+| The pipe exists before the first frame, and a thread waits on it. | It exists once the Mods are loaded, without a thread. |
+| `version` has a commit after the number. | The number only. |
+| — | `features` in `status`, `set`, an `index` for each variable in `list`, and added commands. |
+| `diagnostics` | `unknown_command`; the log follows `[Logging]` in `d3dx.ini`. |
+| `reload` prepares in the background and can keep the old scripts (`reload_failed`). | It runs on the render thread and always loads. The log line has no counts of native packages. |
+| `nativeEntries`, `fallbackPacks`, `shaderConflicts` and `unprovided` are counts. | Always zero. An unknown variable is a mistake that the engine reports in `failures`. |
+| `hotkeys` has `outline` and `camera`. | Both are missing. |
+| Ids `framework:hud_key`, `outline_key` and `skip`. | None. `bind:` and `hunting:` rows are new. |
+| Controller chords are expanded to all brands. | Chords are as the script has them. |
+| `current` of a cycle is the step last used. | The step that matches the variables now, unless the section sets `smart = false`. |
+| `on` is also true for `activate` and `cycle` until their release. | Only for `toggle` and `hold`. |
+| Buttons and sliders of a missing menu return `not_found`. | `range` while the runtime has no menus at all. |
+| Hidden native menus are not drawn. | A menu that a script draws in `[Present]` stays visible, without input. |

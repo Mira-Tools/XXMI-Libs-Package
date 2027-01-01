@@ -77,7 +77,19 @@
     <ClCompile Include="Mira\Animation.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
+    <ClCompile Include="Mira\Control.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\ControlPipe.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\ControlProtocol.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
     <ClCompile Include="Mira\HostD3D11.cpp">
+      <Filter>Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="Mira\Options.cpp">
       <Filter>Mira</Filter>
     </ClCompile>
     <ClCompile Include="Mira\Scripts.cpp">
@@ -290,7 +302,22 @@
     <ClInclude Include="Mira\Animation.h">
       <Filter>Mira</Filter>
     </ClInclude>
+    <ClInclude Include="Mira\Control.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\ControlPipe.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\ControlProtocol.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
     <ClInclude Include="Mira\Host.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Json.h">
+      <Filter>Mira</Filter>
+    </ClInclude>
+    <ClInclude Include="Mira\Options.h">
       <Filter>Mira</Filter>
     </ClInclude>
     <ClInclude Include="Mira\ScriptClock.h">

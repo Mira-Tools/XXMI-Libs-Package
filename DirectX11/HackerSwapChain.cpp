@@ -235,7 +235,7 @@ void HackerSwapChain::RunFrameActions()
 
 	G->gFPSCounter.Update(system_tick_count);
 
-	Mira::Scripts::FrameBegin();
+	Mira::Scripts::FrameBegin(mHackerDevice);
 
 	// Run the command list here, before drawing the overlay so that a
 	// custom shader on the present call won't remove the overlay. Also,
@@ -271,6 +271,7 @@ void HackerSwapChain::RunFrameActions()
 	// point, we should consider making an explicit "pre" command list for
 	// that purpose rather than breaking the existing behaviour.
 	bool newEvent = DispatchInputEvents(mHackerDevice);
+	Mira::Scripts::FrameInput(mHackerDevice);
 
 	CurrentTransition.UpdatePresets(mHackerDevice);
 	CurrentTransition.UpdateTransitions(mHackerDevice);

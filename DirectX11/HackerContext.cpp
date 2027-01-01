@@ -2660,7 +2660,8 @@ STDMETHODIMP_(void) HackerContext::SetShader(THIS_
 			repl_shader = (ID3D11Shader*)it->second.replacement;
 		}
 
-		if (G->hunting == HUNTING_MODE_ENABLED) {
+		// Mods can also be hidden while not hunting:
+		if (G->hunting == HUNTING_MODE_ENABLED || !G->fix_enabled) {
 			// Replacement map.
 			if (G->marking_mode == MarkingMode::ORIGINAL || !G->fix_enabled) {
 				ShaderReplacementMap::iterator j = lookup_original_shader(pShader);

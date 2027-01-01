@@ -68,6 +68,8 @@ static inline bool operator<(const OverrideParam &lhs, const OverrideParam &rhs)
 typedef std::map<OverrideParam, float> OverrideParams;
 typedef std::map<CommandListVariable*, float> OverrideVars;
 
+struct MiraKeyAccess; // Mira/Scripts.cpp
+
 class OverrideBase
 {
 public:
@@ -76,6 +78,7 @@ public:
 
 class Override : public virtual OverrideBase
 {
+	friend struct ::MiraKeyAccess;
 private:
 	int transition, release_transition;
 	TransitionType transition_type, release_transition_type;
@@ -130,6 +133,7 @@ class KeyOverrideBase : public virtual OverrideBase, public InputListener
 #pragma warning(suppress : 4250) // Suppress ParseIniSection inheritance via dominance warning
 class KeyOverride : public KeyOverrideBase, public Override
 {
+	friend struct ::MiraKeyAccess;
 private:
 	KeyOverrideType type;
 
@@ -159,6 +163,7 @@ public:
 
 class KeyOverrideCycle : public KeyOverrideBase
 {
+	friend struct ::MiraKeyAccess;
 private:
 	std::vector<class KeyOverride> presets;
 	int current;

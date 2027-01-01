@@ -2,6 +2,7 @@
 
 #include "Globals.h"
 #include "IniHandler.h"
+#include "Mira/Scripts.h"
 
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -388,7 +389,7 @@ void KeyOverrideCycle::UpdateCurrent(HackerDevice *device)
 
 void KeyOverrideCycle::DownEvent(HackerDevice *device)
 {
-	if (presets.empty())
+	if (presets.empty() || Mira::Scripts::hidden)
 		return;
 
 	if (smart)
@@ -408,7 +409,7 @@ void KeyOverrideCycle::DownEvent(HackerDevice *device)
 
 void KeyOverrideCycle::BackEvent(HackerDevice *device)
 {
-	if (presets.empty())
+	if (presets.empty() || Mira::Scripts::hidden)
 		return;
 
 	if (smart)
@@ -515,6 +516,9 @@ void Override::Toggle(HackerDevice *device)
 
 void KeyOverride::DownEvent(HackerDevice *device)
 {
+	if (Mira::Scripts::hidden)
+		return;
+
 	if (type == KeyOverrideType::TOGGLE)
 		return Toggle(device);
 

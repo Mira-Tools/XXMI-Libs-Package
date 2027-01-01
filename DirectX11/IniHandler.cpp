@@ -259,10 +259,12 @@ static IniSections::iterator prefix_upper_bound(IniSections &sections, const wst
 static bool ini_warned = false;
 #define IniWarning(fmt, ...) do { \
 	ini_warned = true; \
+	Mira::Scripts::Warned(); \
 	LogOverlay(LOG_WARNING, fmt, __VA_ARGS__); \
 } while (0)
 #define IniWarningW(fmt, ...) do { \
 	ini_warned = true; \
+	Mira::Scripts::Warned(); \
 	LogOverlayW(LOG_WARNING, fmt, __VA_ARGS__); \
 } while (0)
 #define IniWarningBeep() do { \
@@ -1830,6 +1832,7 @@ static void RegisterPresetKeyBindings()
 
 		Mira::Scripts::Line(id, NULL, 0);
 		preset->ParseIniSection(id);
+		Mira::Scripts::Key(id, type, preset);
 
 		for (wstring key : keys)
 			RegisterKeyBinding(L"Key", key.c_str(), preset, 0, delay, release_delay, input_disable_scope);
