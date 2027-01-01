@@ -8,6 +8,7 @@ budget = on
 game_share = 50
 card_limit = off
 texture_max_size = off
+background_load = off
 log = on
 ```
 
@@ -17,6 +18,7 @@ log = on
 | `game_share` | 10 to 80, percent of the budget | 50 |
 | `card_limit` | `off`, or MiB | `off` |
 | `texture_max_size` | `off`, `1024`, `2048`, `4096` | `off` |
+| `background_load` | `on`, `off` | `off` |
 | `log` | `on`, `off` | `on` |
 
 ## budget
@@ -37,6 +39,10 @@ A texture that is used again comes back at once. If it has mip levels, the draw 
 
 Limits the longest edge of Mod textures. A DDS file starts at its first stored mip level that fits. Nothing is decoded or resampled. The file loads unchanged if it has no such level, if that level is not made of whole 4x4 blocks, or if it is a PNG, a JPG, an array, a cube map or an integer format.
 
+## background_load
+
+`on` has Mod textures read and created by another thread the first time they are used. Until a texture is ready, the slot keeps what the game bound to it. `off` loads them before the draw, so the first frame is already right.
+
 ## What is left alone
 
 Only textures that come from a file and are read by shaders are ever changed. A texture is left alone if
@@ -45,7 +51,7 @@ Only textures that come from a file and are read by shaders are ever changed. A 
 - its section asks for bind flags or misc flags beyond a shader resource,
 - it is bound with another format than its own.
 
-`texture_max_size` and the smaller levels apply only where a pixel shader of the game reads the texture. A Mod's own `[CustomShader]` with a pixel shader, and every vertex, hull, domain, geometry or compute slot may read texels by position, so a texture bound there is always whole. It can still be released while unused, and is read again before it is used.
+`texture_max_size`, `background_load` and the smaller levels apply only where a pixel shader of the game reads the texture. A Mod's own `[CustomShader]` with a pixel shader, and every vertex, hull, domain, geometry or compute slot may read texels by position, so a texture bound there is always whole. It can still be released while unused, and is read again before it is used.
 
 `->Width`, `->Height`, `->Mips`, `->Format` and comparisons of resources answer as if the texture had never been changed. `GetDimensions()` in a shader of the game, or in a patched one, reports the smaller size while it is bound.
 
@@ -53,10 +59,10 @@ A texture that is bound once and never again, such as from `[Constants]`, counts
 
 ## Log
 
-`d3d11_log.txt` has one line with the settings at the start and after F10, and at most one line every 10 seconds when something was reduced, released or restored:
+`d3d11_log.txt` has one line with the settings at the start and after F10, and at most one line every 10 seconds when something was reduced, released, restored or loaded behind the game:
 
 ```
-Mod video memory: textures 1840 MiB (212, 31 smaller, 58 out), card 6912 of 7340 MiB, short; since the last line 12 reduced, 4 released, 9 restored; longest restore 3.1 ms, behind 41.0 ms
+Mod video memory: textures 1840 MiB (212, 31 smaller, 58 out), card 6912 of 7340 MiB, short; since the last line 12 reduced, 4 released, 9 restored, 0 loaded behind; longest restore 3.1 ms, behind 41.0 ms
 ```
 
 `longest restore` is the longest a draw waited for one texture since the start, and `behind` the longest one took to return from the other thread. `Mira::Textures::GetStats()` returns the same numbers.

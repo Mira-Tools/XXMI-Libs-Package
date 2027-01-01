@@ -82,6 +82,7 @@ struct TextureStats
 	unsigned reduced = 0;
 	unsigned released = 0;
 	unsigned restored = 0;
+	unsigned loaded_later = 0;
 	// The longest a draw waited for one to come back, and the longest one
 	// took to come back behind the scenes:
 	float longest_restore_ms = 0;
@@ -96,6 +97,8 @@ namespace Textures {
 // Reads mira-video.ini from the directory, which ends in a backslash:
 void Start(const std::wstring &directory);
 bool Active();
+// Whether textures may be loaded by another thread the first time too:
+bool LoadsLater();
 // Reads it again, before the config is reloaded:
 void Configure();
 // Once per frame, on the immediate context:
@@ -109,6 +112,9 @@ size_t SizeLimit(TextureUse use, const uint8_t *data, size_t size);
 // Returns nothing for one that is better left alone, which it only counts:
 std::shared_ptr<FileTexture> Adopt(const TextureFile &file, ID3D11Device *device, ID3D11Resource *resource,
 		const uint8_t *data, size_t size, size_t limit, const FileIdentity *identity, bool may_move);
+// With background_load=on, has a texture read and created by another thread.
+// Until then Use() returns nothing for it, with *managed set:
+std::shared_ptr<FileTexture> LoadLater(TextureUse use, const TextureFile &file, ID3D11Device *device, const SharedResourceKey *share);
 // Something may write to the texture, copy it whole or keep a view of its own
 // on it: brings it back to full size, and leaves it alone from now on.
 void Pin(TextureHolder &holder);

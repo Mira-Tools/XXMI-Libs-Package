@@ -52,7 +52,7 @@ constexpr GUID kCountedGuid = { 0x5f0c3a1f, 0x7d42, 0x4b9a, { 0x8e, 0x31, 0x6c, 
 struct Counters {
 	std::atomic<uint64_t> texture_bytes{ 0 }, budget{ 0 }, used{ 0 };
 	std::atomic<unsigned> textures{ 0 }, smaller{ 0 }, out{ 0 };
-	std::atomic<unsigned> reduced{ 0 }, released{ 0 }, restored{ 0 };
+	std::atomic<unsigned> reduced{ 0 }, released{ 0 }, restored{ 0 }, loaded_later{ 0 };
 	std::atomic<float> longest_restore_ms{ 0 }, longest_background_ms{ 0 };
 } counters;
 
@@ -355,7 +355,12 @@ struct Job {
 	ComPtr<ID3D11Device> device;
 	FileIdentity identity;
 	bool identified = false;
-	// The size limit, and the stored level it stands for:
+	// Not created before. Its size is not known yet, and an identical file
+	// may already have been loaded:
+	bool first = false;
+	bool share = false;
+	SharedResourceKey key;
+	// The size limit, and the stored level it stands for once that is known:
 	size_t limit = 0;
 	UINT level = 0;
 	uint64_t bytes = 0;
@@ -366,8 +371,15 @@ struct Result {
 	std::weak_ptr<FileTexture> texture;
 	unsigned serial = 0;
 	ComPtr<ID3D11Resource> resource;
+	// The texture an identical file was loaded into, if it is one of ours:
+	std::shared_ptr<FileTexture> same;
+	std::weak_ptr<FileTexture> same_loading;
+	bool shared = false;
+	SharedResourceKey key;
 	FileIdentity identity;
 	bool identified = false;
+	uint64_t file_size = 0;
+	DdsInfo info;
 	UINT level = 0;
 	uint64_t bytes = 0;
 	LARGE_INTEGER requested{};
@@ -381,6 +393,7 @@ struct Settings {
 	// In MiB, 0 for what Windows allows:
 	unsigned card_limit = 0;
 	UINT max_size = 0;
+	bool background_load = false;
 	bool log = true;
 };
 
@@ -437,7 +450,7 @@ struct State {
 	uint64_t in_flight = 0;
 
 	uint64_t next_log = 0;
-	unsigned logged[3] = {};
+	unsigned logged[4] = {};
 };
 
 // Never destroyed: textures are released, and the thread may still run, while
@@ -578,9 +591,12 @@ public:
 		job.device = device;
 		job.identity = identity;
 		job.identified = identified;
+		job.first = first;
+		job.share = first && share;
+		job.key = key;
 		job.level = to;
-		job.limit = to ? SideAt(to) : 0;
-		job.bytes = BytesAt(to);
+		job.limit = first ? (whole ? 0 : s.settings.max_size) : to ? SideAt(to) : 0;
+		job.bytes = first ? 0 : BytesAt(to);
 		QueryPerformanceCounter(&job.requested);
 		return job;
 	}
@@ -626,7 +642,9 @@ public:
 	bool lost = false;
 	bool wanted = false;
 	bool loading = false;
-	bool shared = false;
+	// Not created before, with what it takes to share it once it is:
+	bool first = false, share = false, shared = false;
+	SharedResourceKey key;
 	unsigned serial = 0;
 	uint64_t last_use;
 	std::vector<TextureHolder*> holders;
@@ -646,10 +664,22 @@ private:
 
 	void Tally(int by)
 	{
+		if (first)
+			return;
 		if (!current)
 			counters.out += by;
 		else if (level > 0)
 			counters.smaller += by;
+	}
+
+	void MoveTo(const std::shared_ptr<FileTexture> &other)
+	{
+		while (!holders.empty()) {
+			TextureHolder *holder = holders.back();
+			holder->Set(other);
+			Replace(holder->resource, other->current);
+		}
+		other->last_use = std::max(other->last_use, last_use);
 	}
 };
 
@@ -692,7 +722,14 @@ void TextureHolder::Reset()
 
 namespace {
 
-void Run(const Job &job, Result &result, bool behind)
+// Textures the thread has created whose results have not been taken yet:
+struct Recent {
+	SharedResourceKey key;
+	std::wstring path;
+	std::weak_ptr<FileTexture> texture;
+};
+
+void Run(const Job &job, Result &result, std::vector<Recent> *recent)
 {
 	std::optional<FileView> opened(std::in_place);
 
@@ -714,16 +751,56 @@ void Run(const Job &job, Result &result, bool behind)
 	}
 	const FileView &view = *opened;
 	view.Prefetch();
-	if (behind)
+	if (recent)
 		view.Read();
 	result.identity = view.identity;
 	result.identified = view.identified;
+	result.file_size = view.size;
 
-	result.hr = CreateTexture(job.device.Get(), job.file, view.data, view.size, job.limit, &result.resource);
+	size_t limit = job.limit;
+	if (job.first) {
+		if (job.share) {
+			result.key = job.key;
+			ID3D11Resource *found = FindSharedFileResource(result.key, view.data, view.size, &job.file.path,
+					view.identified ? &view.identity : nullptr, &result.same);
+			result.resource.Attach(found);
+			result.shared = found || result.same;
+			if (result.shared) {
+				result.hr = S_OK;
+				return;
+			}
+			for (size_t i = 0; recent && i < recent->size(); i++) {
+				const Recent &other = (*recent)[i];
+				FileView contents;
+				if (!(other.key == result.key) || other.texture.expired() || !contents.Open(other.path, nullptr)
+						|| contents.size != view.size || memcmp(contents.data, view.data, view.size))
+					continue;
+				result.same_loading = other.texture;
+				result.hr = S_OK;
+				return;
+			}
+		}
+		if (job.file.dds)
+			ReadDds(view.data, view.size, &result.info);
+		limit = SizeWithin((UINT)limit, view.data, view.size);
+		for (result.level = 0; limit && std::max(result.info.width, result.info.height) >> result.level > limit; )
+			result.level++;
+	}
+
+	// WIC is COM, and the thread that renders has it set up already:
+	if (recent && !job.file.dds) {
+		static thread_local HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+		(void)com;
+	}
+	result.hr = CreateTexture(job.device.Get(), job.file, view.data, view.size, limit, &result.resource);
+	if (SUCCEEDED(result.hr) && job.first && recent && job.share)
+		recent->push_back({ result.key, job.file.path, job.texture });
 }
 
 void Work()
 {
+	std::vector<Recent> recent;
+
 	for (;;) {
 		Job job;
 		{
@@ -731,10 +808,13 @@ void Work()
 			s.wake.wait(lock, [] { return !s.jobs.empty(); });
 			job = std::move(s.jobs.front());
 			s.jobs.pop_front();
+			// The rest have been taken, and are found the usual way:
+			if (s.results.empty())
+				recent.clear();
 		}
 		Result result;
 		if (!job.texture.expired())
-			Run(job, result, true);
+			Run(job, result, &recent);
 		result.ms = MsSince(job.requested);
 		result.bytes = job.bytes;
 		std::lock_guard lock(s.lock);
@@ -767,34 +847,68 @@ bool CreatesOnAnyThread(ID3D11Device *device)
 
 } // namespace
 
-// Puts what a job made in place, if it is still the same texture:
+// Puts what a job made in place. Whoever calls holds a reference: an identical
+// texture may take over everything that holds this one.
 bool FileTexture::Finish(Result &result)
 {
+	const bool was_first = first;
+
 	loading = false;
-	if (SUCCEEDED(result.hr)) {
+	if (!result.same)
+		result.same = result.same_loading.lock();
+	if (result.same) {
+		if (result.same->current || !result.same->lost) {
+			MoveTo(result.same);
+			return true;
+		}
+		result.hr = E_FAIL;
+	}
+	if (SUCCEEDED(result.hr) && !result.resource) {
+		// The identical one was dropped before it got here, by a reload:
+		LoadBehind(0);
+		return false;
+	}
+	if (SUCCEEDED(result.hr) && was_first) {
+		file_size = result.file_size;
+		if (!Describe(result.resource.Get(), file.dds ? &result.info : nullptr, result.level) || result.shared)
+			pinned = true;
+	} else if (SUCCEEDED(result.hr)) {
 		D3D11_TEXTURE2D_DESC desc;
 		static_cast<ID3D11Texture2D*>(result.resource.Get())->GetDesc(&desc);
 		if (desc.Width != width >> result.level || desc.Height != height >> result.level
 				|| desc.MipLevels != mips - result.level || desc.Format != format)
 			result.hr = E_FAIL;
+		else
+			Mark(result.resource.Get());
 	}
-	if (FAILED(result.hr) || !result.resource) {
-		LogInfoW(L"Cannot load %ls again, %ls: 0x%x\n", file.path.c_str(), current ? L"it stays smaller" : L"it is left out", result.hr);
+	if (was_first) {
+		first = false;
+		Tally(1);
+	}
+	if (FAILED(result.hr)) {
+		if (was_first)
+			LogOverlayW(LOG_WARNING, L"Failed to load custom texture resource %ls: 0x%x\n", file.path.c_str(), result.hr);
+		else
+			LogInfoW(L"Cannot load %ls again, %ls: 0x%x\n", file.path.c_str(), current ? L"it stays smaller" : L"it is left out", result.hr);
 		lost = true;
 		Refresh();
 		return false;
 	}
-	Mark(result.resource.Get());
 	identity = result.identity;
 	identified = result.identified;
 	s.altered = s.altered || result.level;
 	SetCurrent(result.resource.Detach(), result.level);
+	if (was_first && share && !result.shared) {
+		ShareFileResource(result.key, file.path, current, identified ? &identity : nullptr, shared_from_this());
+		shared = true;
+	}
 	return true;
 }
 
 // For a use that cannot wait:
 bool FileTexture::Load(UINT to)
 {
+	const bool was_first = first;
 	LARGE_INTEGER start;
 	Result result;
 
@@ -820,13 +934,15 @@ bool FileTexture::Load(UINT to)
 		Mark(texture);
 		SetCurrent(texture, 0);
 	} else {
-		Run(MakeJob(to), result, false);
+		Run(MakeJob(to), result, nullptr);
 		if (!Finish(result))
 			return false;
 	}
-	// Counted once: the rest of it may still have to follow.
-	counters.restored += !behind;
-	Longest(counters.longest_restore_ms, MsSince(start));
+	if (!was_first) {
+		// Counted once: the rest of it may still have to follow.
+		counters.restored += !behind;
+		Longest(counters.longest_restore_ms, MsSince(start));
+	}
 	return true;
 }
 
@@ -857,6 +973,12 @@ void FileTexture::CatchUp(TextureUse use)
 		return;
 	}
 	if (!current) {
+		if (loading)
+			return; // The first time: the game's own texture stays bound
+		if (!parked && s.settings.background_load && !deepest && CreatesOnAnyThread(device)) {
+			LoadBehind(floor);
+			return;
+		}
 		if (!LoadQuick())
 			return;
 	}
@@ -1188,27 +1310,33 @@ void TakeResults()
 		// Loaded for a use that could not wait in the meantime:
 		if (!texture || result.serial != texture->serial)
 			continue;
+		const bool first = texture->first;
 		// Counted as in use until the next reading of the card shows it:
 		s.memory.used += result.bytes;
 		if (!texture->Finish(result))
 			continue;
-		counters.restored++;
-		Longest(counters.longest_background_ms, result.ms);
+		if (first) {
+			// Not one that turned out to be loaded already:
+			counters.loaded_later += texture->current != nullptr;
+		} else {
+			counters.restored++;
+			Longest(counters.longest_background_ms, result.ms);
+		}
 	}
 }
 
 void Report()
 {
-	const unsigned now[3] = { counters.reduced, counters.released, counters.restored };
+	const unsigned now[4] = { counters.reduced, counters.released, counters.restored, counters.loaded_later };
 
 	s.next_log = s.now + kLogMs;
 	if (!s.settings.log || !memcmp(now, s.logged, sizeof(now)))
 		return;
 	LogInfo("Mod video memory: textures %.0f MiB (%u, %u smaller, %u out), card %.0f of %.0f MiB%s; "
-			"since the last line %u reduced, %u released, %u restored; longest restore %.1f ms, behind %.1f ms\n",
+			"since the last line %u reduced, %u released, %u restored, %u loaded behind; longest restore %.1f ms, behind %.1f ms\n",
 			(double)counters.texture_bytes / kMiB, counters.textures.load(), counters.smaller.load(), counters.out.load(),
 			(double)counters.used / kMiB, (double)counters.budget / kMiB,
-			s.tight ? ", short" : "", now[0] - s.logged[0], now[1] - s.logged[1], now[2] - s.logged[2],
+			s.tight ? ", short" : "", now[0] - s.logged[0], now[1] - s.logged[1], now[2] - s.logged[2], now[3] - s.logged[3],
 			counters.longest_restore_ms.load(), counters.longest_background_ms.load());
 	memcpy(s.logged, now, sizeof(now));
 }
@@ -1251,6 +1379,8 @@ Settings ReadSettings(const std::wstring &path)
 			settings.card_limit = number;
 		else if (!_stricmp(key.c_str(), "texture_max_size"))
 			settings.max_size = number == 1024 || number == 2048 || number == 4096 ? number : 0;
+		else if (!_stricmp(key.c_str(), "background_load"))
+			settings.background_load = on;
 		else if (!_stricmp(key.c_str(), "log"))
 			settings.log = on;
 		else
@@ -1283,11 +1413,17 @@ bool Active()
 	return s.active;
 }
 
+bool LoadsLater()
+{
+	return s.active && s.settings.background_load;
+}
+
 void Configure()
 {
 	s.settings = ReadSettings(s.path);
-	LogInfo("Mod video memory: budget=%s game_share=%u card_limit=%u texture_max_size=%u\n",
-			s.settings.budget ? "on" : "off", s.settings.game_share, s.settings.card_limit, s.settings.max_size);
+	LogInfo("Mod video memory: budget=%s game_share=%u card_limit=%u texture_max_size=%u background_load=%s\n",
+			s.settings.budget ? "on" : "off", s.settings.game_share, s.settings.card_limit, s.settings.max_size,
+			s.settings.background_load ? "on" : "off");
 	for (FileTexture *texture : s.all) {
 		texture->Refresh();
 		if (texture->level < texture->Floor())
@@ -1326,6 +1462,7 @@ TextureStats GetStats()
 	stats.reduced = counters.reduced;
 	stats.released = counters.released;
 	stats.restored = counters.restored;
+	stats.loaded_later = counters.loaded_later;
 	stats.longest_restore_ms = counters.longest_restore_ms;
 	stats.longest_background_ms = counters.longest_background_ms;
 	stats.budget = counters.budget;
@@ -1381,10 +1518,29 @@ std::shared_ptr<FileTexture> Adopt(const TextureFile &file, ID3D11Device *device
 	return texture;
 }
 
+std::shared_ptr<FileTexture> LoadLater(TextureUse use, const TextureFile &file, ID3D11Device *device, const SharedResourceKey *share)
+{
+	if (!LoadsLater() || (use != TextureUse::Material && use != TextureUse::Reference) || !CreatesOnAnyThread(device))
+		return nullptr;
+
+	const auto texture = std::make_shared<FileTexture>(file, device);
+	texture->first = true;
+	texture->share = share != nullptr;
+	if (share)
+		texture->key = *share;
+	texture->Refresh();
+	texture->LoadBehind(0);
+	return texture;
+}
+
 void Pin(TextureHolder &holder)
 {
-	if (!holder.get()->pinned)
-		holder.get()->PinFull();
+	// An identical texture may take over while this one loads:
+	for (std::shared_ptr<FileTexture> texture; texture.get() != holder.get(); ) {
+		texture = holder.get()->shared_from_this();
+		if (!texture->pinned)
+			texture->PinFull();
+	}
 }
 
 ID3D11Resource* Use(TextureHolder &holder, TextureUse use, DXGI_FORMAT format, ID3D11View **view, FileTexture **managed)
@@ -1402,14 +1558,23 @@ ID3D11Resource* Use(TextureHolder &holder, TextureUse use, DXGI_FORMAT format, I
 			texture = holder.get();
 		}
 	} else {
-		if (use != TextureUse::Material && !texture->whole) {
-			texture->whole = true;
-			texture->Refresh();
+		for (FileTexture *before = nullptr; texture != before; ) {
+			if (use != TextureUse::Material && !texture->whole) {
+				texture->whole = true;
+				texture->Refresh();
+			}
+			before = texture;
+			if (texture->behind) {
+				const std::shared_ptr<FileTexture> held = texture->shared_from_this();
+				texture->CatchUp(use);
+				// An identical one may have taken over, and be out itself:
+				texture = holder.get();
+			}
 		}
-		if (texture->behind)
-			texture->CatchUp(use);
+		if (!texture->current && texture->loading)
+			*managed = texture;
 	}
-	if (bound && texture->current) {
+	if (bound && texture->current && texture->format != DXGI_FORMAT_UNKNOWN) {
 		// A view of another format is made and kept by the caller, and
 		// would keep the texture on the card too:
 		if (format != DXGI_FORMAT_UNKNOWN && format != texture->format) {

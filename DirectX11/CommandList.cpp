@@ -7495,6 +7495,17 @@ void CustomResource::LoadFromFile(ID3D11Device *mOrigDevice1)
 	file_info.bind_flags = bind_flags;
 	file_info.misc_flags = misc_flags;
 	file_info.load_flags = dds ? static_cast<UINT>(dds_flags) : static_cast<UINT>(wic_flags);
+	if (move && wic_flags_known) {
+		TextureShareKey(&share_key, mOrigDevice1, bind_flags, misc_flags, dds, dds_flags, wic_flags);
+		texture = Mira::Textures::LoadLater(texture_use, file_info, mOrigDevice1, share ? &share_key : nullptr);
+		if (texture) {
+			LogInfoW(L"Loading custom resource %s behind the game\n", filename.c_str());
+			device = mOrigDevice1;
+			is_null = false;
+			managed.Set(std::move(texture));
+			return;
+		}
+	}
 
 	MappedFile file(filename.c_str());
 	if (!file.valid()) {
@@ -14416,8 +14427,14 @@ void ShaderResourceBindBatch::run(CommandListState *state)
 		op->run(state);
 		op->deferred = NULL;
 
-		if (!binding.assigned)
-			continue; // unless_null with a null source keeps the current binding
+		if (!binding.assigned) {
+			// unless_null with a null source keeps the current binding, and
+			// so does a texture still being loaded, which was not foreseen:
+			unsigned slot = op->BatchTarget(BatchDirection::Bind).slot;
+			if (!prefetch_current_bindings && !views[slot - first_slot])
+				state->slot_cache->GetShaderResources(state->mOrigContext1, shader_type, slot, 1, &views[slot - first_slot]);
+			continue;
+		}
 
 		// Only the view is bound to a t slot:
 		if (binding.resource)
@@ -15225,6 +15242,7 @@ void SlotRangeCopyOperation::BindSlotRef(CommandListState *state, SlotRangeBindi
 {
 	ID3D11Resource *resource = NULL;
 	ID3D11View *src_view = NULL;
+	Mira::FileTexture *managed = NULL;
 
 	if (source) {
 		ResourceCopyTarget element;
@@ -15233,6 +15251,13 @@ void SlotRangeCopyOperation::BindSlotRef(CommandListState *state, SlotRangeBindi
 		ResourceCopyInfo element_info;
 		resource = element.GetResource(state, &element_info, &dst);
 		src_view = element_info.view;
+		managed = element_info.managed;
+	}
+
+	if (!resource && managed) {
+		SLOT_RANGE_LOG(state, "  %s = %s %S: source is not loaded, keeping current binding\n",
+			slot_log_name(dst, slot).c_str(), copy_type_name(options), source->name.c_str());
+		return;
 	}
 
 	if (!resource) {
@@ -15269,8 +15294,9 @@ void SlotRangeCopyOperation::RunBind(CommandListState *state, unsigned first, un
 	bool use_slot_ops = UsesSlotOps();
 
 	// Slots kept by unless_null are rebound exactly as fetched, including a
-	// cb region the game bound with XXSetConstantBuffers1:
-	if (options & ResourceCopyOptions::UNLESS_NULL)
+	// cb region the game bound with XXSetConstantBuffers1. Likewise those
+	// whose texture is still being loaded:
+	if ((options & ResourceCopyOptions::UNLESS_NULL) || Mira::Textures::LoadsLater())
 		GetSlotRange(state, dst, first, count, bindings);
 
 	// A single custom resource (ResourceFoo or PoolFoo[$i]) goes to every slot:

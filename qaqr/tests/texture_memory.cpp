@@ -166,6 +166,11 @@ struct Section {
 		CHECK(GetFileIdentity(path.c_str(), &identity));
 		resource = FindRetainedFileResource(key, path, identity, &texture);
 		if (!resource && !texture) {
+			texture = may_move ? Textures::LoadLater(use, file, device.Get(), &key) : nullptr;
+			if (texture) {
+				managed.Set(std::move(texture));
+				return;
+			}
 			MappedFile data(path.c_str());
 			CHECK(data.valid() && data.identity(&identity));
 			resource = FindSharedFileResource(key, data.data, data.size, &path, &identity, &texture);
@@ -534,7 +539,7 @@ static void LimitsTheSize()
 		{ { "RGBA8", DXGI_FORMAT_R8G8B8A8_UNORM, 2048, 2048, 12, 1, 4 }, 1 },
 	};
 	Configure("; comment\r\n[VideoMemory]\r\ntexture_max_size = 1024\r\n");
-	CHECK(s.settings.max_size == 1024 && s.settings.budget);
+	CHECK(s.settings.max_size == 1024 && s.settings.budget && !s.settings.background_load);
 	for (const auto &test : cases) {
 		const std::vector<uint8_t> file = Dds(test.shape.format, test.shape.width, test.shape.height, test.shape.mips);
 		const std::wstring path = Write(L"limit/a.dds", file);
@@ -676,6 +681,84 @@ static void SurvivesItsFile()
 	}
 	Drop();
 	printf("PASS renamed, removed and changed files\n");
+}
+
+static void LoadsBehindTheGame()
+{
+	std::vector<std::vector<uint8_t>> files;
+	std::vector<std::wstring> paths;
+	for (int i = 0; i < 24; i++) {
+		// Every fourth is a copy of the one before it, in another file:
+		files.push_back(i % 4 == 3 ? files.back() : Dds(shapes[i % 10].format, shapes[i % 10].width, shapes[i % 10].height, shapes[i % 10].mips));
+		paths.push_back(Write(L"later/" + std::to_wstring(i) + L".dds", files.back()));
+	}
+	const std::vector<uint8_t> bitmap = Bitmap(256, 128);
+	paths.push_back(Write(L"later/picture.bmp", bitmap));
+	files.push_back(bitmap);
+
+	Configure("background_load=on");
+	const unsigned later = counters.loaded_later;
+	{
+		std::vector<std::unique_ptr<Section>> sections;
+		for (const std::wstring &path : paths)
+			sections.push_back(std::make_unique<Section>(path));
+		FileTexture *pending = nullptr;
+		for (auto &section : sections) {
+			CHECK(!section->resource);
+			CHECK(!section->Use(TextureUse::Material, nullptr, &pending) && pending == section->managed.get());
+		}
+		// One that cannot wait does not:
+		CHECK(Same(sections[5]->Use(TextureUse::View).Get(), files[5], 0));
+		Settle([&] { for (auto &section : sections) section->Use(TextureUse::Material); });
+		for (size_t i = 0; i < sections.size(); i++)
+			CHECK(Same(sections[i]->Use(TextureUse::Material).Get(), files[i], 0));
+		for (size_t i = 3; i < 24; i += 4)
+			CHECK(sections[i]->resource == sections[i - 1]->resource && sections[i]->managed.get() == sections[i - 1]->managed.get());
+		CHECK(counters.textures == 19 && counters.loaded_later == later + 18);
+	}
+	Drop();
+
+	// The one an identical file was loaded into may be out by now:
+	Configure("background_load=on");
+	{
+		Section first(paths[0]);
+		Settle([&] { first.Use(TextureUse::Material); });
+		for (const TextureUse use : { TextureUse::Material, TextureUse::View }) {
+			Squeeze();
+			CHECK(!first.resource);
+			Relax();
+			Section second(Write(use == TextureUse::View ? L"later/view.dds" : L"later/again.dds", files[0]));
+			CHECK(!second.resource && second.managed.get() != first.managed.get());
+			if (use == TextureUse::Material)
+				Settle([&] { second.Use(use); });
+			CHECK(Same(second.Use(use).Get(), files[0], 0));
+			CHECK(second.resource == first.resource && second.managed.get() == first.managed.get());
+		}
+	}
+	Drop();
+
+	// A reload in the middle of it, and then another that leaves nothing:
+	Configure("background_load=on");
+	for (int round = 0; round < 12; round++) {
+		std::vector<std::unique_ptr<Section>> sections;
+		for (int again = 0; again < 2; again++) {
+			sections.clear();
+			RetainSharedFileResources({});
+			for (const std::wstring &path : paths)
+				sections.push_back(std::make_unique<Section>(path));
+			Sleep(round * 3);
+			if (round & 1)
+				Frames(1);
+		}
+		if (round & 2)
+			continue;
+		Settle([&] { for (auto &section : sections) section->Use(TextureUse::Material); });
+		for (size_t i = 0; i < sections.size(); i++)
+			CHECK(Same(sections[i]->Use(TextureUse::Material).Get(), files[i], 0));
+	}
+	Settle();
+	Drop();
+	printf("PASS textures load behind the game, identical files once\n");
 }
 
 static void ReloadsWithoutLeaking()
@@ -901,6 +984,26 @@ static void MeasureCard()
 		Drop();
 	}
 
+	Configure("background_load=on");
+	QueryPerformanceCounter(&start);
+	for (const std::wstring &path : paths)
+		sections.push_back(std::make_unique<Section>(path));
+	const double asked = MsSince(start);
+	double longest = 0;
+	unsigned frames = 0;
+	for (; s.outstanding; frames++) {
+		LARGE_INTEGER frame;
+		QueryPerformanceCounter(&frame);
+		use(0, count);
+		Frames(1);
+		longest = std::max(longest, MsSince(frame));
+		Sleep(5);
+	}
+	printf("background_load=on: the draws wait %.2f ms in all, %.0f ms until everything is there, longest frame of ours %.2f ms\n",
+			asked, MsSince(start), longest);
+	sections.clear();
+	Drop();
+
 	// What a binding costs while nothing moves:
 	{
 		Section section(paths[0]);
@@ -961,7 +1064,7 @@ int main(int argc, char **argv)
 	s.read_memory = TestMemory;
 	s.trim_memory = TestTrim;
 	Textures::Start(folder.wstring() + L"\\");
-	CHECK(Textures::Active() && s.settings.budget && !s.settings.max_size && s.settings.game_share == 50);
+	CHECK(Textures::Active() && s.settings.budget && !s.settings.max_size && !s.settings.background_load && s.settings.game_share == 50);
 	if (card) {
 		MeasureCard();
 	} else {
@@ -974,8 +1077,10 @@ int main(int argc, char **argv)
 		LimitsTheSize();
 		HandsTexturesOn();
 		SurvivesItsFile();
+		LoadsBehindTheGame();
 		ReloadsWithoutLeaking();
 		HoldsUpUnderChurn(false);
+		HoldsUpUnderChurn(true);
 		IgnoresPredication();
 	}
 	std::error_code ignored;
