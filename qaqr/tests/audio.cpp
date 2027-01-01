@@ -707,6 +707,14 @@ static void Ducking(const Folder &folder)
 		};
 		// A machine that is busy with something else takes its time.
 		const auto reaches = [&](float share, float level) { return Until(15000, [&] { duck.Hold(share); return Near(game.Level(), level); }); };
+		// Of two that set the volume within a tenth of a millisecond the later one has it, and nobody can tell what the other
+		// wanted. Both wake with the same tick of the clock here. A slider that is dragged sets it many times.
+		const auto chooses = [&](float share, float level) {
+			for (int i = 0; i < 5; ++i) {
+				game.volume->SetMasterVolume(level, nullptr);
+				hold(share, 17 + 6 * i);
+			}
+		};
 		float last = game.Level(), step = 0;
 		double done = 0;
 		hold(.25f, 1000, [&](double t) {
@@ -728,7 +736,7 @@ static void Ducking(const Folder &folder)
 		CHECK(Until(15000, [&] { return Near(game.Level(), .6f); }), "%g", game.Level());
 		CHECK(reaches(.5f, .3f));
 		// The user has the last word, until the performance is over.
-		game.volume->SetMasterVolume(.45f, nullptr);
+		chooses(.5f, .45f);
 		CHECK(Until(5000, [&] { duck.Hold(.5f); return !noted(); }) && Near(game.Level(), .45f), "%g", game.Level());
 		hold(1, 400);
 		hold(.1f, 400);
@@ -736,6 +744,18 @@ static void Ducking(const Folder &folder)
 		duck.Release();
 		CHECK(Until(10000, [&] { return !duck.Busy(); }) && Near(game.Level(), .45f));
 		game.volume->SetMasterVolume(.8f, nullptr);
+		// Also in the middle of a fade.
+		for (int i = 0; i < 6; ++i) {
+			const float chosen = .5f + .04f * float(i);
+			CHECK(reaches(1, .8f));
+			hold(.25f, 20 + 50 * i);
+			chooses(.25f, chosen);
+			hold(.25f, 400);
+			CHECK(Near(game.Level(), chosen), "%g instead of %g", game.Level(), chosen);
+			duck.Release();
+			CHECK(Until(10000, [&] { return !duck.Busy(); }) && Near(game.Level(), chosen));
+			game.volume->SetMasterVolume(.8f, nullptr);
+		}
 		CHECK(reaches(.25f, .2f));
 		duck.Release();
 		CHECK(Until(10000, [&] { return !duck.Busy(); }) && Near(game.Level(), .8f) && !noted(), "%g", game.Level());
